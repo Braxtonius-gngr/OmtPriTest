@@ -34,7 +34,7 @@ curl localhost:8000/api/models             # smoke test
 ```
 Run tmux sessions as a plain shell and `send-keys` the command into them. If uvicorn is the session's only command, Ctrl-C ends the session.
 
-Browser access: no Tailscale yet and the server has no auth, so use an SSH tunnel: `ssh -L 8000:localhost:8000 ubuntu@<vm-public-ip>`, then open `http://localhost:8000`.
+Browser access is over Tailscale (VM hostname `omt-gpu`): `http://omt-gpu.tail34760a.ts.net:8000`, or `http://100.114.250.70:8000`. The server has no auth and binds 0.0.0.0, so don't open port 8000 publicly. The fallback is an SSH tunnel: `ssh -L 8000:localhost:8000 ubuntu@<vm-public-ip>`.
 
 There are no unit tests or linters. The end-to-end check is `.venv/bin/python scripts/smoke_test.py [model_id ...]`, run against the live server. It sends each model one small request and writes `logs/smoke_results.json`. HTTP 200 doesn't prove the output is valid (FP8 or LoRA bugs can return noise), so look at the images in `out/` too.
 
