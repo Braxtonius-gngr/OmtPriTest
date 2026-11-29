@@ -19,7 +19,7 @@ This VM runs Ubuntu 24.04; BUILD.md assumes 22.04, so check version-specific ste
 ## Storage
 
 - **Project:** `/mnt/models/omt`, on the 500 GB volume mounted at `/mnt/models` (fstab, by UUID, `nofail`).
-- **Model cache:** `HF_HOME=/mnt/models/hf`. All 9 models are already downloaded there (≈291 GB).
+- **Model cache:** `HF_HOME=/mnt/models/hf`. All 10 slots' weights are downloaded there (≈339 GB used, ≈128 GB free). The `ltx2` slot is 2024's LTX-Video, not LTX-2.5: the real LTX-2.5 uncensored (`ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8`) is ComfyUI-only and needs the gated official config.
 - **Re-downloading:** `/mnt/models/fetch_models.py` re-downloads only the files each pipeline needs. It runs with the separate venv at `/mnt/models/.tools`.
 - **Old volume:** the original 49 GB volume (`LABEL=work`, `/mnt/work`) was detached on purpose. Its fstab line was removed; backups are at `/etc/fstab.bak-20261129*`. The `ephemeral0` fstab line belongs to cloud-init: leave it.
 
