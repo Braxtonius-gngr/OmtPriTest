@@ -10,6 +10,11 @@ from .models import MODELS
 
 app = FastAPI(title="Open Model Test")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+@app.middleware("http")
+async def _no_cache(req, call_next):   # phones cache app.js hard; force revalidation so updates show on reload
+    resp = await call_next(req)
+    if req.url.path == "/" or req.url.path.startswith("/static"): resp.headers["Cache-Control"] = "no-cache"
+    return resp
 OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "out"); os.makedirs(OUT_DIR, exist_ok=True)
 FRONT_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend")
 MODEL_BY_ID = {m["id"]: m for m in MODELS}
