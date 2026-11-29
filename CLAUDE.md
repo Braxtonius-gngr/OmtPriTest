@@ -36,7 +36,14 @@ Run tmux sessions as a plain shell and `send-keys` the command into them. If uvi
 
 Browser access: no Tailscale yet and the server has no auth, so use an SSH tunnel: `ssh -L 8000:localhost:8000 ubuntu@<vm-public-ip>`, then open `http://localhost:8000`.
 
-There are no tests or linters. To check the backend, POST to `/api/image` or `/api/video` with a `model_id` and use a small size and few steps.
+There are no unit tests or linters. The end-to-end check is `.venv/bin/python scripts/smoke_test.py [model_id ...]`, run against the live server. It sends each model one small request and writes `logs/smoke_results.json`. HTTP 200 doesn't prove the output is valid (FP8 or LoRA bugs can return noise), so look at the images in `out/` too.
+
+Installed beyond the spec's list, all needed at runtime:
+- `torchvision`: the Qwen-Image-2.1 processor.
+- `peft`: any LoRA.
+- `ftfy`: Wan prompt cleaning, checked at import time, so restart the server after installing it.
+- `sentencepiece` and `protobuf`: LTX ships only `spiece.model`.
+They're in `requirements.txt` and `bootstrap.sh`.
 
 ## Architecture
 
@@ -48,12 +55,18 @@ There are no tests or linters. To check the backend, POST to `/api/image` or `/a
   - `fp8`: components stored in FP8 and computed in bf16, so they fit in 48 GB.
 - **`backend/app.py`** (FastAPI, single process):
   - **How a request finds its model:** the frontend sends `repo_id` plus `model_id`. `_spec()` applies the loader extras only while the request's `repo_id` still matches that entry. A custom repo or a Settings override gets a plain load.
-  - **Loading:** `_load()` keeps **one pipeline resident** and evicts everything else on a model switch. FP8 components load one at a time with `enable_layerwise_casting` and move to the GPU before the next loads, which keeps CPU RAM under 56 GB.
+  - **Loading:** `_load()` keeps **one pipeline resident** and evicts everything else on a model switch. Non-obvious rules, each learned from a crash:
+    - **Load from cache paths, not repo ids.** Repos load from their cached snapshot path (`_local()`). diffusers' sharded loader calls the Hub API even when everything is cached, and that call failed intermittently.
+    - **FP8 components go straight to the GPU.** Each loads with `device_map="cuda"` and is cast there. Staging two 14B Wan transformers in CPU RAM OOM-killed the server.
+    - **Pre-built components need `_assemble()`.** When the loader supplies its own components (FP8 or single-file), the pipeline is built from `model_index.json` by hand. `from_pretrained` silently reloads components whose `__init__` arg has a default, such as Wan's `transformer`/`transformer_2`, even when they're passed in.
+    - **LoRAs go on before the FP8 cast.** LoRAs for an FP8 component are applied while it's still bf16, and `lora_` layers are excluded from casting. PEFT creates LoRA weights in the base layer's dtype, and FP8 storage breaks the matmul.
   - **One request shape for every model:** `_accepted()` filters call kwargs against the pipeline's `__call__` signature, so the same request works across Qwen, MOSS, Wan and LTX. Unsupported kwargs are dropped silently.
   - **Reference images by `ref_mode`:**
     - `edit` passes them as `image`.
     - `ipadapter` passes them as `ip_adapter_image`. The h94 adapter is for SDXL and probably doesn't fit the MOSS models, so a failed load only prints a warning.
   - **I/O:** images and videos travel as base64 data URLs. Generated files are also written to `out/`.
+  - **Negative prompt:** `negative_prompt` is sent only when non-empty. The MOSS pipeline crashes on `None`.
+  - **Image resizing:** `_pil()` stretches inputs to the requested size rather than cropping them (spec behavior).
 - **`frontend/`**: vanilla JS, a hash-router SPA served from `/static`. Settings live in `localStorage`, and generated outputs in the browser's IndexedDB, not on the server.
 
 ## Conventions from BUILD.md

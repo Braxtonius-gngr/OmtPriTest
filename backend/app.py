@@ -50,8 +50,38 @@ def _evict():
     _cache.clear(); gc.collect()
     if torch.cuda.is_available(): torch.cuda.empty_cache()
 def _fp8(model,dt):
-    model.enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=dt)
+    """fp8 storage / bf16 compute. LoRA layers are skipped: they have no upcast hook of their own."""
+    from diffusers.hooks.layerwise_casting import DEFAULT_SKIP_MODULES_PATTERN
+    model.enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=dt,
+                                   skip_modules_pattern=(*DEFAULT_SKIP_MODULES_PATTERN, "lora_"))
     return model
+
+def _local(repo):
+    """Cached snapshot dir for a hub repo (no network: diffusers' shard loader calls the Hub API
+    even when cached, which failed intermittently). Falls back to the repo id if not cached."""
+    from huggingface_hub.constants import HF_HUB_CACHE
+    d=os.path.join(HF_HUB_CACHE,"models--"+repo.replace("/","--"))
+    try: return os.path.join(d,"snapshots",open(os.path.join(d,"refs","main")).read().strip())
+    except OSError: return repo
+def _assemble(src,pipe_cls,given,dt):
+    """Build a pipeline from model_index.json, using pre-built components from `given`.
+    Needed because from_pretrained re-loads components whose __init__ arg has a default
+    (e.g. Wan's transformer/transformer_2) even when they are passed in."""
+    import diffusers, transformers
+    mi=json.load(open(os.path.join(src,"model_index.json")))
+    cls=getattr(diffusers,pipe_cls or mi["_class_name"])
+    sig=inspect.signature(cls.__init__).parameters; comps={}
+    for k,v in mi.items():
+        if k.startswith("_") or k not in sig: continue
+        if k in given: comps[k]=given[k]; continue
+        if not isinstance(v,list): comps[k]=v; continue
+        if v[0] is None: comps[k]=None; continue
+        C=getattr({"diffusers":diffusers,"transformers":transformers}[v[0]],v[1])
+        extra={"torch_dtype":dt} if issubclass(C,torch.nn.Module) else {}
+        comps[k]=C.from_pretrained(src,subfolder=k,**extra)
+    for k in given:
+        if k in sig and k not in comps: comps[k]=given[k]
+    return cls(**comps)
 
 def _load(repo,variant,dt,dev,lora,lscale,ref_mode="none",ip_repo=None,ip_sub=None,cn_repo=None,
           ip_weight=None,ip_enc=None,spec=None):
@@ -60,38 +90,52 @@ def _load(repo,variant,dt,dev,lora,lscale,ref_mode="none",ip_repo=None,ip_sub=No
     if key in _cache: return _cache[key]
     _evict()
     import diffusers
-    from huggingface_hub import hf_hub_download
     kw=dict(torch_dtype=dt, **spec.get("pipe_kw",{}))
     if variant: kw["variant"]=variant
-    src=repo; fp8=list(spec.get("fp8",[]))
+    src=_local(repo); fp8=list(spec.get("fp8",[])); given={}; preloaded=set()
+    dm={"device_map":str(dev)} if str(dev).startswith("cuda") else {}
     sf=spec.get("single_file")
     if sf:
-        tr=diffusers.WanTransformer3DModel.from_single_file(
-            hf_hub_download(sf["repo"],sf["filename"]), config=sf["base"], subfolder="transformer", torch_dtype=dt)
+        src=_local(sf["base"]); ckpt=os.path.join(_local(sf["repo"]),sf["filename"])
+        tr=diffusers.WanTransformer3DModel.from_single_file(ckpt,config=src,subfolder="transformer",torch_dtype=dt)
         if "transformer" in fp8: _fp8(tr,dt); fp8.remove("transformer")
-        kw.update(transformer=tr.to(dev), transformer_2=None, boundary_ratio=None); src=sf["base"]
-    if fp8:  # load big components one at a time, cast to fp8 storage, move to GPU (keeps CPU RAM peak low)
-        mi=json.load(open(hf_hub_download(src,"model_index.json")))
+        given.update(transformer=tr.to(dev), transformer_2=None, boundary_ratio=None)
+        gc.collect(); torch.cuda.empty_cache()
+    if fp8:  # big components one at a time, straight onto the GPU, then fp8 storage there.
+        # Staging them in CPU RAM first OOM-killed the server on Wan 2.2 (2x14B > 56 GB RAM).
+        # Any LoRA for that component is applied while it is still bf16 (PEFT creates LoRA weights in
+        # the base layer's dtype, so loading into fp8 storage breaks the matmul and loses precision).
+        mi=json.load(open(os.path.join(src,"model_index.json")))
+        pcls=getattr(diffusers,spec.get("pipeline") or mi["_class_name"])
         for comp in fp8:
             cls=getattr(diffusers,mi[comp][1])
-            kw[comp]=_fp8(cls.from_pretrained(src,subfolder=comp,torch_dtype=dt),dt).to(dev)
-            gc.collect()
-    cls=getattr(diffusers,spec["pipeline"]) if spec.get("pipeline") else diffusers.DiffusionPipeline
-    pipe=cls.from_pretrained(src,**kw)
+            m=cls.from_pretrained(src,subfolder=comp,torch_dtype=dt,**dm)
+            for l in spec.get("loras",[]):
+                if ("transformer_2" if l.get("transformer_2") else "transformer")!=comp: continue
+                sd=pcls.lora_state_dict(_local(l["repo"]),weight_name=l["weight_name"])
+                pcls.load_lora_into_transformer(sd,transformer=m,adapter_name=l["adapter"])
+                preloaded.add(l["adapter"])
+            given[comp]=_fp8(m,dt).to(dev)
+            gc.collect(); torch.cuda.empty_cache()
+    if given: pipe=_assemble(src,spec.get("pipeline"),given,dt)
+    else:
+        cls=getattr(diffusers,spec["pipeline"]) if spec.get("pipeline") else diffusers.DiffusionPipeline
+        pipe=cls.from_pretrained(src,**kw)
     names,weights=[],[]
     for l in spec.get("loras",[]):
-        extra={"load_into_transformer_2":True} if l.get("transformer_2") else {}
-        pipe.load_lora_weights(l["repo"],weight_name=l["weight_name"],adapter_name=l["adapter"],**extra)
         names.append(l["adapter"]); weights.append(l.get("scale",1.0))
+        if l["adapter"] in preloaded: continue
+        extra={"load_into_transformer_2":True} if l.get("transformer_2") else {}
+        pipe.load_lora_weights(_local(l["repo"]),weight_name=l["weight_name"],adapter_name=l["adapter"],**extra)
     if lora:
-        pipe.load_lora_weights(lora, adapter_name="lora")
+        pipe.load_lora_weights(_local(lora) if "/" in lora and not os.path.exists(lora) else lora, adapter_name="lora")
         names.append("lora"); weights.append(1.0 if lscale is None else lscale)
     if names: pipe.set_adapters(names, adapter_weights=weights)
     if ref_mode=="ipadapter" and ip_repo and key not in _ip_done:
         try:
             kw2=dict(subfolder=ip_sub or "", weight_name=ip_weight)
             if ip_enc: kw2["image_encoder_folder"]=ip_enc
-            pipe.load_ip_adapter(ip_repo, **kw2)
+            pipe.load_ip_adapter(_local(ip_repo), **kw2)
             _ip_done.add(key)
         except Exception as e: print("[warn] IP-Adapter:",e)
     if cn_repo and key not in _cn_done:
@@ -139,9 +183,10 @@ def image(r:ImgReq):
                    r.ip_weight,r.ip_encoder,_spec(r.model_id,r.repo_id))
         gen=torch.Generator(device=dev).manual_seed(r.seed)
         refs=[_pil(b,r.width,r.height) for b in r.reference_images]
-        c=dict(prompt=r.prompt, negative_prompt=r.negative_prompt or None,
+        c=dict(prompt=r.prompt,
                width=r.width, height=r.height, num_inference_steps=r.steps,
                guidance_scale=r.guidance, true_cfg_scale=r.guidance, generator=gen)
+        if r.negative_prompt: c["negative_prompt"]=r.negative_prompt  # else keep each pipeline's own default
         if refs and r.ref_mode=="edit":            c["image"]=refs
         elif refs and r.ref_mode=="ipadapter":
             c["ip_adapter_image"]=refs
@@ -164,10 +209,11 @@ def video(r:VidReq):
         dev,dt=_device(r.device),_dtype(r.dtype)
         pipe=_load(r.repo_id,r.variant,dt,dev,r.lora,r.lora_scale,spec=_spec(r.model_id,r.repo_id))
         gen=torch.Generator(device=dev).manual_seed(r.seed)
-        c=dict(prompt=r.prompt, negative_prompt=r.negative_prompt or None,
+        c=dict(prompt=r.prompt,
                image=_pil(r.image,r.width,r.height), width=r.width, height=r.height,
                num_frames=r.num_frames, num_inference_steps=r.steps,
                guidance_scale=r.guidance, generator=gen, output_type="pil")
+        if r.negative_prompt: c["negative_prompt"]=r.negative_prompt
         out=pipe(**_accepted(pipe,c))
         pils=_frames_to_pil(out.frames[0])
         name=f"vid_{int(time.time())}_{r.seed}.mp4"; p=_save_video(pils,r.fps,name)

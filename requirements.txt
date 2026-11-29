@@ -13,3 +13,6 @@ Pillow
 numpy
 einops
 peft
+ftfy
+sentencepiece
+protobuf
