@@ -21,7 +21,7 @@ This VM runs Ubuntu 24.04; BUILD.md assumes 22.04, so check version-specific ste
 - **Project:** `/mnt/models/omt`, on the 500 GB volume mounted at `/mnt/models` (fstab, by UUID, `nofail`).
 - **Model cache:** `HF_HOME=/mnt/models/hf`. All 9 models are already downloaded there (≈291 GB).
 - **Re-downloading:** `/mnt/models/fetch_models.py` re-downloads only the files each pipeline needs. It runs with the separate venv at `/mnt/models/.tools`.
-- **Old volume:** the original 49 GB volume (`LABEL=work`, `/mnt/work`) was detached on purpose. Its fstab line is stale but harmless (`nofail`).
+- **Old volume:** the original 49 GB volume (`LABEL=work`, `/mnt/work`) was detached on purpose. Its fstab line was removed; backups are at `/etc/fstab.bak-20261129*`. The `ephemeral0` fstab line belongs to cloud-init: leave it.
 
 ## Commands
 
@@ -66,7 +66,7 @@ They're in `requirements.txt` and `bootstrap.sh`.
     - `ipadapter` passes them as `ip_adapter_image`. The h94 adapter is for SDXL and probably doesn't fit the MOSS models, so a failed load only prints a warning.
   - **I/O:** images and videos travel as base64 data URLs. Generated files are also written to `out/`.
   - **Negative prompt:** `negative_prompt` is sent only when non-empty. The MOSS pipeline crashes on `None`.
-  - **Image resizing:** `_pil()` stretches inputs to the requested size rather than cropping them (spec behavior).
+  - **Image resizing:** `_pil()` centre-crops inputs to the requested size (`ImageOps.fit`). The spec's original plain resize stretched them.
 - **`frontend/`**: vanilla JS, a hash-router SPA served from `/static`. Settings live in `localStorage`, and generated outputs in the browser's IndexedDB, not on the server.
 
 ## Conventions from BUILD.md

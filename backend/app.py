@@ -1,6 +1,6 @@
 import io, base64, gc, inspect, json, os, time, traceback
 import numpy as np, torch, imageio
-from PIL import Image
+from PIL import Image, ImageOps
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,8 +21,9 @@ def _b64(img):
     b=io.BytesIO(); img.convert("RGB").save(b,"PNG")
     return "data:image/png;base64,"+base64.b64encode(b.getvalue()).decode()
 def _pil(b64,w,h):
+    """Decode a data URL and centre-crop to w x h (keeps aspect; the spec's plain resize stretched it)."""
     im=Image.open(io.BytesIO(base64.b64decode(b64.split(",")[-1]))).convert("RGB")
-    return im.resize((w,h))
+    return ImageOps.fit(im,(w,h),method=Image.Resampling.LANCZOS)
 def _frames_to_pil(fr):
     if isinstance(fr,(list,tuple)) and fr and isinstance(fr[0],Image.Image): return list(fr)
     if torch.is_tensor(fr):
