@@ -71,7 +71,7 @@ They're in `requirements.txt` and `bootstrap.sh`.
 
 ## Conventions from BUILD.md
 
-- **Never invent Hugging Face repo ids.** `MiniMax/MiniMax-Hailuo-02` returns 401 (not public). It's left in as the spec had it and fails with a clean error.
+- **Never invent Hugging Face repo ids.** The spec's MiniMax entry (`MiniMax/MiniMax-Hailuo-02`, not public) was removed. The real `MiniMaxAI/MiniMax-H3` needs 210 GB and more than 48 GB of VRAM.
 - When running the BUILD.md bring-up steps, stop after each step, report the command and its output, and wait for the user's OK.
 - Prompts for models that don't use negative prompts should state the fix as an affirmation (e.g. "forehead visible" rather than a negative prompt).
 - **Trigger words:** put `nsfwsks` in motion prompts for the Wan adult LoRA. When the user's own LoRA is loaded, put `jx1` first in every prompt.

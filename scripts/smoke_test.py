@@ -1,8 +1,8 @@
 """Smoke-test every model in backend/models.py against a running server (one small request each).
-Usage: python scripts/smoke_test.py [model_id ...]   (server on localhost:8000)"""
+Usage: python scripts/smoke_test.py [model_id ...]   (server on the tailnet IP; override with OMT_API)"""
 import base64, glob, json, os, sys, time, urllib.request
 
-API = "http://localhost:8000"
+API = os.environ.get("OMT_API", "http://100.114.250.70:8000")
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 PROMPT_IMG = "a red apple on a wooden table, soft studio light, photorealistic"
 PROMPT_VID = "the camera slowly orbits around the apple, gentle light flicker"

@@ -45,7 +45,4 @@ MODELS = [
     dict(id="ltx2", label="LTX-2.5 uncensored v1.1", kind="i2v", repo_id="Lightricks/LTX-Video",
          pipeline="LTXImageToVideoPipeline",
          defaults=dict(steps=30, guidance=3.0, num_frames=97, fps=24, width=1024, height=576)),
-    dict(id="minimax-h3", label="MiniMax H3 (official)", kind="i2v",
-         repo_id="MiniMax/MiniMax-Hailuo-02",
-         defaults=dict(steps=30, guidance=3.5, num_frames=121, fps=24, width=1280, height=720)),
 ]
