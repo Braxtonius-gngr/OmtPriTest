@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+python-multipart
+diffusers
+transformers
+accelerate
+torch
+safetensors
+huggingface_hub
+imageio
+imageio-ffmpeg
+Pillow
+numpy
+einops

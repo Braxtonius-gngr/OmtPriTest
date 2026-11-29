@@ -1,0 +1,24 @@
+model:
+  name: qwen_image          # some versions: qwen-image — check `ai-toolkit list`
+  path: Qwen/Qwen-Image
+  precision: bf16
+  device: cuda
+  enable_accelerate: true
+  offload: false
+  train_options:
+    lora: {rank: 16, alpha: 16, dropout: 0.0}
+freeze: {base: true}
+datasets:
+  - {path: ./jax_train, caption_style: natural, resolution: 1024, batch_size: 1, repeat: 12}
+training_strategy: {name: standard}
+optimization:
+  learning_rate: 1e-5
+  iterations: 1000
+  gradient_accumulation_steps: 2
+  optimizer: AdamW8bit
+  scheduler: constant
+  gradient_checkpointing: true
+  enable_mixed_precision: true
+checkpointing: {save_model_every: 250, keep_last_n_checkpoints: 3, precision: bf16}
+logging: {log_every: 10, use_wandb: false}
+seed: 7

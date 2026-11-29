@@ -1,0 +1,68 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What it is
+
+Open Model Test is a private web app for text→image, image→video, and a "film" planner that keeps a cast of up to 4 reference images consistent across shots. Everything runs on a rented GPU VM (Hyperstack, RTX A6000 48 GB, 56 GB RAM). The user's PC only opens a browser. `BUILD.md` is the original spec. Its §5 file listings were garbled and truncated, and the repaired code in this repo supersedes them.
+
+## Working conventions on this VM
+
+This VM runs Ubuntu 24.04; BUILD.md assumes 22.04, so check version-specific steps.
+- Don't reboot or change system config (networking, fstab, boot) without confirming first.
+- Before any system-level change (apt install, service restarts, firewall), say what you'll change and why, then wait for an OK.
+- Prefer user-level installs (venv, `pip install` inside `.venv`) and use sudo sparingly.
+- Run long tasks (bootstrap, uvicorn, training, downloads) in tmux.
+- Keep work inside the project folder rather than `/tmp` or `~`.
+- After significant changes, verify with real command, build or server output rather than assumptions.
+
+## Storage
+
+- **Project:** `/mnt/models/omt`, on the 500 GB volume mounted at `/mnt/models` (fstab, by UUID, `nofail`).
+- **Model cache:** `HF_HOME=/mnt/models/hf`. All 9 models are already downloaded there (≈291 GB).
+- **Re-downloading:** `/mnt/models/fetch_models.py` re-downloads only the files each pipeline needs. It runs with the separate venv at `/mnt/models/.tools`.
+- **Old volume:** the original 49 GB volume (`LABEL=work`, `/mnt/work`) was detached on purpose. Its fstab line is stale but harmless (`nofail`).
+
+## Commands
+
+```bash
+DATA_DIR=/mnt/models bash bootstrap.sh     # venv + deps; DATA_DIR makes HF_HOME=/mnt/models/hf
+# server (in tmux session omt-server):
+source .venv/bin/activate && export HF_HOME=/mnt/models/hf HF_HUB_ENABLE_HF_TRANSFER=1
+uvicorn backend.app:app --host 0.0.0.0 --port 8000
+curl localhost:8000/api/models             # smoke test
+```
+Run tmux sessions as a plain shell and `send-keys` the command into them. If uvicorn is the session's only command, Ctrl-C ends the session.
+
+Browser access: no Tailscale yet and the server has no auth, so use an SSH tunnel: `ssh -L 8000:localhost:8000 ubuntu@<vm-public-ip>`, then open `http://localhost:8000`.
+
+There are no tests or linters. To check the backend, POST to `/api/image` or `/api/video` with a `model_id` and use a small size and few steps.
+
+## Architecture
+
+- **`backend/models.py`**: the `MODELS` list. Each entry has `id`, `kind` (`t2i` | `i2v`), `repo_id`, `ref_mode` (`none` | `edit` | `ipadapter`) and `defaults`, plus optional loader extras:
+  - `loras`: a list of `{repo, weight_name, adapter, scale, transformer_2?}`
+  - `pipe_kw`: extra `from_pretrained` kwargs. The MOSS models use `custom_pipeline="pipeline_moss_image", trust_remote_code=True`, which runs Python code from those repos.
+  - `pipeline`: a pipeline class name that overrides `model_index.json`. LTX's repo index says `LTXPipeline`, which is text→video, so the entry forces `LTXImageToVideoPipeline`.
+  - `single_file`: the transformer comes from a ComfyUI checkpoint, and everything else from `base`. Used for the Wan Rapid AIO entry.
+  - `fp8`: components stored in FP8 and computed in bf16, so they fit in 48 GB.
+- **`backend/app.py`** (FastAPI, single process):
+  - **How a request finds its model:** the frontend sends `repo_id` plus `model_id`. `_spec()` applies the loader extras only while the request's `repo_id` still matches that entry. A custom repo or a Settings override gets a plain load.
+  - **Loading:** `_load()` keeps **one pipeline resident** and evicts everything else on a model switch. FP8 components load one at a time with `enable_layerwise_casting` and move to the GPU before the next loads, which keeps CPU RAM under 56 GB.
+  - **One request shape for every model:** `_accepted()` filters call kwargs against the pipeline's `__call__` signature, so the same request works across Qwen, MOSS, Wan and LTX. Unsupported kwargs are dropped silently.
+  - **Reference images by `ref_mode`:**
+    - `edit` passes them as `image`.
+    - `ipadapter` passes them as `ip_adapter_image`. The h94 adapter is for SDXL and probably doesn't fit the MOSS models, so a failed load only prints a warning.
+  - **I/O:** images and videos travel as base64 data URLs. Generated files are also written to `out/`.
+- **`frontend/`**: vanilla JS, a hash-router SPA served from `/static`. Settings live in `localStorage`, and generated outputs in the browser's IndexedDB, not on the server.
+
+## Conventions from BUILD.md
+
+- **Never invent Hugging Face repo ids.** `MiniMax/MiniMax-Hailuo-02` returns 401 (not public). It's left in as the spec had it and fails with a clean error.
+- When running the BUILD.md bring-up steps, stop after each step, report the command and its output, and wait for the user's OK.
+- Prompts for models that don't use negative prompts should state the fix as an affirmation (e.g. "forehead visible" rather than a negative prompt).
+- **Trigger words:** put `nsfwsks` in motion prompts for the Wan adult LoRA. When the user's own LoRA is loaded, put `jx1` first in every prompt.
+- Troubleshooting (BUILD.md §9):
+  - "no kernel image": install the torch wheel that matches the CUDA version.
+  - Out of memory: use fewer `num_frames`, a lower resolution, or the 4-step Rapid model.
+  - Face drift: raise `ip_scale`, load the LoRA, or check `ref_mode`.
