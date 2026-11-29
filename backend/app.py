@@ -144,8 +144,108 @@ def _load(repo,variant,dt,dev,lora,lscale,ref_mode="none",ip_repo=None,ip_sub=No
         except Exception as e: print("[warn] ControlNet:",e)
     pipe=pipe.to(dev); _cache[key]=pipe
     return pipe
+# ---- live progress: every pipeline calls scheduler.step once per denoising step (MOSS has no callback
+# hook), so wrapping it gives a universal step counter + the current latents for a cheap preview decode.
+_prog = {"job": None, "phase": "idle", "step": 0, "total": 0, "preview": None, "t": 0}
+PREVIEW_EVERY = 1.0   # seconds between preview decodes (each one costs a small VAE decode)
+
+def _small(z, cap=64):
+    """Downscale 4D/5D latents spatially so the preview decode stays cheap in time and VRAM."""
+    h, w = z.shape[-2:]; f = cap / max(h, w)
+    if f >= 1: return z
+    size = (max(1, round(h * f)), max(1, round(w * f)))
+    if z.ndim == 5:
+        b, c, t = z.shape[:3]
+        z = z.permute(0, 2, 1, 3, 4).reshape(b * t, c, h, w)
+        z = torch.nn.functional.interpolate(z.float(), size=size, mode="bilinear").to(z.dtype)
+        return z.reshape(b, t, c, *size).permute(0, 2, 1, 3, 4)
+    return torch.nn.functional.interpolate(z.float(), size=size, mode="bilinear").to(z.dtype)
+
+def _decode_preview(pipe, lat, h, w):
+    """Decode the current noisy latents to a small PIL image, per pipeline family. None if unsupported."""
+    vae = getattr(pipe, "vae", None)
+    if vae is None: return None
+    cfg = vae.config; name = type(pipe).__name__
+    z = lat[:1].detach()
+    if hasattr(vae, "bn"):                                   # MOSS (FLUX.2 VAE): bn-denorm, unshuffle 2x2
+        z = z.to(vae.dtype); bn = vae.bn; eps = cfg.batch_norm_eps
+        z = z * (bn.running_var + eps).sqrt().to(z).view(1, -1, 1, 1) + bn.running_mean.to(z).view(1, -1, 1, 1)
+        b, c, hh, ww = z.shape
+        z = z.reshape(b, c // 4, 2, 2, hh, ww).permute(0, 1, 4, 2, 5, 3).reshape(b, c // 4, 2 * hh, 2 * ww)
+        x = vae.decode(_small(z), return_dict=False)[0]
+    elif name.startswith("LTX"):                             # packed [B, seq, C]: first latent frame only
+        sp, tp = pipe.transformer_spatial_patch_size, pipe.transformer_temporal_patch_size
+        lh, lw = h // pipe.vae_spatial_compression_ratio, w // pipe.vae_spatial_compression_ratio
+        if z.ndim == 3:   # LTXPipeline steps on packed latents; the image2video pipeline unpacks them first
+            lf = z.shape[1] // ((lh // sp) * (lw // sp))
+            z = pipe._unpack_latents(z, lf, lh, lw, sp, tp)
+        z = z[:, :, -1:]   # last latent frame: where the motion ends up (frame 0 is just the input image)
+        z = pipe._denormalize_latents(z, vae.latents_mean, vae.latents_std, cfg.scaling_factor).to(vae.dtype)
+        kw = {"temb": torch.zeros(1, device=z.device, dtype=z.dtype)} if cfg.timestep_conditioning else {}
+        x = vae.decode(_small(z), return_dict=False, **kw)[0][:, :, 0]
+    elif getattr(cfg, "latents_mean", None) is not None:     # Wan-style VAE (Qwen-Image, Wan)
+        if z.ndim == 3: z = pipe._unpack_latents(z, h, w, pipe.vae_scale_factor)   # Qwen packs latents
+        z = z[:, :, -1:].to(vae.dtype)
+        m = torch.tensor(cfg.latents_mean).view(1, -1, 1, 1, 1).to(z)
+        s = torch.tensor(cfg.latents_std).view(1, -1, 1, 1, 1).to(z)
+        x = vae.decode(_small(z * s + m), return_dict=False)[0][:, :, 0]
+    elif z.ndim == 4:                                        # SD-style (Z-Image)
+        z = z.to(vae.dtype) / cfg.scaling_factor + (getattr(cfg, "shift_factor", None) or 0)
+        x = vae.decode(_small(z), return_dict=False)[0]
+    else: return None
+    x = ((x[0].float().clamp(-1, 1) + 1) * 127.5).permute(1, 2, 0).byte().cpu().numpy()
+    return Image.fromarray(x)
+
+def _jpg(img):
+    b = io.BytesIO(); img.convert("RGB").save(b, "JPEG", quality=80)
+    return "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
+
+class _Watch:
+    """Context manager: wraps pipe.scheduler.step for one generation and publishes progress to _prog."""
+    def __init__(self, pipe, job, h, w): self.pipe, self.job, self.h, self.w = pipe, job, h, w
+    def __enter__(self):
+        sch = self.pipe.scheduler; self.orig = sch.step; last = [0.0]; dead = [False]
+        _prog.update(phase="denoising", step=0, preview=None, t=time.time())
+        def step(*a, **k):
+            x0 = None
+            try:   # flow-matching models: predicted clean image x0 = x_t - sigma * v (much clearer than x_t)
+                if not dead[0] and time.time() - last[0] >= PREVIEW_EVERY:
+                    v = k.get("model_output", a[0] if a else None); x = k.get("sample", a[2] if len(a) > 2 else None)
+                    sig = getattr(sch, "sigmas", None); i = getattr(sch, "step_index", None)
+                    if v is not None and x is not None and sig is not None and v.shape == x.shape:
+                        if i is None: x0 = False    # first step: index not set yet; skip rather than show noise
+                        else: x0 = x.float() - sig[i].to(x.device).float() * v.float()
+            except Exception: x0 = None
+            out = self.orig(*a, **k)
+            try:   # multistep schedulers (UniPC/DPM, used by Wan) keep their own exact x0 prediction
+                mo = getattr(sch, "model_outputs", None)
+                if x0 is not None and x0 is not False and mo and mo[-1] is not None and mo[-1].shape == x0.shape:
+                    x0 = mo[-1]
+            except Exception: pass
+            try:                                             # best-effort: never break the generation
+                ts = getattr(sch, "timesteps", None)
+                _prog["step"] += 1; _prog["total"] = len(ts) if ts is not None else _prog["total"]
+                if x0 is not False and not dead[0] and time.time() - last[0] >= PREVIEW_EVERY:
+                    lat = x0 if x0 is not None else (out[0] if isinstance(out, tuple) else out.prev_sample)
+                    img = _decode_preview(self.pipe, lat, self.h, self.w)
+                    if img is None: dead[0] = True
+                    else: _prog["preview"] = _jpg(img)
+                    last[0] = time.time()
+                _prog["t"] = time.time()
+            except Exception as e:
+                print(f"[preview] disabled for this run: {type(e).__name__}: {e}"); dead[0] = True
+            return out
+        sch.step = step
+        return self
+    def __exit__(self, *exc):
+        self.pipe.scheduler.step = self.orig
+        _prog.update(phase="decoding" if exc[0] is None else "error", t=time.time())
+
+def _begin(job, total):
+    _prog.update(job=job, phase="loading", step=0, total=total, preview=None, t=time.time())
+
 def _err(e):
-    traceback.print_exc()
+    traceback.print_exc(); _prog.update(phase="error")
     if isinstance(e,torch.OutOfMemoryError): _evict()
     return JSONResponse({"ok":False,"error":f"{type(e).__name__}: {e}"},status_code=500)
 
@@ -160,13 +260,17 @@ class ImgReq(BaseModel):
     ip_repo:str|None=None; ip_subfolder:str|None=None; ip_scale:float|None=None
     ip_weight:str|None=None; ip_encoder:str|None=None
     pose_image:str|None=None; cn_repo:str|None=None; cn_scale:float=0.8
+    job:str|None=None
 class VidReq(BaseModel):
     repo_id:str; prompt:str; image:str; model_id:str|None=None
     negative_prompt:str=""; num_frames:int=81; fps:int=16; width:int=1024; height:int=576
     steps:int=30; guidance:float=5.0; seed:int=101
     variant:str|None=None; device:str="cuda"; dtype:str="bf16"
     lora:str|None=None; lora_scale:float|None=None
+    job:str|None=None
 
+@app.get("/api/progress")
+def progress(): return _prog
 @app.get("/api/models")
 def models(): return MODELS
 @app.post("/api/check")
@@ -179,6 +283,7 @@ def check(b:dict):
 @app.post("/api/image")
 def image(r:ImgReq):
     try:
+        _begin(r.job,r.steps)
         dev,dt=_device(r.device),_dtype(r.dtype)
         pipe=_load(r.repo_id,r.variant,dt,dev,r.lora,r.lora_scale,r.ref_mode,r.ip_repo,r.ip_subfolder,r.cn_repo,
                    r.ip_weight,r.ip_encoder,_spec(r.model_id,r.repo_id))
@@ -199,7 +304,8 @@ def image(r:ImgReq):
             c["controlnet_conditioning_scale"]=r.cn_scale
         if r.init_image and "image" not in c:
             c["image"]=_pil(r.init_image,r.width,r.height); c["strength"]=r.img2img_strength
-        img=pipe(**_accepted(pipe,c)).images[0]
+        with _Watch(pipe,r.job,r.height,r.width): img=pipe(**_accepted(pipe,c)).images[0]
+        _prog.update(phase="done")
         name=f"img_{int(time.time())}_{r.seed}.png"; img.save(os.path.join(OUT_DIR,name))
         return {"ok":True,"image":_b64(img),"file":name,"seed":r.seed}
     except Exception as e: return _err(e)
@@ -207,6 +313,7 @@ def image(r:ImgReq):
 @app.post("/api/video")
 def video(r:VidReq):
     try:
+        _begin(r.job,r.steps)
         dev,dt=_device(r.device),_dtype(r.dtype)
         pipe=_load(r.repo_id,r.variant,dt,dev,r.lora,r.lora_scale,spec=_spec(r.model_id,r.repo_id))
         gen=torch.Generator(device=dev).manual_seed(r.seed)
@@ -215,10 +322,11 @@ def video(r:VidReq):
                num_frames=r.num_frames, num_inference_steps=r.steps,
                guidance_scale=r.guidance, generator=gen, output_type="pil")
         if r.negative_prompt: c["negative_prompt"]=r.negative_prompt
-        out=pipe(**_accepted(pipe,c))
+        with _Watch(pipe,r.job,r.height,r.width): out=pipe(**_accepted(pipe,c))
         pils=_frames_to_pil(out.frames[0])
         name=f"vid_{int(time.time())}_{r.seed}.mp4"; p=_save_video(pils,r.fps,name)
         with open(p,"rb") as f: b64="data:video/mp4;base64,"+base64.b64encode(f.read()).decode()
+        _prog.update(phase="done")
         return {"ok":True,"video":b64,"file":name,"seed":r.seed}
     except Exception as e: return _err(e)
 

@@ -66,6 +66,7 @@ They're in `requirements.txt` and `bootstrap.sh`.
     - `ipadapter` passes them as `ip_adapter_image`. The h94 adapter is for SDXL and probably doesn't fit the MOSS models, so a failed load only prints a warning.
   - **I/O:** images and videos travel as base64 data URLs. Generated files are also written to `out/`.
   - **Negative prompt:** `negative_prompt` is sent only when non-empty. The MOSS pipeline crashes on `None`.
+  - **Live progress:** `_Watch` temporarily wraps `pipe.scheduler.step`, the one hook every pipeline shares (MOSS has no `callback_on_step_end`). It publishes the step count, plus a small preview at most once a second, to `_prog`; the frontend polls `GET /api/progress` and matches the request's `job` id. The preview decodes the predicted clean image (x₀ = xₜ − σ·v, or a multistep scheduler's own `model_outputs[-1]`), not the noisy xₜ, which decodes as static. Downscaled latents go through the VAE with per-family unpacking in `_decode_preview`. Video previews show the last latent frame. Any preview error only disables previews for that run. The 4-step Rapid model's mid-run previews are genuinely noisy.
   - **Image resizing:** `_pil()` centre-crops inputs to the requested size (`ImageOps.fit`). The spec's original plain resize stretched them.
 - **`frontend/`**: vanilla JS, a hash-router SPA served from `/static`. Settings live in `localStorage`, and generated outputs in the browser's IndexedDB, not on the server.
 

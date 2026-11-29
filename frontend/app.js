@@ -37,17 +37,28 @@ const post=async(u,b)=>(await fetch(u,{method:"POST",headers:{"Content-Type":"ap
 const ipFields=md=>({ip_repo:md.ip_repo||null,ip_subfolder:md.ip_subfolder||null,ip_scale:md.ip_scale??null,
  ip_weight:md.ip_weight||null,ip_encoder:md.ip_encoder||null,cn_repo:md.cn_repo||null});
 
-async function genImage(o){
+// Live progress: poll /api/progress while a request runs; show "step i/N" + the server's preview image.
+function live(busy,label){
+ const job=Math.random().toString(36).slice(2),box=document.createElement("div");box.className="live";
+ busy?.insertAdjacentElement("afterend",box);
+ const PH={loading:"loading model…",decoding:"decoding…",done:"finishing…"};
+ const tick=async()=>{try{const p=await(await fetch("/api/progress")).json();if(p.job!==job)return;
+   const txt=p.phase==="denoising"?`step ${p.step}/${p.total||"?"}`:(PH[p.phase]||p.phase);
+   if(busy)busy.textContent=`${label} — ${txt}`;
+   if(p.preview){box.innerHTML=`<img src="${p.preview}"><div class="bar"><i style="width:${p.total?100*p.step/p.total:0}%"></i></div>`;}
+  }catch(e){}};
+ const iv=setInterval(tick,700);
+ return{job,stop(){clearInterval(iv);box.remove();}};}
+async function genImage(o,busy,label="working…"){
  const prefix=state.settings.prefixOn?state.settings.autoPrefix+" ":"";
  const body={...o,prompt:prefix+o.prompt};
  if(state.settings.rulesOn){const c=await post("/api/check",{prompt:body.prompt,required:state.settings.required,banned:state.settings.banned});
   if(!c.ok){alert("Rule check: "+c.issues.join(", "));return null;}}
- const r=await post("/api/image",body);
- if(!r.ok)throw new Error(r.error);return r;}
-async function genVideo(o){
- const r=await post("/api/video",o);
- if(!r.ok)throw new Error(r.error);return r;}
-
+ const L=live(busy,label);
+ try{const r=await post("/api/image",{...body,job:L.job});if(!r.ok)throw new Error(r.error);return r;}finally{L.stop();}}
+async function genVideo(o,busy,label="working…"){
+ const L=live(busy,label);
+ try{const r=await post("/api/video",{...o,job:L.job});if(!r.ok)throw new Error(r.error);return r;}finally{L.stop();}}
 async function refreshLib(){$("#library").innerHTML=
  `<div class="card"><h2>Saved on this machine</h2><div class="hint">Add images to the film cast.</div><div id="libgrid" class="grid"></div></div>`;
  state.library=await idbAll();state.library.sort((a,b)=>b.ts-a.ts);
@@ -106,7 +117,7 @@ render.image=()=>{$("#view-image").innerHTML=`
   const btn=$("#im_go");btn.disabled=true;
   try{for(const seed of seedsFrom($("#im_seed").value,$("#im_batch").value)){
     $("#im_busy").textContent=`working… seed ${seed}`;
-    const r=await genImage({...base,seed});if(!r)break;
+    const r=await genImage({...base,seed},$("#im_busy"),`seed ${seed}`);if(!r)break;
     addRes($("#im_res"),r.image,"image");await idbPut({kind:"image",b64:r.image,prompt:base.prompt,seed});}
    $("#im_busy").textContent="done";}
   catch(e){$("#im_busy").textContent="error: "+e.message;}
@@ -151,7 +162,7 @@ render.video=async()=>{await refreshLib();const imgs=state.library.filter(i=>i.k
  $("#vd_go").onclick=async()=>{const it=state.library.find(i=>i.id===src);if(!it)return alert("pick a source image");
   const body=vidBody("vd",it.b64);if(!body.repo_id)return alert("pick or type a repo-id");
   const btn=$("#vd_go");btn.disabled=true;$("#vd_busy").textContent="working… (video takes a while)";
-  try{const r=await genVideo(body);addRes($("#vd_res"),r.video,"video");
+  try{const r=await genVideo(body,$("#vd_busy"),"video");addRes($("#vd_res"),r.video,"video");
    await idbPut({kind:"video",b64:r.video,prompt:body.prompt,seed:body.seed});$("#vd_busy").textContent="done";}
   catch(e){$("#vd_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};};
@@ -185,10 +196,10 @@ render.film=async()=>{await refreshLib();
     const d=md.defaults||{},lora=$("#fm_lora").value||null;
     const r=await genImage({repo_id:m.value,model_id:md.id,prompt:s.prompt,width:d.width||1024,height:d.height||1024,steps:d.steps||30,
      guidance:d.guidance??5,seed:+$("#fm_seed").value,device:state.settings.device,dtype:state.settings.dtype,
-     lora,lora_scale:lora?+$("#fm_loras").value:null,reference_images:cast.map(c=>c.b64),ref_mode:md.ref_mode,...ipFields(md)});
+     lora,lora_scale:lora?+$("#fm_loras").value:null,reference_images:cast.map(c=>c.b64),ref_mode:md.ref_mode,...ipFields(md)},busy,"still");
     if(!r)return;s.image=r.image;s.video=null;await idbPut({kind:"image",b64:r.image,prompt:s.prompt,seed:r.seed});}
    else{const body=vidBody("fv",s.image);body.prompt=s.motion||s.prompt;
-    const r=await genVideo(body);s.video=r.video;await idbPut({kind:"video",b64:r.video,prompt:body.prompt,seed:body.seed});}
+    const r=await genVideo(body,busy,"animating");s.video=r.video;await idbPut({kind:"video",b64:r.video,prompt:body.prompt,seed:body.seed});}
    save();render.film();}
   catch(e){busy.textContent="error: "+e.message;b.disabled=false;}});};
 
