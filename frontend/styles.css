@@ -22,3 +22,5 @@ button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)
 .live img{width:100%;border-radius:10px;border:1px solid var(--line);display:block;image-rendering:auto}
 .live .bar{height:4px;background:var(--line);border-radius:2px;margin-top:6px;overflow:hidden}
 .live .bar i{display:block;height:100%;background:var(--acc);transition:width .4s}
+.upl{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;margin:10px 0;border:1px dashed var(--acc);
+ border-radius:8px;color:var(--acc);cursor:pointer;font-weight:600;font-size:14px}

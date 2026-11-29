@@ -59,8 +59,21 @@ async function genImage(o,busy,label="working…"){
 async function genVideo(o,busy,label="working…"){
  const L=live(busy,label);
  try{const r=await post("/api/video",{...o,job:L.job});if(!r.ok)throw new Error(r.error);return r;}finally{L.stop();}}
+// ---- uploads: files -> library images (downscaled to ≤1536px, JPEG) ----
+function readImg(file){return new Promise((ok,no)=>{const u=URL.createObjectURL(file),im=new Image();
+ im.onload=()=>{const k=Math.min(1,1536/Math.max(im.width,im.height)),c=document.createElement("canvas");
+  c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext("2d").drawImage(im,0,0,c.width,c.height);
+  URL.revokeObjectURL(u);ok(c.toDataURL("image/jpeg",0.92));};
+ im.onerror=()=>{URL.revokeObjectURL(u);no(new Error("can't read "+file.name));};im.src=u;});}
+function uploadBtn(label="Upload images"){return `<label class="upl">${label}<input type="file" accept="image/*" multiple hidden></label>`;}
+function wireUploads(root,after){$$(".upl input",root).forEach(inp=>inp.onchange=async()=>{
+ const ids=[];for(const f of inp.files){try{ids.push(await idbPut({kind:"image",b64:await readImg(f),prompt:"(uploaded) "+f.name,seed:null}));}
+  catch(e){alert(e.message);}}
+ inp.value="";await refreshLib();after&&after(ids);});}
+
 async function refreshLib(){$("#library").innerHTML=
- `<div class="card"><h2>Saved on this machine</h2><div class="hint">Add images to the film cast.</div><div id="libgrid" class="grid"></div></div>`;
+ `<div class="card"><h2>Saved on this machine</h2><div class="hint">Add images to the film cast, or upload your own.</div>${uploadBtn()}<div id="libgrid" class="grid"></div></div>`;
+ wireUploads($("#library"),()=>{const r=location.hash.replace(/^#\/?/,"")||"image";if(r==="image")window.redrawRefs?.();else if(render[r])render[r]();});
  state.library=await idbAll();state.library.sort((a,b)=>b.ts-a.ts);
  $("#libgrid").innerHTML=state.library.map(it=>`
   <div class="item">${it.kind==="video"?`<video src="${it.b64}" muted></video>`:`<img src="${it.b64}">`}
@@ -84,6 +97,8 @@ render.image=()=>{$("#view-image").innerHTML=`
  <div class="card">
   <label>Model (text→image)</label><select id="im_model">${modelOpts("t2i")}</select>
   <label id="im_custwrap" style="display:none">Custom HF repo-id</label><input id="im_cust" placeholder="user/repo">
+  <div id="im_refwrap" style="display:none"><label>Reference images (up to 4; this model keeps faces/identity from them)</label>
+   <div id="im_refs" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div></div>
   <label>Prompt</label><textarea id="im_prompt"></textarea>
   <label>Negative prompt (allowed)</label><input id="im_neg">
   <div class="row">
@@ -103,8 +118,16 @@ render.image=()=>{$("#view-image").innerHTML=`
  </div>
  <div class="card"><h2>Results, newest first</h2><div id="im_res" class="grid"></div></div>`;
  const m=$("#im_model"),ids={width:"#im_w",height:"#im_h",steps:"#im_steps",guidance:"#im_cfg"};
- m.onchange=()=>{$("#im_custwrap").style.display=m.value==="__custom__"?"block":"none";applyDefaults(selModel(m),ids);};
- applyDefaults(selModel(m),ids);
+ const refSel=new Set();
+ const drawRefs=()=>{const md=selModel(m),on=!!md.ref_mode&&md.ref_mode!=="none";$("#im_refwrap").style.display=on?"block":"none";
+  const imgs=state.library.filter(i=>i.kind==="image");
+  $("#im_refs").innerHTML=imgs.map(i=>`<img class="thumb${refSel.has(i.id)?" sel":""}" data-id="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
+  $$("#im_refs .thumb").forEach(t=>t.onclick=()=>{const id=+t.dataset.id;
+   if(refSel.has(id))refSel.delete(id);else if(refSel.size<4)refSel.add(id);else return alert("max 4 reference images");drawRefs();});
+  wireUploads($("#im_refs"),ids=>{for(const id of ids)if(refSel.size<4)refSel.add(id);drawRefs();});};
+ m.onchange=()=>{$("#im_custwrap").style.display=m.value==="__custom__"?"block":"none";applyDefaults(selModel(m),ids);drawRefs();};
+ window.redrawRefs=drawRefs;
+ applyDefaults(selModel(m),ids);refreshLib().then(drawRefs);
  $("#im_go").onclick=async()=>{
   state.settings.prefixOn=$("#im_pfx").value=="1";state.settings.rulesOn=$("#im_rules").value=="1";save();
   const repo=m.value==="__custom__"?$("#im_cust").value:m.value;if(!repo)return alert("pick or type a repo-id");
@@ -114,6 +137,8 @@ render.image=()=>{$("#view-image").innerHTML=`
    guidance:+$("#im_cfg").value,device:state.settings.device,dtype:state.settings.dtype,
    lora:$("#im_lora").value||null,lora_scale:$("#im_lora").value?+$("#im_loras").value:null,
    ref_mode:"none",...ipFields(md)};
+  const refs=md.ref_mode&&md.ref_mode!=="none"?state.library.filter(i=>refSel.has(i.id)).map(i=>i.b64):[];
+  if(refs.length){base.ref_mode=md.ref_mode;base.reference_images=refs;}
   const btn=$("#im_go");btn.disabled=true;
   try{for(const seed of seedsFrom($("#im_seed").value,$("#im_batch").value)){
     $("#im_busy").textContent=`working… seed ${seed}`;
@@ -154,10 +179,11 @@ function vidBody(p,image){const m=$(`#${p}_model`);const custom=m.value==="__cus
 render.video=async()=>{await refreshLib();const imgs=state.library.filter(i=>i.kind==="image");
  $("#view-video").innerHTML=`<div class="card">${vidForm("vd",`
   <label>Source image (from your library)</label>
-  <div id="vd_src" style="display:flex;flex-wrap:wrap;gap:8px">${imgs.map(i=>`<img class="thumb" data-id="${i.id}" src="${i.b64}">`).join("")||'<span class="hint">Make an image first.</span>'}</div>`)}
+  <div id="vd_src" style="display:flex;flex-wrap:wrap;gap:8px">${imgs.map(i=>`<img class="thumb" data-id="${i.id}" src="${i.b64}">`).join("")}${uploadBtn("Upload")}</div>`)}
   <button id="vd_go">Make video</button> <span class="hint" id="vd_busy"></span></div>
  <div class="card"><h2>Results, newest first</h2><div id="vd_res" class="grid"></div></div>`;
  vidWire("vd");let src=null;
+ wireUploads($("#vd_src"),()=>render.video());
  $$("#vd_src .thumb").forEach(t=>t.onclick=()=>{$$("#vd_src .thumb").forEach(x=>x.classList.remove("sel"));t.classList.add("sel");src=+t.dataset.id;});
  $("#vd_go").onclick=async()=>{const it=state.library.find(i=>i.id===src);if(!it)return alert("pick a source image");
   const body=vidBody("vd",it.b64);if(!body.repo_id)return alert("pick or type a repo-id");

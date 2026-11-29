@@ -69,6 +69,7 @@ They're in `requirements.txt` and `bootstrap.sh`.
   - **Live progress:** `_Watch` temporarily wraps `pipe.scheduler.step`, the one hook every pipeline shares (MOSS has no `callback_on_step_end`). It publishes the step count, plus a small preview at most once a second, to `_prog`; the frontend polls `GET /api/progress` and matches the request's `job` id. The preview decodes the predicted clean image (x₀ = xₜ − σ·v, or a multistep scheduler's own `model_outputs[-1]`), not the noisy xₜ, which decodes as static. Downscaled latents go through the VAE with per-family unpacking in `_decode_preview`. Video previews show the last latent frame. Any preview error only disables previews for that run. The 4-step Rapid model's mid-run previews are genuinely noisy.
   - **Image resizing:** `_pil()` centre-crops inputs to the requested size (`ImageOps.fit`). The spec's original plain resize stretched them.
 - **`frontend/`**: vanilla JS, a hash-router SPA served from `/static`. Settings live in `localStorage`, and generated outputs in the browser's IndexedDB, not on the server.
+  Uploads (library card, the Image page reference picker, the Video source picker) are downscaled in the browser to ≤1536 px JPEG and stored in the same IndexedDB library. There is no server-side upload endpoint. To syntax-check `app.js` (no node on the VM): `/mnt/models/.tools/bin/python -c "import quickjs,json;quickjs.Context().eval('new Function('+json.dumps(open('frontend/app.js').read())+')')"`.
 
 ## Conventions from BUILD.md
 
