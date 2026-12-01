@@ -1,4 +1,4 @@
-import io, base64, gc, inspect, json, os, time, traceback
+import io, base64, gc, inspect, json, os, time, traceback, urllib.request, urllib.error
 import numpy as np, torch, imageio
 from PIL import Image, ImageOps
 from fastapi import FastAPI
@@ -253,6 +253,41 @@ def _err(e):
     traceback.print_exc(); _prog.update(phase="error")
     if isinstance(e,torch.OutOfMemoryError): _evict()
     return JSONResponse({"ok":False,"error":f"{type(e).__name__}: {e}"},status_code=500)
+
+# ---- film writer: proxies to the chat LLM on node msi-1 (that machine hibernates when idle) ----
+WRITER_URL = "https://msi-1.tail34760a.ts.net/v1/chat/completions"
+WRITER_MODEL = "/home/ubuntu/models/Huihui-Qwen3.8-27B-abliterated-Q8_0.gguf"
+
+class WriteReq(BaseModel):
+    idea: str
+    shots: int = 6
+
+@app.post("/api/write")
+def write(r: WriteReq):
+    try:
+        n = max(1, min(r.shots, 20))
+        sys = ("You are a film director. Turn the user's idea into a shot list. "
+               "Reply with ONLY a JSON array of objects {\"prompt\": \"...\", \"motion\": \"...\"}, no markdown, no extra text. "
+               "\"prompt\" is one detailed visual description of a single camera shot: subject, setting, camera distance and angle, "
+               "lighting, mood, style. No dialogue and no camera movement inside prompt. "
+               "\"motion\" is one short sentence describing what moves in that shot, for image-to-video generation. "
+               f"Exactly {n} shots, in story order, that together tell the idea.")
+        req = urllib.request.Request(WRITER_URL, data=json.dumps(dict(
+            model=WRITER_MODEL, temperature=0.9, max_tokens=2000,
+            messages=[dict(role="system", content=sys), dict(role="user", content=r.idea)])).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=300) as f: data = json.load(f)
+        txt = data["choices"][0]["message"]["content"]
+        s, e = txt.find("["), txt.rfind("]")
+        if s < 0 or e <= s: raise ValueError("no JSON array in the model's answer")
+        arr = json.loads(txt[s:e+1])
+        shots = [dict(prompt=str(x.get("prompt", "")).strip(), motion=str(x.get("motion", "")).strip()) for x in arr][:n]
+        if not any(x["prompt"] for x in shots): raise ValueError("empty shot list")
+        return {"ok": True, "shots": shots}
+    except urllib.error.URLError:
+        return JSONResponse({"ok": False, "error": "writer: chat machine is asleep or unreachable"}, status_code=503)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": f"writer: {type(e).__name__}: {e}"}, status_code=500)
 
 class ImgReq(BaseModel):
     repo_id:str; prompt:str; model_id:str|None=None

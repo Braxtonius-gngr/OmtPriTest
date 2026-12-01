@@ -2,10 +2,10 @@ const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelect
 
 // ---- state (settings + cast persisted in localStorage; outputs in IndexedDB) ----
 const DEF_SETTINGS={device:"cuda",dtype:"bf16",prefixOn:false,autoPrefix:"",rulesOn:false,required:[],banned:[],repoOverrides:{}};
-const state={models:[],library:[],castIds:[],shots:[],settings:{...DEF_SETTINGS}};
+const state={models:[],library:[],castIds:[],shots:[],writerIdea:"",settings:{...DEF_SETTINGS}};
 function load(){try{const s=JSON.parse(localStorage.getItem("omt")||"{}");
- Object.assign(state.settings,s.settings||{});state.castIds=s.castIds||[];state.shots=s.shots||[];}catch(e){}}
-function save(){try{localStorage.setItem("omt",JSON.stringify({settings:state.settings,castIds:state.castIds,shots:state.shots}));}catch(e){}}
+ Object.assign(state.settings,s.settings||{});state.castIds=s.castIds||[];state.shots=s.shots||[];state.writerIdea=s.writerIdea||"";}catch(e){}}
+function save(){try{localStorage.setItem("omt",JSON.stringify({settings:state.settings,castIds:state.castIds,shots:state.shots,writerIdea:state.writerIdea}));}catch(e){}}
 
 // ---- IndexedDB library ----
 let _db;
@@ -36,6 +36,10 @@ const seedsFrom=(single,batch)=>{const b=batch.split(",").map(s=>s.trim()).filte
 const post=async(u,b)=>(await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)})).json();
 const ipFields=md=>({ip_repo:md.ip_repo||null,ip_subfolder:md.ip_subfolder||null,ip_scale:md.ip_scale??null,
  ip_weight:md.ip_weight||null,ip_encoder:md.ip_encoder||null,cn_repo:md.cn_repo||null});
+// reference-capable t2i models (edit mode or IP-Adapter)
+const editModels=()=>state.models.filter(m=>m.kind==="t2i"&&m.ref_mode&&m.ref_mode!=="none");
+const imgDims=b64=>new Promise(ok=>{const im=new Image();im.onload=()=>ok({w:im.width,h:im.height});im.onerror=()=>ok({w:1024,h:1024});im.src=b64;});
+const r32=n=>Math.max(64,Math.round(n/32)*32);
 
 // Live progress: poll /api/progress while a request runs; show "step i/N" + the server's preview image.
 function live(busy,label){
@@ -73,7 +77,7 @@ function wireUploads(root,after){$$(".upl input",root).forEach(inp=>inp.onchange
 
 async function refreshLib(){$("#library").innerHTML=
  `<div class="card"><h2>Saved on this machine</h2><div class="hint">Add images to the film cast, or upload your own.</div>${uploadBtn()}<div id="libgrid" class="grid"></div></div>`;
- wireUploads($("#library"),()=>{const r=location.hash.replace(/^#\/?/,"")||"image";if(r==="image")window.redrawRefs?.();else if(render[r])render[r]();});
+ wireUploads($("#library"),()=>{const r=location.hash.replace(/^#\/?/,"")||"image";if(r==="image")window.redrawRefs?.();else if(r==="film")window.redrawCast?.();else if(render[r])render[r]();});
  state.library=await idbAll();state.library.sort((a,b)=>b.ts-a.ts);
  $("#libgrid").innerHTML=state.library.map(it=>`
   <div class="item">${it.kind==="video"?`<video src="${it.b64}" muted></video>`:`<img src="${it.b64}">`}
@@ -85,7 +89,8 @@ window.libAct=async(id,a)=>{const it=state.library.find(x=>x.id===id);
  if(a==="addcast"&&it&&it.kind==="image"){
   if(state.castIds.includes(id))state.castIds.splice(state.castIds.indexOf(id),1);
   else if(state.castIds.length<4)state.castIds.push(id);save();}
- await refreshLib();if(location.hash.startsWith("#/film"))render.film();};
+ await refreshLib();const r=location.hash.replace(/^#\/?/,"")||"image";
+ if(r==="image")window.redrawRefs?.();else if(r==="film")window.redrawCast?.();};
 
 const render={};
 function addRes(c,b64,kind){const d=document.createElement("div");d.className="item";
@@ -97,8 +102,12 @@ render.image=()=>{$("#view-image").innerHTML=`
  <div class="card">
   <label>Model (text→image)</label><select id="im_model">${modelOpts("t2i")}</select>
   <label id="im_custwrap" style="display:none">Custom HF repo-id</label><input id="im_cust" placeholder="user/repo">
-  <div id="im_refwrap" style="display:none"><label>Reference images (up to 4; this model keeps faces/identity from them)</label>
-   <div id="im_refs" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div></div>
+  <div id="im_refwrap"><label id="im_reflbl">Reference images</label>
+   <div id="im_refs" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
+   <div id="im_i2wrap" style="display:none"><div class="row">
+    <div><label>Follow strength (how hard to keep the reference picture; lower = more change)</label>
+     <input id="im_i2s" type="number" step="0.05" min="0.1" max="1" value="0.55"></div></div></div>
+  </div>
   <label>Prompt</label><textarea id="im_prompt"></textarea>
   <label>Negative prompt (allowed)</label><input id="im_neg">
   <div class="row">
@@ -116,10 +125,38 @@ render.image=()=>{$("#view-image").innerHTML=`
    <div><label>Rules check</label><select id="im_rules">${onOff(state.settings.rulesOn)}</select></div></div>
   <button id="im_go">Make pictures</button> <span class="hint" id="im_busy"></span>
  </div>
+ <div class="card"><h2>Character turnaround</h2>
+  <div class="hint">Pick one photo of a person → four clean angles (front, 3/4, back, T-pose) of the SAME person. Great for making good references. Same seed, so the person stays the same.</div>
+  <div id="tr_ref" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px"></div>
+  <div class="row" style="margin-top:10px">
+   <div><label>Model (reference-capable)</label><select id="tr_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
+   <div><label>Seed (blank=random)</label><input id="tr_seed" type="number" value="101"></div></div>
+  <button id="tr_go">Make 4 angles</button> <span class="hint" id="tr_busy"></span>
+  <div id="tr_res" class="grid"></div>
+ </div>
+ <div class="card"><h2>Remix two pictures</h2>
+  <div class="hint">Take something from one picture and put it into another. The first one is the base (it keeps the scene), the second is where the thing comes from.</div>
+  <label>Base picture (keep this scene)</label><div id="rx_base" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
+  <label>Source picture (take the thing from here)</label><div id="rx_src" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
+  <label>What to do (e.g. "add her red hat from picture 2", "replace the dog with the cat from picture 2")</label><textarea id="rx_what"></textarea>
+  <div class="row">
+   <div><label>Keep base framing exactly</label><select id="rx_keep"><option value="1">yes</option><option value="0">no, new composition</option></select></div>
+   <div><label>Model (reference-capable)</label><select id="rx_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
+   <div><label>Seed (blank=random)</label><input id="rx_seed" type="number" value="101"></div></div>
+  <button id="rx_go">Remix</button> <span class="hint" id="rx_busy"></span>
+  <div id="rx_res" class="grid"></div>
+ </div>
  <div class="card"><h2>Results, newest first</h2><div id="im_res" class="grid"></div></div>`;
  const m=$("#im_model"),ids={width:"#im_w",height:"#im_h",steps:"#im_steps",guidance:"#im_cfg"};
  const refSel=new Set();
- const drawRefs=()=>{const md=selModel(m),on=!!md.ref_mode&&md.ref_mode!=="none";$("#im_refwrap").style.display=on?"block":"none";
+ // reference picker: shown for EVERY model. edit/ipadapter models use all refs;
+ // "none" models use the FIRST ref as an img2img base picture (with follow strength).
+ const drawRefs=()=>{const md=selModel(m);
+  const lbl=md.ref_mode==="edit"?"Reference images (up to 4) — this model keeps the face/identity from them"
+   :md.ref_mode==="ipadapter"?"Reference images (up to 4) — style and face via IP-Adapter"
+   :"Reference pictures (up to 4) — this model edits the FIRST one as a base picture; use follow strength below";
+  $("#im_reflbl").textContent=lbl;
+  $("#im_i2wrap").style.display=(md.ref_mode==="none"&&refSel.size>0)?"block":"none";
   const imgs=state.library.filter(i=>i.kind==="image");
   $("#im_refs").innerHTML=imgs.map(i=>`<img class="thumb${refSel.has(i.id)?" sel":""}" data-id="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
   $$("#im_refs .thumb").forEach(t=>t.onclick=()=>{const id=+t.dataset.id;
@@ -128,6 +165,8 @@ render.image=()=>{$("#view-image").innerHTML=`
  m.onchange=()=>{$("#im_custwrap").style.display=m.value==="__custom__"?"block":"none";applyDefaults(selModel(m),ids);drawRefs();};
  window.redrawRefs=drawRefs;
  applyDefaults(selModel(m),ids);refreshLib().then(drawRefs);
+ // refs in the order the user picked them (the first pick is the dominant one)
+ const pickedRefs=()=>[...refSel].map(id=>state.library.find(i=>i.id===id)).filter(Boolean).map(i=>i.b64);
  $("#im_go").onclick=async()=>{
   state.settings.prefixOn=$("#im_pfx").value=="1";state.settings.rulesOn=$("#im_rules").value=="1";save();
   const repo=m.value==="__custom__"?$("#im_cust").value:m.value;if(!repo)return alert("pick or type a repo-id");
@@ -137,8 +176,10 @@ render.image=()=>{$("#view-image").innerHTML=`
    guidance:+$("#im_cfg").value,device:state.settings.device,dtype:state.settings.dtype,
    lora:$("#im_lora").value||null,lora_scale:$("#im_lora").value?+$("#im_loras").value:null,
    ref_mode:"none",...ipFields(md)};
-  const refs=md.ref_mode&&md.ref_mode!=="none"?state.library.filter(i=>refSel.has(i.id)).map(i=>i.b64):[];
-  if(refs.length){base.ref_mode=md.ref_mode;base.reference_images=refs;}
+  const refs=pickedRefs();
+  if(refs.length){
+   if(md.ref_mode==="edit"||md.ref_mode==="ipadapter"){base.ref_mode=md.ref_mode;base.reference_images=refs;}
+   else{base.init_image=refs[0];base.img2img_strength=+$("#im_i2s").value||0.55;}}
   const btn=$("#im_go");btn.disabled=true;
   try{for(const seed of seedsFrom($("#im_seed").value,$("#im_batch").value)){
     $("#im_busy").textContent=`working… seed ${seed}`;
@@ -146,6 +187,66 @@ render.image=()=>{$("#view-image").innerHTML=`
     addRes($("#im_res"),r.image,"image");await idbPut({kind:"image",b64:r.image,prompt:base.prompt,seed});}
    $("#im_busy").textContent="done";}
   catch(e){$("#im_busy").textContent="error: "+e.message;}
+  finally{btn.disabled=false;refreshLib();}};
+ // ---- turnaround ----
+ const TR_POS=["front view, facing the camera straight on",
+  "three-quarter view, body turned about 45 degrees away from the camera",
+  "full back view, head turned slightly to show the profile",
+  "neutral T-pose, both arms straight out to the sides"];
+ let trRef=null;
+ const drawTR=()=>{const imgs=state.library.filter(i=>i.kind==="image");
+  $("#tr_ref").innerHTML=imgs.map(i=>`<img class="thumb${trRef===i.id?" sel":""}" data-tid="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
+  $$("#tr_ref .thumb").forEach(t=>t.onclick=()=>{trRef=trRef===+t.dataset.tid?null:+t.dataset.tid;drawTR();});
+  wireUploads($("#tr_ref"),ids=>{if(!trRef&&ids.length)trRef=ids[0];drawTR();});};
+ drawTR();
+ $("#tr_go").onclick=async()=>{const it=state.library.find(i=>i.id===trRef);if(!it)return alert("pick a photo of the person");
+  const md=selModel($("#tr_model"));if(!md.id)return alert("pick a reference-capable model");
+  const d=md.defaults||{},seed=Math.floor(Math.random()*2**31);
+  const btn=$("#tr_go");btn.disabled=true;
+  try{for(let k=0;k<TR_POS.length;k++){
+    $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_POS[k].slice(0,30)}…`;
+    const prompt=`Character turnaround sheet, ${TR_POS[k]}: full body of the exact same person as in the reference image, same face, hair, skin and build. Plain solid white background, even studio light, full body in frame, no text, no watermark.`;
+    const r=await genImage({repo_id:$("#tr_model").value,model_id:md.id,prompt,
+     width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed,
+     device:state.settings.device,dtype:state.settings.dtype,
+     ref_mode:"edit",reference_images:[it.b64],...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`);
+    if(!r)break;
+    addRes($("#tr_res"),r.image,"image");
+    await idbPut({kind:"image",b64:r.image,prompt:"turnaround "+TR_POS[k],seed});}
+   $("#tr_busy").textContent="done — add the good ones to the cast";}
+  catch(e){$("#tr_busy").textContent="error: "+e.message;}
+  finally{btn.disabled=false;refreshLib();}};
+ // ---- remix ----
+ let rxBase=null,rxSrc=null,rxC=null;   // rxC = base picture dimensions (canvas matches it to keep framing)
+ const drawRX=(which)=>{const el=$(which==="b"?"#rx_base":"#rx_src");
+  const sel=which==="b"?rxBase:rxSrc;
+  const imgs=state.library.filter(i=>i.kind==="image"&&i.id!==sel);
+  el.innerHTML=imgs.map(i=>`<img class="thumb${sel===i.id?" sel":""}" data-rid="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
+  $$(el+" .thumb").forEach(t=>t.onclick=async()=>{
+   if(which==="b"){rxBase=rxBase===+t.dataset.rid?null:+t.dataset.rid;
+    const it=state.library.find(i=>i.id===rxBase);
+    rxC=it?await imgDims(it.b64):null;drawRX("b");drawRX("s");}
+   else{rxSrc=rxSrc===+t.dataset.rid?null:+t.dataset.rid;drawRX("s");drawRX("b");}});
+  wireUploads(el,ids=>{if(ids.length){if(which==="b"&&!rxBase)rxBase=ids[0];if(which==="s"&&!rxSrc)rxSrc=ids[0];}drawRX("b");drawRX("s");});};
+ drawRX("b");drawRX("s");
+ $("#rx_go").onclick=async()=>{
+  const b=state.library.find(i=>i.id===rxBase),s=state.library.find(i=>i.id===rxSrc);
+  if(!b)return alert("pick the base picture");if(!s)return alert("pick the source picture");
+  const what=$("#rx_what").value.trim();if(!what)return alert("say what to do");
+  const md=selModel($("#rx_model"));if(!md.id)return alert("pick a reference-capable model");
+  const d=md.defaults||{},keep=$("#rx_keep").value=="1";
+  const prompt=(keep?"Keep the exact composition, camera angle, framing and layout of the first image. ":"")
+   +"Using the second image, do this: "+what+" Keep everything else in the first image unchanged.";
+  const seed=+$("#rx_seed").value||Math.floor(Math.random()*2**31);
+  const bw=rxC?r32(Math.min(rxC.w,1536)):(d.width||1024),bh=rxC?r32(Math.min(rxC.h,1536)):(d.height||1024);
+  const btn=$("#rx_go");btn.disabled=true;$("#rx_busy").textContent="working…";
+  try{const r=await genImage({repo_id:$("#rx_model").value,model_id:md.id,prompt,
+    width:bw,height:bh,steps:d.steps||30,guidance:d.guidance??4,seed,
+    device:state.settings.device,dtype:state.settings.dtype,
+    ref_mode:"edit",reference_images:[b.b64,s.b64],...ipFields(md)},$("#rx_busy"),"remix");
+   if(r){addRes($("#rx_res"),r.image,"image");await idbPut({kind:"image",b64:r.image,prompt:"remix: "+what,seed});
+    $("#rx_busy").textContent="done";}}
+  catch(e){$("#rx_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};};
 
 // ---- Image → Video ----
@@ -193,16 +294,23 @@ render.video=async()=>{await refreshLib();const imgs=state.library.filter(i=>i.k
   catch(e){$("#vd_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};};
 
-// ---- Film: cast (≤4 reference images) reused across every shot ----
+// ---- Film: cast (≤4 reference images) reused across every shot + script writer ----
 render.film=async()=>{await refreshLib();
- const cast=state.castIds.map(id=>state.library.find(i=>i.id===id)).filter(Boolean);
+ const cast=()=>state.castIds.map(id=>state.library.find(i=>i.id===id)).filter(Boolean);
  $("#view-film").innerHTML=`
  <div class="card"><h2>Cast</h2>
-  <div style="display:flex;gap:8px;flex-wrap:wrap">${cast.map(i=>`<img class="thumb" src="${i.b64}">`).join("")||'<span class="hint">Use “+cast” in the library below (max 4).</span>'}</div>
-  <label>Image model for shots (reference-capable)</label><select id="fm_model">${state.models.filter(m=>m.kind==="t2i"&&m.ref_mode&&m.ref_mode!=="none").map(m=>`<option data-id="${m.id}" value="${repoOf(m)}">${m.label}</option>`).join("")}</select>
+  <div class="hint">Tap a picture to add or remove it from the cast (max 4). Every shot uses the cast as references.</div>
+  <div id="fm_cast" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"></div>
+  <label>Image model for shots (reference-capable)</label><select id="fm_model">${editModels().map(m=>`<option data-id="${m.id}" value="${repoOf(m)}">${m.label}</option>`).join("")}</select>
   <div class="row"><div><label>Seed</label><input id="fm_seed" type="number" value="101"></div>
    <div><label>LoRA repo-id / path</label><input id="fm_lora"></div>
    <div><label>LoRA strength</label><input id="fm_loras" type="number" step="0.05" value="0.75"></div></div></div>
+ <div class="card"><h2>Script writer</h2>
+  <div class="hint">Write your idea in 1–3 sentences. The writer (a big LLM) turns it into a shot list. Then edit any shot's prompt and render.</div>
+  <label>Your idea</label><textarea id="fm_idea">${state.writerIdea}</textarea>
+  <div class="row"><div><label>Number of shots</label><input id="fm_n" type="number" value="6" min="1" max="20"></div>
+   <div><label>&nbsp;</label><button id="fm_write">Write script</button></div></div>
+  <span class="hint" id="fm_wbusy"></span></div>
  <div class="card"><h2>Video settings for shots</h2>${vidForm("fv","")}</div>
  <div class="card"><h2>Shots</h2><div id="fm_shots"></div><button class="ghost" id="fm_add">+ shot</button></div>`;
  vidWire("fv");
@@ -219,15 +327,35 @@ render.film=async()=>{await refreshLib();
   if(b.dataset.act==="del"){state.shots.splice(i,1);save();return render.film();}
   b.disabled=true;busy.textContent="working…";
   try{if(b.dataset.act==="img"){const m=$("#fm_model"),md=selModel(m);if(!md.id)throw new Error("no reference-capable model");
-    const d=md.defaults||{},lora=$("#fm_lora").value||null;
+    const d=md.defaults||{},lora=$("#fm_lora").value||null,c=cast();
     const r=await genImage({repo_id:m.value,model_id:md.id,prompt:s.prompt,width:d.width||1024,height:d.height||1024,steps:d.steps||30,
      guidance:d.guidance??5,seed:+$("#fm_seed").value,device:state.settings.device,dtype:state.settings.dtype,
-     lora,lora_scale:lora?+$("#fm_loras").value:null,reference_images:cast.map(c=>c.b64),ref_mode:md.ref_mode,...ipFields(md)},busy,"still");
+     lora,lora_scale:lora?+$("#fm_loras").value:null,
+     reference_images:c.length?c.map(x=>x.b64):null,ref_mode:c.length?md.ref_mode:"none",...ipFields(md)},busy,"still");
     if(!r)return;s.image=r.image;s.video=null;await idbPut({kind:"image",b64:r.image,prompt:s.prompt,seed:r.seed});}
    else{const body=vidBody("fv",s.image);body.prompt=s.motion||s.prompt;
     const r=await genVideo(body,busy,"animating");s.video=r.video;await idbPut({kind:"video",b64:r.video,prompt:body.prompt,seed:body.seed});}
    save();render.film();}
-  catch(e){busy.textContent="error: "+e.message;b.disabled=false;}});};
+  catch(e){busy.textContent="error: "+e.message;b.disabled=false;}});
+ // cast picker (local redraw only, so scroll position is kept)
+ const drawCast=()=>{const imgs=state.library.filter(i=>i.kind==="image");
+  $("#fm_cast").innerHTML=imgs.map(i=>`<img class="thumb${state.castIds.includes(i.id)?" sel":""}" data-cid="${i.id}" src="${i.b64}">`).join("")
+  +(imgs.length?"":'<span class="hint">No pictures yet — upload in the library below.</span>');
+  $$("#fm_cast .thumb").forEach(t=>t.onclick=()=>{const id=+t.dataset.cid;
+   if(state.castIds.includes(id))state.castIds.splice(state.castIds.indexOf(id),1);
+   else if(state.castIds.length<4)state.castIds.push(id);else return alert("max 4 cast members");
+   save();drawCast();refreshLib();});};
+ window.redrawCast=drawCast;drawCast();
+ $("#fm_write").onclick=async()=>{
+  const idea=$("#fm_idea").value.trim();if(!idea)return alert("write your idea first");
+  state.writerIdea=idea;save();
+  const btn=$("#fm_write");btn.disabled=true;$("#fm_wbusy").textContent="writing… (the LLM thinks for a bit)";
+  try{const r=await post("/api/write",{idea,shots:+$("#fm_n").value||6});
+   if(!r.ok)throw new Error(r.error||"writer failed");
+   state.shots=r.shots.map(s=>({prompt:s.prompt,motion:s.motion,image:null,video:null}));
+   save();$("#fm_wbusy").textContent="script ready — edit any shot, then render";render.film();}
+  catch(e){$("#fm_wbusy").textContent="error: "+e.message;}
+  finally{btn.disabled=false;}};};
 
 // ---- Models & Settings ----
 render.settings=()=>{const s=state.settings;
