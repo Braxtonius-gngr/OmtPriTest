@@ -51,6 +51,21 @@ MODELS = [
     dict(id="ltx2", label="LTX-Video (2024)", kind="i2v", repo_id="Lightricks/LTX-Video",
          pipeline="LTXImageToVideoPipeline",
          defaults=dict(steps=30, guidance=3.0, num_frames=97, fps=24, width=1024, height=576)),
+    # --- MiniMax H3 family: runs on the ComfyUI box (backend=comfyui), not diffusers. ---
+    # LICENCE: MiniMax H3 + fine-tunes exclude the United States -> private test/comparison only.
+    # repo_id is a label only (the ComfyUI backend ignores it; it loads the `comfy` files below).
+    dict(id="h3", label="MiniMax H3 (ComfyUI - private test only)", kind="i2v", backend="comfyui",
+         repo_id="Comfy-Org/MiniMax-H3",
+         comfy=dict(unet="minimax_h3_fl2va_pruned_int8_convrot.safetensors", lora=True),
+         defaults=dict(steps=8, guidance=1.0, num_frames=124, fps=24, width=704, height=704)),
+    dict(id="h3eros", label="10Eros Max v1.0 (MiniMax H3, ComfyUI - private test only)", kind="i2v", backend="comfyui",
+         repo_id="Comfy-Org/MiniMax-H3",
+         comfy=dict(unet="10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors", lora=False),
+         defaults=dict(steps=8, guidance=1.0, num_frames=124, fps=24, width=704, height=704)),
+    dict(id="h3sulphur", label="Sulphur 3 (MiniMax H3, ComfyUI - private test only)", kind="i2v", backend="comfyui",
+         repo_id="Comfy-Org/MiniMax-H3",
+         comfy=dict(unet="sulphur3_s3.safetensors", lora=True),
+         defaults=dict(steps=8, guidance=1.0, num_frames=124, fps=24, width=704, height=704)),
 ]
 
 # Per-model prompting guidance, shown inline in the UI and fed to the AI-rewrite system prompt.
@@ -65,6 +80,9 @@ GUIDANCE = {
     "wan22-adult": "Wan 2.2 (image->video): one tight paragraph of motion - a single continuous action plus camera movement. The picture is the first frame, so describe only what changes. Trigger word nsfwsks for the adult LoRA.",
     "wan22-rapid": "Wan 2.2 Rapid (4-step i2v): short, clear motion description, one action. Fast, low guidance.",
     "ltx2": "LTX-Video: long, exact and directive - describe the opening frame, then each movement in order, then any camera move. It does little you do not ask for.",
+    "h3": "MiniMax H3 (first-frame image to video, with sound): the picture is the opening frame, so describe what CHANGES - the motion in order, a camera move, then the sounds. No negative prompt.",
+    "h3eros": "10Eros Max (MiniMax H3): first-frame to video with sound. Describe the motion in order and a camera move; the picture is the first frame. 8-step turbo.",
+    "h3sulphur": "Sulphur 3 (MiniMax H3): first-frame to video with sound. Describe what changes - motion in order plus a camera move - then the sounds.",
 }
 for _m in MODELS:
     _m["guidance"] = GUIDANCE.get(_m["id"], "")

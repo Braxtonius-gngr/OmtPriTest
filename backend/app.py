@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from .models import MODELS
+from . import comfy_h3
 
 app = FastAPI(title="Open Model Test")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -390,8 +391,28 @@ def image(r:ImgReq):
     except Exception as e: return _err(e)
     finally: _gpu.release()
 
+# H3 family runs on the ComfyUI box over the tailnet (no diffusers pipeline, no local GPU).
+# Private comparison/testing only: H3's community licence excludes the United States.
+def _video_comfyui(r, spec):
+    try:
+        _begin(r.job, r.steps)
+        cm = spec.get("comfy") or {}
+        name = comfy_h3.upload_image(r.image)
+        graph = comfy_h3.h3_graph(cm.get("unet"), bool(cm.get("lora")), name, r.prompt,
+                                  r.width, r.height, r.num_frames, r.seed)
+        mp4 = comfy_h3.run(graph)
+        _prog.update(phase="done")
+        fn = f"vid_{int(time.time())}_{r.seed}.mp4"
+        with open(os.path.join(OUT_DIR, fn), "wb") as f: f.write(mp4)
+        return {"ok": True, "video": "data:video/mp4;base64," + base64.b64encode(mp4).decode(), "file": fn, "seed": r.seed}
+    except Exception as e:
+        return _err(e)
+
 @app.post("/api/video")
 def video(r:VidReq):
+    spec=MODEL_BY_ID.get(r.model_id or "")
+    if spec and spec.get("backend")=="comfyui":
+        return _video_comfyui(r,spec)
     _gpu.acquire()
     try:
         _begin(r.job,r.steps)
