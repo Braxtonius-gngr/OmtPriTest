@@ -34,6 +34,16 @@ const onOff=on=>`<option value="1"${on?" selected":""}>on</option><option value=
 const seedsFrom=(single,batch)=>{const b=batch.split(",").map(s=>s.trim()).filter(Boolean).map(Number);
  return b.length?b:[single.trim()===""?Math.floor(Math.random()*2**31):+single];};
 const post=async(u,b)=>(await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)})).json();
+// ---- per-model/goal AI rewrite (proxied to the big LLM via /api/rewrite) ----
+async function aiRewrite(text,goal,md,btn,set){
+ if(!text||text.trim().length<3)return alert("Type a rough prompt first, then AI rewrite.");
+ const o=btn.textContent;btn.disabled=true;btn.textContent="rewriting…";
+ try{const r=await post("/api/rewrite",{text,goal,model_label:(md&&md.label)||null,guidance:(md&&md.guidance)||null});
+  if(!r.ok)throw new Error(r.error);set(r.text);}
+ catch(e){alert("AI rewrite failed: "+e.message);}
+ finally{btn.disabled=false;btn.textContent=o;}}
+// inline maker/goal guidance for a model
+const guideText=md=>(md&&md.guidance)?("💡 "+md.guidance):"";
 const ipFields=md=>({ip_repo:md.ip_repo||null,ip_subfolder:md.ip_subfolder||null,ip_scale:md.ip_scale??null,
  ip_weight:md.ip_weight||null,ip_encoder:md.ip_encoder||null,cn_repo:md.cn_repo||null});
 // reference-capable t2i models (edit mode or IP-Adapter)
@@ -109,6 +119,8 @@ render.image=()=>{$("#view-image").innerHTML=`
      <input id="im_i2s" type="number" step="0.05" min="0.1" max="1" value="0.55"></div></div></div>
   </div>
   <label>Prompt</label><textarea id="im_prompt"></textarea>
+  <div class="row" style="align-items:center"><button class="ghost" id="im_rw" type="button">✨ AI rewrite for this model</button></div>
+  <div id="im_guide" class="hint"></div>
   <label>Negative prompt (allowed)</label><input id="im_neg">
   <div class="row">
    <div><label>Width</label><input id="im_w" type="number" value="1024"></div>
@@ -134,11 +146,14 @@ render.image=()=>{$("#view-image").innerHTML=`
   <button id="tr_go">Make 4 angles</button> <span class="hint" id="tr_busy"></span>
   <div id="tr_res" class="grid"></div>
  </div>
- <div class="card"><h2>Remix two pictures</h2>
-  <div class="hint">Take something from one picture and put it into another. The first one is the base (it keeps the scene), the second is where the thing comes from.</div>
-  <label>Base picture (keep this scene)</label><div id="rx_base" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
-  <label>Source picture (take the thing from here)</label><div id="rx_src" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
-  <label>What to do (e.g. "add her red hat from picture 2", "replace the dog with the cat from picture 2")</label><textarea id="rx_what"></textarea>
+ <div class="card"><h2>Remix / edit a picture</h2>
+  <div class="hint">Edit the base picture. A preset or your own instruction. The source picture is OPTIONAL — add it only when you want to pull something from a second picture (then say so, e.g. "from picture 2").</div>
+  <label>Base picture (the one to edit)</label><div id="rx_base" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
+  <label>Source picture (optional — take something from here)</label><div id="rx_src" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
+  <label>What to do</label><textarea id="rx_what"></textarea>
+  <div id="rx_presets" class="hint">Presets: <button type="button" class="ghost" data-rp="nude">nude</button> <button type="button" class="ghost" data-rp="zoomout">zoom out</button> <button type="button" class="ghost" data-rp="zoomin">zoom in</button> <button type="button" class="ghost" data-rp="hideface">hide face</button> <button type="button" class="ghost" data-rp="showface">show face</button> <button type="button" class="ghost" data-rp="flaccid">flaccid</button> <button type="button" class="ghost" data-rp="erect">erect</button> <button type="button" class="ghost" data-rp="genitals2">genitals from pic 2</button> <button type="button" class="ghost" data-rp="clear">clear</button></div>
+  <div class="row" style="align-items:center"><button class="ghost" id="rx_rw" type="button">✨ AI rewrite</button></div>
+  <div id="rx_guide" class="hint"></div>
   <div class="row">
    <div><label>Keep base framing exactly</label><select id="rx_keep"><option value="1">yes</option><option value="0">no, new composition</option></select></div>
    <div><label>Model (reference-capable)</label><select id="rx_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
@@ -156,6 +171,7 @@ render.image=()=>{$("#view-image").innerHTML=`
    :md.ref_mode==="ipadapter"?"Reference images (up to 4) — style and face via IP-Adapter"
    :"Reference pictures (up to 4) — this model edits the FIRST one as a base picture; use follow strength below";
   $("#im_reflbl").textContent=lbl;
+  $("#im_guide").textContent=guideText(md);
   $("#im_i2wrap").style.display=(md.ref_mode==="none"&&refSel.size>0)?"block":"none";
   const imgs=state.library.filter(i=>i.kind==="image");
   $("#im_refs").innerHTML=imgs.map(i=>`<img class="thumb${refSel.has(i.id)?" sel":""}" data-id="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
@@ -164,6 +180,7 @@ render.image=()=>{$("#view-image").innerHTML=`
   wireUploads($("#im_refs"),ids=>{for(const id of ids)if(refSel.size<4)refSel.add(id);drawRefs();});};
  m.onchange=()=>{$("#im_custwrap").style.display=m.value==="__custom__"?"block":"none";applyDefaults(selModel(m),ids);drawRefs();};
  window.redrawRefs=drawRefs;
+ $("#im_rw").onclick=()=>aiRewrite($("#im_prompt").value,"image",selModel(m),$("#im_rw"),t=>{$("#im_prompt").value=t;});
  applyDefaults(selModel(m),ids);refreshLib().then(drawRefs);
  // refs in the order the user picked them (the first pick is the dominant one)
  const pickedRefs=()=>[...refSel].map(id=>state.library.find(i=>i.id===id)).filter(Boolean).map(i=>i.b64);
@@ -229,21 +246,34 @@ render.image=()=>{$("#view-image").innerHTML=`
    else{rxSrc=rxSrc===+t.dataset.rid?null:+t.dataset.rid;drawRX("s");drawRX("b");}});
   wireUploads(el,ids=>{if(ids.length){if(which==="b"&&!rxBase)rxBase=ids[0];if(which==="s"&&!rxSrc)rxSrc=ids[0];}drawRX("b");drawRX("s");});};
  drawRX("b");drawRX("s");
+ // one-click edit presets (fill the instruction box; they combine)
+ const RX_PRESETS={nude:"make the person in the first picture completely nude, no clothing, same body and pose",
+  zoomout:"reframe the first picture wider so the whole body and more of the surroundings are visible",
+  zoomin:"reframe the first picture closer on the subject, a tighter crop",
+  hideface:"turn the head away from the camera so the face is not visible, keep everything else the same",
+  showface:"make the face clearly visible, looking toward the camera",
+  flaccid:"the man is nude, penis flaccid",erect:"the man is nude, penis erect",
+  genitals2:"take the genitals from the second picture"};
+ $$("#rx_presets [data-rp]").forEach(bn=>bn.onclick=()=>{const k=bn.dataset.rp,t=$("#rx_what");
+  if(k==="clear"){t.value="";return;}t.value=(t.value.trim()?t.value.replace(/[.,\s]+$/,"")+", ":"")+RX_PRESETS[k];});
+ const rxGuide=()=>$("#rx_guide").textContent=guideText(selModel($("#rx_model")));
+ $("#rx_model").addEventListener("change",rxGuide);rxGuide();
+ $("#rx_rw").onclick=()=>aiRewrite($("#rx_what").value,"edit",selModel($("#rx_model")),$("#rx_rw"),t=>{$("#rx_what").value=t;});
  $("#rx_go").onclick=async()=>{
   const b=state.library.find(i=>i.id===rxBase),s=state.library.find(i=>i.id===rxSrc);
-  if(!b)return alert("pick the base picture");if(!s)return alert("pick the source picture");
-  const what=$("#rx_what").value.trim();if(!what)return alert("say what to do");
+  if(!b)return alert("pick the base picture");
+  const what=$("#rx_what").value.trim();if(!what)return alert("say what to do (or tap a preset)");
   const md=selModel($("#rx_model"));if(!md.id)return alert("pick a reference-capable model");
   const d=md.defaults||{},keep=$("#rx_keep").value=="1";
   const prompt=(keep?"Keep the exact composition, camera angle, framing and layout of the first image. ":"")
-   +"Using the second image, do this: "+what+" Keep everything else in the first image unchanged.";
+   +(s?"Using the second image, do this: "+what+" Keep everything else in the first image unchanged.":what);
   const seed=+$("#rx_seed").value||Math.floor(Math.random()*2**31);
   const bw=rxC?r32(Math.min(rxC.w,1536)):(d.width||1024),bh=rxC?r32(Math.min(rxC.h,1536)):(d.height||1024);
   const btn=$("#rx_go");btn.disabled=true;$("#rx_busy").textContent="working…";
   try{const r=await genImage({repo_id:$("#rx_model").value,model_id:md.id,prompt,
     width:bw,height:bh,steps:d.steps||30,guidance:d.guidance??4,seed,
     device:state.settings.device,dtype:state.settings.dtype,
-    ref_mode:"edit",reference_images:[b.b64,s.b64],...ipFields(md)},$("#rx_busy"),"remix");
+    ref_mode:"edit",reference_images:s?[b.b64,s.b64]:[b.b64],...ipFields(md)},$("#rx_busy"),"remix");
    if(r){addRes($("#rx_res"),r.image,"image");await idbPut({kind:"image",b64:r.image,prompt:"remix: "+what,seed});
     $("#rx_busy").textContent="done";}}
   catch(e){$("#rx_busy").textContent="error: "+e.message;}
@@ -255,6 +285,8 @@ function vidForm(p,srcPicker){return `
   <label id="${p}_custwrap" style="display:none">Custom HF repo-id</label><input id="${p}_cust" placeholder="user/repo">
   ${srcPicker}
   <label>Motion prompt</label><textarea id="${p}_prompt"></textarea>
+  <div class="row" style="align-items:center"><button class="ghost" id="${p}_rw" type="button">✨ AI rewrite motion</button></div>
+  <div id="${p}_guide" class="hint"></div>
   <label>Negative prompt (allowed)</label><input id="${p}_neg">
   <div class="row">
    <div><label>Width</label><input id="${p}_w" type="number" value="1024"></div>
@@ -268,8 +300,10 @@ function vidForm(p,srcPicker){return `
    <div><label>LoRA repo-id / path</label><input id="${p}_lora"></div>
    <div><label>LoRA strength</label><input id="${p}_loras" type="number" step="0.05" value="0.75"></div></div>`;}
 function vidWire(p){const m=$(`#${p}_model`),ids={width:`#${p}_w`,height:`#${p}_h`,num_frames:`#${p}_nf`,fps:`#${p}_fps`,steps:`#${p}_steps`,guidance:`#${p}_cfg`};
- const fill=()=>{$(`#${p}_custwrap`).style.display=m.value==="__custom__"?"block":"none";applyDefaults(selModel(m),ids);};
- m.onchange=fill;fill();}
+ const fill=()=>{$(`#${p}_custwrap`).style.display=m.value==="__custom__"?"block":"none";applyDefaults(selModel(m),ids);
+  const g=$(`#${p}_guide`);if(g)g.textContent=guideText(selModel(m));};
+ m.onchange=fill;fill();
+ const rw=$(`#${p}_rw`);if(rw)rw.onclick=()=>aiRewrite($(`#${p}_prompt`).value,"motion",selModel(m),rw,t=>{$(`#${p}_prompt`).value=t;});}
 function vidBody(p,image){const m=$(`#${p}_model`);const custom=m.value==="__custom__";
  const repo=custom?$(`#${p}_cust`).value:m.value;const lora=$(`#${p}_lora`).value||null;
  return {repo_id:repo,model_id:custom?null:(selModel(m).id||null),prompt:$(`#${p}_prompt`).value,image,negative_prompt:$(`#${p}_neg`).value,

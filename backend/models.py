@@ -52,3 +52,19 @@ MODELS = [
          pipeline="LTXImageToVideoPipeline",
          defaults=dict(steps=30, guidance=3.0, num_frames=97, fps=24, width=1024, height=576)),
 ]
+
+# Per-model prompting guidance, shown inline in the UI and fed to the AI-rewrite system prompt.
+GUIDANCE = {
+    "qwen-omni-35": "Qwen-Image 2.1 Omni: one rich natural-language description (subject, action, setting, light, framing). For edits/reference, describe the change plainly and what to keep. Put any in-image words in double quotes.",
+    "qwen-omni-8": "Qwen-Image 2.1 Omni turbo (8-step): same as the 35-step but a little tighter. Guidance is off, so lean on clear description. Great for fast reference/edit passes.",
+    "qwen-base": "Qwen-Image (official): one natural paragraph; it renders text well, so quote any words that should appear. No tag spam.",
+    "kromoss": "Kromoss (MOSS-Image): plain descriptive sentences - subject, scene, style, lighting. A little longer gives more control; skip quality-tag spam.",
+    "juggernaut-moss": "Juggernaut-Moss (photographic): write like a photo caption - image type, subject (face, hair, clothing, pose), surroundings, light and colour, then camera and lens. Sentences beat tags.",
+    "zimage-turbo": "Z-Image Turbo: a short, concrete description is enough. Guidance is 0 (turbo); no negative prompt needed.",
+    "zimage": "Z-Image base: concise description; supports a negative prompt and CFG around 4 for finer control.",
+    "wan22-adult": "Wan 2.2 (image->video): one tight paragraph of motion - a single continuous action plus camera movement. The picture is the first frame, so describe only what changes. Trigger word nsfwsks for the adult LoRA.",
+    "wan22-rapid": "Wan 2.2 Rapid (4-step i2v): short, clear motion description, one action. Fast, low guidance.",
+    "ltx2": "LTX-Video: long, exact and directive - describe the opening frame, then each movement in order, then any camera move. It does little you do not ask for.",
+}
+for _m in MODELS:
+    _m["guidance"] = GUIDANCE.get(_m["id"], "")

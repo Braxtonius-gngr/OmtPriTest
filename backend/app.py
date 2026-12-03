@@ -256,8 +256,8 @@ def _err(e):
     return JSONResponse({"ok":False,"error":f"{type(e).__name__}: {e}"},status_code=500)
 
 # ---- film writer: proxies to the chat LLM on node msi-1 (that machine hibernates when idle) ----
-WRITER_URL = "https://msi-1.tail34760a.ts.net/v1/chat/completions"
-WRITER_MODEL = "/home/ubuntu/models/Huihui-Qwen3.8-27B-abliterated-Q8_0.gguf"
+WRITER_URL = "https://deepseek.tail34760a.ts.net/v1/chat/completions"
+WRITER_MODEL = "r1-70b"
 
 class WriteReq(BaseModel):
     idea: str
@@ -289,6 +289,43 @@ def write(r: WriteReq):
         return JSONResponse({"ok": False, "error": "writer: chat machine is asleep or unreachable"}, status_code=503)
     except Exception as e:
         return JSONResponse({"ok": False, "error": f"writer: {type(e).__name__}: {e}"}, status_code=500)
+
+# ---- AI rewrite: reshape a rough prompt for the chosen model + goal (same R1-70B chat machine) ----
+REWRITE_GOALS = {
+    "image": "You rewrite a rough image prompt into one vivid, concrete description for a text-to-image model: subject, appearance, setting, lighting, framing, style. Keep the user's intent and subjects. Add only concrete, observable detail; drop empty words like 'cinematic' or 'masterpiece'.",
+    "motion": "You rewrite a rough prompt into a short motion description for an image-to-video model. The starting picture is the first frame, so describe only what CHANGES: one continuous action and any camera movement, in order.",
+    "edit": "You rewrite a rough instruction into a precise image-EDIT instruction for a reference-image model. Say exactly what to change and what to keep, concretely, in one or two sentences.",
+}
+
+class RewriteReq(BaseModel):
+    text: str
+    goal: str = "image"
+    model_label: str | None = None
+    guidance: str | None = None
+
+@app.post("/api/rewrite")
+def rewrite(r: RewriteReq):
+    try:
+        if not (r.text or "").strip(): raise ValueError("no text to rewrite")
+        sys = REWRITE_GOALS.get(r.goal, REWRITE_GOALS["image"])
+        if r.model_label: sys += f"\nTarget model: {r.model_label}."
+        if r.guidance: sys += f"\nHow this model likes prompts: {r.guidance}"
+        sys += ("\nNever add anyone underage or of ambiguous age, non-consent, or any real or named public figure. "
+                "Output ONLY the rewritten prompt as plain text: no preamble, no quotes, no markdown, no notes.")
+        req = urllib.request.Request(WRITER_URL, data=json.dumps(dict(
+            model=WRITER_MODEL, temperature=0.7, max_tokens=1200,
+            messages=[dict(role="system", content=sys), dict(role="user", content=r.text)])).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=300) as f: data = json.load(f)
+        txt = (data["choices"][0]["message"]["content"] or "")
+        if "</think>" in txt: txt = txt.split("</think>")[-1]
+        txt = txt.strip().strip('"').strip()
+        if not txt: raise ValueError("the model returned nothing")
+        return {"ok": True, "text": txt}
+    except urllib.error.URLError:
+        return JSONResponse({"ok": False, "error": "rewrite: chat machine is asleep or unreachable"}, status_code=503)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": f"rewrite: {type(e).__name__}: {e}"}, status_code=500)
 
 class ImgReq(BaseModel):
     repo_id:str; prompt:str; model_id:str|None=None

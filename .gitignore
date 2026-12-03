@@ -6,3 +6,4 @@ jax_lora/
 photos/
 __pycache__/
 logs/
+.aider*
