@@ -351,11 +351,17 @@ render.film=async()=>{await refreshLib();
  const shotsEl=$("#fm_shots");
  shotsEl.innerHTML=state.shots.map((s,i)=>`<div class="shot"><h3>Shot ${i+1}</h3>
   <label>Scene prompt</label><textarea data-i="${i}" data-f="prompt">${s.prompt||""}</textarea>
+  <div class="hint">Presets: <button type="button" class="ghost" data-sp="nude" data-i="${i}">nude</button> <button type="button" class="ghost" data-sp="zoomin" data-i="${i}">zoom in</button> <button type="button" class="ghost" data-sp="zoomout" data-i="${i}">zoom out</button></div>
   <label>Motion prompt</label><input data-i="${i}" data-f="motion" value="${(s.motion||"").replace(/"/g,"&quot;")}">
   <button data-act="img" data-i="${i}">Render still</button> <button data-act="vid" data-i="${i}" ${s.image?"":"disabled"}>Animate</button>
   <button class="ghost" data-act="del" data-i="${i}">Remove</button> <span class="hint" id="fm_busy${i}"></span>
   <div class="grid">${s.image?`<div class="item"><img src="${s.image}"></div>`:""}${s.video?`<div class="item"><video src="${s.video}" controls loop></video></div>`:""}</div></div>`).join("");
  $$("[data-f]",shotsEl).forEach(el=>el.oninput=()=>{state.shots[+el.dataset.i][el.dataset.f]=el.value;save();});
+ // per-shot presets: append to that shot's scene prompt (they combine)
+ const SHOT_PRESETS={nude:"the person is completely nude, no clothing",zoomin:"tighter crop, closer on the subject",zoomout:"wider framing, more of the scene visible"};
+ $$("[data-sp]",shotsEl).forEach(b=>b.onclick=()=>{const i=+b.dataset.i,cur=state.shots[i].prompt||"";
+  state.shots[i].prompt=(cur.trim()?cur.replace(/[.,\s]+$/,"")+", ":"")+SHOT_PRESETS[b.dataset.sp];
+  const ta=shotsEl.querySelector(`textarea[data-f="prompt"][data-i="${i}"]`);if(ta)ta.value=state.shots[i].prompt;save();});
  $("#fm_add").onclick=()=>{state.shots.push({prompt:"",motion:""});save();render.film();};
  $$("[data-act]",shotsEl).forEach(b=>b.onclick=async()=>{const i=+b.dataset.i,s=state.shots[i],busy=$("#fm_busy"+i);
   if(b.dataset.act==="del"){state.shots.splice(i,1);save();return render.film();}
