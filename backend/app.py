@@ -1,4 +1,4 @@
-import io, base64, gc, inspect, json, os, time, traceback, urllib.request, urllib.error
+import io, base64, gc, inspect, json, os, time, traceback, urllib.request, urllib.error, threading
 import numpy as np, torch, imageio
 from PIL import Image, ImageOps
 from fastapi import FastAPI
@@ -19,6 +19,7 @@ OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "out"); os.makedirs(OUT_
 FRONT_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend")
 MODEL_BY_ID = {m["id"]: m for m in MODELS}
 _cache = {}; _ip_done = set(); _cn_done = set()
+_gpu = threading.Lock()  # one GPU job at a time: one model + one generation on the single 48 GB card
 
 def _dtype(s): return {"fp16":torch.float16,"bf16":torch.bfloat16,"fp32":torch.float32}[s]
 def _device(s): return torch.device(s) if (torch.cuda.is_available() or s!="cuda") else "cpu"
@@ -322,6 +323,7 @@ def check(b:dict):
 
 @app.post("/api/image")
 def image(r:ImgReq):
+    _gpu.acquire()
     try:
         _begin(r.job,r.steps)
         dev,dt=_device(r.device),_dtype(r.dtype)
@@ -349,9 +351,11 @@ def image(r:ImgReq):
         name=f"img_{int(time.time())}_{r.seed}.png"; img.save(os.path.join(OUT_DIR,name))
         return {"ok":True,"image":_b64(img),"file":name,"seed":r.seed}
     except Exception as e: return _err(e)
+    finally: _gpu.release()
 
 @app.post("/api/video")
 def video(r:VidReq):
+    _gpu.acquire()
     try:
         _begin(r.job,r.steps)
         dev,dt=_device(r.device),_dtype(r.dtype)
@@ -369,6 +373,7 @@ def video(r:VidReq):
         _prog.update(phase="done")
         return {"ok":True,"video":b64,"file":name,"seed":r.seed}
     except Exception as e: return _err(e)
+    finally: _gpu.release()
 
 @app.get("/")
 def index(): return FileResponse(os.path.join(FRONT_DIR,"index.html"))
