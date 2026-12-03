@@ -239,7 +239,7 @@ render.image=()=>{$("#view-image").innerHTML=`
   const sel=which==="b"?rxBase:rxSrc;
   const imgs=state.library.filter(i=>i.kind==="image"&&i.id!==sel);
   el.innerHTML=imgs.map(i=>`<img class="thumb${sel===i.id?" sel":""}" data-rid="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
-  $$(el+" .thumb").forEach(t=>t.onclick=async()=>{
+  $$(".thumb",el).forEach(t=>t.onclick=async()=>{
    if(which==="b"){rxBase=rxBase===+t.dataset.rid?null:+t.dataset.rid;
     const it=state.library.find(i=>i.id===rxBase);
     rxC=it?await imgDims(it.b64):null;drawRX("b");drawRX("s");}
