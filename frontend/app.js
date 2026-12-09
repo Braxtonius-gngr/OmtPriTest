@@ -142,7 +142,9 @@ render.image=()=>{$("#view-image").innerHTML=`
   <div id="tr_ref" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px"></div>
   <div class="row" style="margin-top:10px">
    <div><label>Model (reference-capable)</label><select id="tr_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
-   <div><label>Seed (blank=random)</label><input id="tr_seed" type="number" value="101"></div></div>
+   <div><label>Seed (blank=random)</label><input id="tr_seed" type="number" value="101"></div>
+   <div><label>Combine into one sheet</label><select id="tr_sheet"><option value="1">yes</option><option value="0">no</option></select></div>
+   <div><label>Match angles to the front view</label><select id="tr_mesh"><option value="1">yes</option><option value="0">no</option></select></div></div>
   <button id="tr_go">Make 4 angles</button> <span class="hint" id="tr_busy"></span>
   <div id="tr_res" class="grid"></div>
  </div>
@@ -206,6 +208,13 @@ render.image=()=>{$("#view-image").innerHTML=`
   catch(e){$("#im_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};
  // ---- turnaround ----
+ // Lay the angle shots side by side on one white canvas (one reference image for edit models and the cast).
+ const trSheet=async(b64s)=>{const ims=await Promise.all(b64s.map(b=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=b;})));
+  const h=Math.min(...ims.map(i=>i.naturalHeight)),ws=ims.map(i=>Math.round(i.naturalWidth*h/i.naturalHeight)),gap=16;
+  const c=document.createElement("canvas");c.width=ws.reduce((a,b)=>a+b,0)+gap*(ims.length+1);c.height=h+gap*2;
+  const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
+  let x=gap;ims.forEach((im,k)=>{g.drawImage(im,x,gap,ws[k],h);x+=ws[k]+gap;});
+  return c.toDataURL("image/jpeg",0.92);};
  const TR_POS=["front view, facing the camera straight on",
   "three-quarter view, body turned about 45 degrees away from the camera",
   "full back view, head turned slightly to show the profile",
@@ -218,19 +227,24 @@ render.image=()=>{$("#view-image").innerHTML=`
  drawTR();
  $("#tr_go").onclick=async()=>{const it=state.library.find(i=>i.id===trRef);if(!it)return alert("pick a photo of the person");
   const md=selModel($("#tr_model"));if(!md.id)return alert("pick a reference-capable model");
-  const d=md.defaults||{},seed=Math.floor(Math.random()*2**31);
+  const d=md.defaults||{},sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv;
   const btn=$("#tr_go");btn.disabled=true;
+  const shots=[],mesh=$("#tr_mesh").value==="1";
   try{for(let k=0;k<TR_POS.length;k++){
     $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_POS[k].slice(0,30)}…`;
     const prompt=`Character turnaround sheet, ${TR_POS[k]}: full body of the exact same person as in the reference image, same face, hair, skin and build. Plain solid white background, even studio light, full body in frame, no text, no watermark.`;
     const r=await genImage({repo_id:$("#tr_model").value,model_id:md.id,prompt,
      width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed,
      device:state.settings.device,dtype:state.settings.dtype,
-     ref_mode:"edit",reference_images:[it.b64],...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`);
+     ref_mode:"edit",reference_images:mesh&&shots.length?[it.b64,shots[0]]:[it.b64],...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`);
     if(!r)break;
     addRes($("#tr_res"),r.image,"image");
+    shots.push(r.image);
     await idbPut({kind:"image",b64:r.image,prompt:"turnaround "+TR_POS[k],seed});}
-   $("#tr_busy").textContent="done — add the good ones to the cast";}
+   if(shots.length===TR_POS.length&&$("#tr_sheet").value==="1"){
+    const sheet=await trSheet(shots);addRes($("#tr_res"),sheet,"image");
+    await idbPut({kind:"image",b64:sheet,prompt:"turnaround sheet (4 angles)",seed});}
+   $("#tr_busy").textContent="done — the combined sheet is the last picture; use it as one clean reference";}
   catch(e){$("#tr_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};
  // ---- remix ----
