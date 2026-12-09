@@ -144,7 +144,7 @@ render.image=()=>{$("#view-image").innerHTML=`
    <div><label>Model (reference-capable)</label><select id="tr_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
    <div><label>Seed (blank=random)</label><input id="tr_seed" type="number" value="101"></div>
    <div><label>Combine into one sheet</label><select id="tr_sheet"><option value="1">yes</option><option value="0">no</option></select></div>
-   <div><label>Match angles to the front view</label><select id="tr_mesh"><option value="1">yes</option><option value="0">no</option></select></div></div>
+   <div><label>Match angles to the front view</label><select id="tr_mesh"><option value="0">no</option><option value="1">yes</option></select></div></div>
   <button id="tr_go">Make 4 angles</button> <span class="hint" id="tr_busy"></span>
   <div id="tr_res" class="grid"></div>
  </div>
@@ -217,10 +217,10 @@ render.image=()=>{$("#view-image").innerHTML=`
   const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
   let x=gap;ims.forEach((im,k)=>{g.drawImage(im,x,gap,ws[k],h);x+=ws[k]+gap;});
   return c.toDataURL("image/jpeg",0.92);};
- const TR_POS=["front view, facing the camera straight on",
-  "three-quarter view, body turned about 45 degrees away from the camera",
-  "full back view, head turned slightly to show the profile",
-  "neutral T-pose, both arms straight out to the sides"];
+ const TR_POS=["front view: the person stands facing the camera straight on, arms relaxed at the sides",
+  "three-quarter view: rotate the person about 45 degrees to their left, so one shoulder is nearer the camera and the face is seen at three-quarter angle",
+  "back view: rotate the person 180 degrees so we see their back, the back of the head and the backs of the legs; the face is NOT visible",
+  "T-pose: the person faces the camera with both arms raised straight out to the sides at shoulder height, palms down, feet shoulder-width apart"];
  let trRefs=[];   // up to 3 photos of one person
  const drawTR=()=>{const imgs=state.library.filter(i=>i.kind==="image");
   $("#tr_ref").innerHTML=imgs.map(i=>`<img class="thumb${trRefs.includes(i.id)?" sel":""}" data-tid="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
@@ -238,10 +238,10 @@ render.image=()=>{$("#view-image").innerHTML=`
     $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_POS[k].slice(0,30)}…`;
     const refs=mesh&&shots.length?[...photos,shots[0]]:photos,n=photos.length;
     const who=n>1?`the person shown in reference images 1 to ${n} (all the same person)`:"the person in reference image 1";
-    const anchor=refs.length>n?` Reference image ${n+1} is the approved front view of this person: match it exactly.`:"";
-    const prompt=`Photorealistic character turnaround, ${TR_POS[k]}. Full body of exactly ${who}: identical face and facial features, identical eye shape and color, nose, lips, jawline and ears, identical skin tone, skin texture and any marks or tattoos, identical hair color, length and style, identical height, build and body proportions. Do not beautify, idealize, age or change the person.${anchor} Plain solid white background, even soft studio light, whole body in frame head to feet, sharp focus, no text, no watermark.`;
+    const anchor=refs.length>n?` Reference image ${n+1} is a front view of this person: use it only for identity, not for pose.`:"";
+    const prompt=`Change the pose and camera angle to a ${TR_POS[k]}. This new angle is required: do not copy the pose or framing of the reference images. Photorealistic, full body of exactly ${who}: identical face and facial features, identical eye shape and color, nose, lips, jawline and ears, identical skin tone, skin texture and any marks or tattoos, identical hair color, length and style, identical height, build and body proportions. Do not beautify, idealize, age or change the person.${anchor} Plain solid white background, even soft studio light, whole body in frame head to feet, sharp focus, no text, no watermark.`;
     const r=await genImage({repo_id:$("#tr_model").value,model_id:md.id,prompt,
-     width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed,
+     width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed:seed+k,
      device:state.settings.device,dtype:state.settings.dtype,
      ref_mode:"edit",reference_images:refs,...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`);
     if(!r)break;
