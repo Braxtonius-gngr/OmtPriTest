@@ -25,6 +25,8 @@ This VM runs Ubuntu 24.04; BUILD.md assumes 22.04, so check version-specific ste
 
 ## Commands
 
+`omt.sh` wraps everything below: `bash omt.sh setup|start|stop|restart|status|logs|smoke|autostart|check` (DATA_DIR defaults to /mnt/models). The raw commands, for reference:
+
 ```bash
 DATA_DIR=/mnt/models bash bootstrap.sh     # venv + deps; DATA_DIR makes HF_HOME=/mnt/models/hf
 # server (in tmux session omt-server):
