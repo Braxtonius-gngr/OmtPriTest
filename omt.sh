@@ -44,7 +44,7 @@ case "${1:-status}" in
     curl -sf "localhost:$PORT/api/models" >/dev/null && echo "up: $(url)" || echo "not answering yet: bash omt.sh logs" ;;
   stop)
     running && tmux kill-session -t "$SESSION" && echo stopped || echo "not running" ;;
-  restart) "$0" stop || true; "$0" start ;;
+  restart) bash "$0" stop || true; bash "$0" start ;;
   status)
     nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader 2>/dev/null || echo "GPU: nvidia-smi failed"
     df -h "$DATA_DIR" 2>/dev/null | tail -1
