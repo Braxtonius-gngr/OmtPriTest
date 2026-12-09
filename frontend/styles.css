@@ -28,3 +28,9 @@ button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)
 .grid .item.wide img{height:auto;object-fit:contain}
 .grid .item .tag{position:absolute;left:6px;top:6px;padding:2px 8px;border-radius:6px;background:#000a;color:#fff;font-size:12px}
 .grid .item .redo{position:absolute;right:6px;bottom:6px;padding:6px 12px;border-radius:8px;border:0;background:#000c;color:#fff;font-size:14px}
+.cropov{position:fixed;inset:0;z-index:50;background:#000e;display:flex;flex-direction:column}
+.cropbar{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:10px;color:#fff}
+.cropbar span{margin-right:auto}
+.cropwrap{position:relative;margin:auto;max-width:100%;max-height:calc(100vh - 70px)}
+.cropwrap img{display:block;max-width:100vw;max-height:calc(100vh - 70px);user-select:none}
+.cropsel{position:absolute;display:none;border:2px solid #4af;background:#4af3;pointer-events:none}

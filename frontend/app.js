@@ -102,6 +102,29 @@ window.libAct=async(id,a)=>{const it=state.library.find(x=>x.id===id);
  await refreshLib();const r=location.hash.replace(/^#\/?/,"")||"image";
  if(r==="image")window.redrawRefs?.();else if(r==="film")window.redrawCast?.();};
 
+// ---- crop dialog: resolves to a JPEG data URL of the boxed area, or null if cancelled ----
+function cropBox(src){return new Promise(done=>{
+ const ov=document.createElement("div");ov.className="cropov";
+ ov.innerHTML=`<div class="cropbar"><span>Drag a box around ONE person</span><button type="button" class="ghost" data-a="no">Cancel</button><button type="button" data-a="ok">Use crop</button></div>
+  <div class="cropwrap"><img src="${src}"><div class="cropsel"></div></div>`;
+ document.body.append(ov);
+ const img=$("img",ov),sel=$(".cropsel",ov);let a=null,b=null;
+ const pt=e=>{const r=img.getBoundingClientRect();return{x:Math.max(0,Math.min(r.width,e.clientX-r.left)),y:Math.max(0,Math.min(r.height,e.clientY-r.top))};};
+ const paint=()=>{if(!a||!b)return;const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);
+  Object.assign(sel.style,{display:"block",left:x+"px",top:y+"px",width:Math.abs(a.x-b.x)+"px",height:Math.abs(a.y-b.y)+"px"});};
+ img.style.touchAction="none";img.draggable=false;
+ img.onpointerdown=e=>{e.preventDefault();img.setPointerCapture(e.pointerId);a=pt(e);b=a;paint();};
+ img.onpointermove=e=>{if(a&&e.buttons){b=pt(e);paint();}};
+ const close=v=>{ov.remove();done(v);};
+ $$("button",ov).forEach(btn=>btn.onclick=()=>{
+  if(btn.dataset.a==="no")return close(null);
+  if(!a||!b||Math.abs(a.x-b.x)<10||Math.abs(a.y-b.y)<10)return alert("drag a box first");
+  const k=img.naturalWidth/img.getBoundingClientRect().width;
+  const x=Math.min(a.x,b.x)*k,y=Math.min(a.y,b.y)*k,w=Math.abs(a.x-b.x)*k,h=Math.abs(a.y-b.y)*k;
+  const c=document.createElement("canvas");c.width=Math.round(w);c.height=Math.round(h);
+  c.getContext("2d").drawImage(img,x,y,w,h,0,0,c.width,c.height);
+  close(c.toDataURL("image/jpeg",0.95));});});}
+
 const render={};
 function addRes(c,b64,kind){const d=document.createElement("div");d.className="item";
  d.innerHTML=`${kind==="video"?`<video src="${b64}" controls loop></video>`:`<img src="${b64}">`}`;c.prepend(d);}
@@ -140,6 +163,8 @@ render.image=()=>{$("#view-image").innerHTML=`
  <div class="card"><h2>Character turnaround</h2>
   <div class="hint">Pick 1–3 photos of the SAME person (more angles = more accurate) → four clean angles (front, 3/4, back, T-pose) locked to that person, plus one combined sheet. Best accuracy: Qwen-Image 2.1 Omni (35-step), not the turbo.</div>
   <div id="tr_ref" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px"></div>
+  <div class="hint">More than one person in a photo? Select it, tap <b>✂ Crop one person</b>, drag a box around that person, and the crop replaces it in your selection.</div>
+  <button class="ghost" id="tr_crop" type="button">✂ Crop one person</button>
   <div class="row" style="margin-top:10px">
    <div><label>Model (reference-capable)</label><select id="tr_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
    <div><label>Seed (blank=random)</label><input id="tr_seed" type="number" value="101"></div>
@@ -230,6 +255,12 @@ render.image=()=>{$("#view-image").innerHTML=`
    if(trRefs.includes(id))trRefs=trRefs.filter(x=>x!==id);else if(trRefs.length<3)trRefs.push(id);else alert("3 photos max");drawTR();});
   wireUploads($("#tr_ref"),ids=>{for(const id of ids)if(trRefs.length<3&&!trRefs.includes(id))trRefs.push(id);drawTR();});};
  drawTR();
+ // Crop one person: drag a box on the last selected photo; the crop is saved to the library and swapped into the selection.
+ $("#tr_crop").onclick=async()=>{const id=trRefs[trRefs.length-1],it=state.library.find(i=>i.id===id);
+  if(!it)return alert("select the photo to crop first");
+  const out=await cropBox(it.b64);if(!out)return;
+  const nid=await idbPut({kind:"image",b64:out,prompt:"cropped person"});
+  trRefs[trRefs.length-1]=nid;await refreshLib();drawTR();};
  {const o=[...$("#tr_model").options].find(o=>o.dataset.id==="qwen-omni-35");if(o)o.selected=true;}
  // One run's settings, kept so a single angle can be redone later with the same person and model.
  let trRun=null;
