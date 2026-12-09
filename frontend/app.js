@@ -231,36 +231,54 @@ render.image=()=>{$("#view-image").innerHTML=`
   wireUploads($("#tr_ref"),ids=>{for(const id of ids)if(trRefs.length<3&&!trRefs.includes(id))trRefs.push(id);drawTR();});};
  drawTR();
  {const o=[...$("#tr_model").options].find(o=>o.dataset.id==="qwen-omni-35");if(o)o.selected=true;}
+ // One run's settings, kept so a single angle can be redone later with the same person and model.
+ let trRun=null;
+ const TR_NAME=["1 front","2 three-quarter","3 back","4 T-pose"];
+ const trAngle=async(k,seed,busy)=>{const {photos,md,mesh,shots}=trRun,d=md.defaults||{};
+  const front=mesh&&k>0&&shots[0]?[shots[0]]:[],refs=[...photos,...front],n=photos.length;
+  const who=n>1?`the person shown in reference images 1 to ${n} (all the same person)`:"the person in reference image 1";
+  const anchor=front.length?` Reference image ${n+1} is a front view of this person: use it only for identity, not for pose.`:"";
+  const prompt=`Change the pose and camera angle to a ${TR_POS[k]}. This new angle is required: do not copy the pose or framing of the reference images. Photorealistic, full body of exactly ${who}: identical face and facial features, identical eye shape and color, nose, lips, jawline and ears, identical skin tone, skin texture and any marks or tattoos, identical hair color, length and style, identical height, build and body proportions. Do not beautify, idealize, age or change the person.${anchor} Plain solid white background, even soft studio light, whole body in frame head to feet, sharp focus, no text, no watermark.`;
+  const r=await genImage({repo_id:trRun.repo,model_id:md.id,prompt,
+   width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed,
+   device:state.settings.device,dtype:state.settings.dtype,
+   ref_mode:"edit",reference_images:refs,...ipFields(md)},busy,`${TR_NAME[k]}`);
+  if(r)await idbPut({kind:"image",b64:r.image,prompt:"turnaround "+TR_POS[k],seed});
+  return r&&r.image;};
+ // Draw the 4 angle tiles (each with a redo button) and the combined sheet under them.
+ const trDraw=()=>{const el=$("#tr_res");el.innerHTML="";
+  trRun.shots.forEach((b64,k)=>{if(!b64)return;const d=document.createElement("div");d.className="item";
+   d.innerHTML=`<img src="${b64}"><div class="tag">${TR_NAME[k]}</div><button class="redo" type="button">↻ redo</button>`;
+   $(".redo",d).onclick=()=>trRedo(k);el.append(d);});
+  if(trRun.sheet){const d=document.createElement("div");d.className="item wide";
+   d.innerHTML=`<img src="${trRun.sheet}"><div class="tag">combined sheet</div>`;el.append(d);}};
+ const trMakeSheet=async()=>{if($("#tr_sheet").value!=="1"||trRun.shots.filter(Boolean).length<TR_POS.length)return;
+  $("#tr_busy").textContent="combining the 4 angles into one sheet…";
+  trRun.sheet=await trSheet(trRun.shots);
+  await idbPut({kind:"image",b64:trRun.sheet,prompt:"turnaround sheet (4 angles)",seed:trRun.seed});};
+ const trBusy=on=>{$("#tr_go").disabled=on;$$("#tr_res .redo").forEach(b=>b.disabled=on);};
+ // Redo one angle with a fresh seed (the other angles and the person stay as they are), then rebuild the sheet.
+ const trRedo=async(k)=>{if(!trRun)return;trBusy(true);
+  const seed=Math.floor(Math.random()*2**31);
+  try{const img=await trAngle(k,seed,$("#tr_busy"));
+   if(img){trRun.shots[k]=img;trRun.sheet=null;await trMakeSheet();trDraw();
+    $("#tr_busy").textContent=`${TR_NAME[k]} redone (seed ${seed}); sheet updated`;}}
+  catch(e){$("#tr_busy").textContent="error: "+e.message;}
+  finally{trBusy(false);refreshLib();}};
  $("#tr_go").onclick=async()=>{const photos=trRefs.map(id=>state.library.find(i=>i.id===id)).filter(Boolean).map(i=>i.b64);if(!photos.length)return alert("pick 1–3 photos of the person");
   const md=selModel($("#tr_model"));if(!md.id)return alert("pick a reference-capable model");
-  const d=md.defaults||{},sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv;
-  const btn=$("#tr_go");btn.disabled=true;
-  const shots=[],mesh=$("#tr_mesh").value==="1",TR_NAME=["1 front","2 three-quarter","3 back","4 T-pose"];
-  const show=(b64,label,wide)=>{const d=document.createElement("div");d.className="item"+(wide?" wide":"");
-   d.innerHTML=`<img src="${b64}"><div class="tag">${label}</div>`;$("#tr_res").append(d);};
-  $("#tr_res").innerHTML="";
+  const sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv;
+  trRun={photos,md,repo:$("#tr_model").value,mesh:$("#tr_mesh").value==="1",seed,shots:[],sheet:null};
+  $("#tr_res").innerHTML="";trBusy(true);
   try{for(let k=0;k<TR_POS.length;k++){
-    $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_POS[k].slice(0,30)}…`;
-    const refs=mesh&&shots.length?[...photos,shots[0]]:photos,n=photos.length;
-    const who=n>1?`the person shown in reference images 1 to ${n} (all the same person)`:"the person in reference image 1";
-    const anchor=refs.length>n?` Reference image ${n+1} is a front view of this person: use it only for identity, not for pose.`:"";
-    const prompt=`Change the pose and camera angle to a ${TR_POS[k]}. This new angle is required: do not copy the pose or framing of the reference images. Photorealistic, full body of exactly ${who}: identical face and facial features, identical eye shape and color, nose, lips, jawline and ears, identical skin tone, skin texture and any marks or tattoos, identical hair color, length and style, identical height, build and body proportions. Do not beautify, idealize, age or change the person.${anchor} Plain solid white background, even soft studio light, whole body in frame head to feet, sharp focus, no text, no watermark.`;
-    const r=await genImage({repo_id:$("#tr_model").value,model_id:md.id,prompt,
-     width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed:seed+k,
-     device:state.settings.device,dtype:state.settings.dtype,
-     ref_mode:"edit",reference_images:refs,...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`);
-    if(!r)break;
-    show(r.image,TR_NAME[k]);
-    shots.push(r.image);
-    await idbPut({kind:"image",b64:r.image,prompt:"turnaround "+TR_POS[k],seed});}
-   if(shots.length===TR_POS.length&&$("#tr_sheet").value==="1"){
-    $("#tr_busy").textContent="combining the 4 angles into one sheet…";
-    try{const sheet=await trSheet(shots);show(sheet,"combined sheet",true);
-     await idbPut({kind:"image",b64:sheet,prompt:"turnaround sheet (4 angles)",seed});}
-    catch(e){$("#tr_busy").textContent="4 angles saved, but the sheet failed: "+e.message;return;}}
-   $("#tr_busy").textContent="done — the combined sheet is at the bottom; use it as one clean reference";}
+    $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_NAME[k]}…`;
+    const img=await trAngle(k,seed+k,$("#tr_busy"));if(!img)break;
+    trRun.shots[k]=img;trDraw();}
+   try{await trMakeSheet();trDraw();}
+   catch(e){$("#tr_busy").textContent="4 angles saved, but the sheet failed: "+e.message;return;}
+   $("#tr_busy").textContent="done — tap ↻ redo on any bad angle; the sheet at the bottom updates itself";}
   catch(e){$("#tr_busy").textContent="error: "+e.message;}
-  finally{btn.disabled=false;refreshLib();}};
+  finally{trBusy(false);refreshLib();}};
  // ---- remix ----
  let rxBase=null,rxSrc=null,rxC=null;   // rxC = base picture dimensions (canvas matches it to keep framing)
  const drawRX=(which)=>{const el=$(which==="b"?"#rx_base":"#rx_src");

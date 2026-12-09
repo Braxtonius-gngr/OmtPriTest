@@ -27,3 +27,4 @@ button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)
 .grid .item.wide{grid-column:1/-1;aspect-ratio:auto}
 .grid .item.wide img{height:auto;object-fit:contain}
 .grid .item .tag{position:absolute;left:6px;top:6px;padding:2px 8px;border-radius:6px;background:#000a;color:#fff;font-size:12px}
+.grid .item .redo{position:absolute;right:6px;bottom:6px;padding:6px 12px;border-radius:8px;border:0;background:#000c;color:#fff;font-size:14px}
