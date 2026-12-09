@@ -138,7 +138,7 @@ render.image=()=>{$("#view-image").innerHTML=`
   <button id="im_go">Make pictures</button> <span class="hint" id="im_busy"></span>
  </div>
  <div class="card"><h2>Character turnaround</h2>
-  <div class="hint">Pick one photo of a person → four clean angles (front, 3/4, back, T-pose) of the SAME person. Great for making good references. Same seed, so the person stays the same.</div>
+  <div class="hint">Pick 1–3 photos of the SAME person (more angles = more accurate) → four clean angles (front, 3/4, back, T-pose) locked to that person, plus one combined sheet. Best accuracy: Qwen-Image 2.1 Omni (35-step), not the turbo.</div>
   <div id="tr_ref" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px"></div>
   <div class="row" style="margin-top:10px">
    <div><label>Model (reference-capable)</label><select id="tr_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
@@ -221,24 +221,29 @@ render.image=()=>{$("#view-image").innerHTML=`
   "three-quarter view, body turned about 45 degrees away from the camera",
   "full back view, head turned slightly to show the profile",
   "neutral T-pose, both arms straight out to the sides"];
- let trRef=null;
+ let trRefs=[];   // up to 3 photos of one person
  const drawTR=()=>{const imgs=state.library.filter(i=>i.kind==="image");
-  $("#tr_ref").innerHTML=imgs.map(i=>`<img class="thumb${trRef===i.id?" sel":""}" data-tid="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
-  $$("#tr_ref .thumb").forEach(t=>t.onclick=()=>{trRef=trRef===+t.dataset.tid?null:+t.dataset.tid;drawTR();});
-  wireUploads($("#tr_ref"),ids=>{if(!trRef&&ids.length)trRef=ids[0];drawTR();});};
+  $("#tr_ref").innerHTML=imgs.map(i=>`<img class="thumb${trRefs.includes(i.id)?" sel":""}" data-tid="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
+  $$("#tr_ref .thumb").forEach(t=>t.onclick=()=>{const id=+t.dataset.tid;
+   if(trRefs.includes(id))trRefs=trRefs.filter(x=>x!==id);else if(trRefs.length<3)trRefs.push(id);else alert("3 photos max");drawTR();});
+  wireUploads($("#tr_ref"),ids=>{for(const id of ids)if(trRefs.length<3&&!trRefs.includes(id))trRefs.push(id);drawTR();});};
  drawTR();
- $("#tr_go").onclick=async()=>{const it=state.library.find(i=>i.id===trRef);if(!it)return alert("pick a photo of the person");
+ {const o=[...$("#tr_model").options].find(o=>o.dataset.id==="qwen-omni-35");if(o)o.selected=true;}
+ $("#tr_go").onclick=async()=>{const photos=trRefs.map(id=>state.library.find(i=>i.id===id)).filter(Boolean).map(i=>i.b64);if(!photos.length)return alert("pick 1–3 photos of the person");
   const md=selModel($("#tr_model"));if(!md.id)return alert("pick a reference-capable model");
   const d=md.defaults||{},sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv;
   const btn=$("#tr_go");btn.disabled=true;
   const shots=[],mesh=$("#tr_mesh").value==="1";
   try{for(let k=0;k<TR_POS.length;k++){
     $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_POS[k].slice(0,30)}…`;
-    const prompt=`Character turnaround sheet, ${TR_POS[k]}: full body of the exact same person as in the reference image, same face, hair, skin and build. Plain solid white background, even studio light, full body in frame, no text, no watermark.`;
+    const refs=mesh&&shots.length?[...photos,shots[0]]:photos,n=photos.length;
+    const who=n>1?`the person shown in reference images 1 to ${n} (all the same person)`:"the person in reference image 1";
+    const anchor=refs.length>n?` Reference image ${n+1} is the approved front view of this person: match it exactly.`:"";
+    const prompt=`Photorealistic character turnaround, ${TR_POS[k]}. Full body of exactly ${who}: identical face and facial features, identical eye shape and color, nose, lips, jawline and ears, identical skin tone, skin texture and any marks or tattoos, identical hair color, length and style, identical height, build and body proportions. Do not beautify, idealize, age or change the person.${anchor} Plain solid white background, even soft studio light, whole body in frame head to feet, sharp focus, no text, no watermark.`;
     const r=await genImage({repo_id:$("#tr_model").value,model_id:md.id,prompt,
      width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed,
      device:state.settings.device,dtype:state.settings.dtype,
-     ref_mode:"edit",reference_images:mesh&&shots.length?[it.b64,shots[0]]:[it.b64],...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`);
+     ref_mode:"edit",reference_images:refs,...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`);
     if(!r)break;
     addRes($("#tr_res"),r.image,"image");
     shots.push(r.image);
