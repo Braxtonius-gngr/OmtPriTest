@@ -209,7 +209,9 @@ render.image=()=>{$("#view-image").innerHTML=`
   finally{btn.disabled=false;refreshLib();}};
  // ---- turnaround ----
  // Lay the angle shots side by side on one white canvas (one reference image for edit models and the cast).
- const trSheet=async(b64s)=>{const ims=await Promise.all(b64s.map(b=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=b;})));
+ const trSheet=async(b64s)=>{const load=(b,k)=>new Promise((ok,no)=>{const i=new Image(),t=setTimeout(()=>no(new Error(`angle ${k+1} did not load`)),20000);
+   i.onload=()=>{clearTimeout(t);ok(i);};i.onerror=()=>{clearTimeout(t);no(new Error(`angle ${k+1} is not a readable image`));};i.src=b;});
+  const ims=await Promise.all(b64s.map(load));
   const h=Math.min(...ims.map(i=>i.naturalHeight)),ws=ims.map(i=>Math.round(i.naturalWidth*h/i.naturalHeight)),gap=16;
   const c=document.createElement("canvas");c.width=ws.reduce((a,b)=>a+b,0)+gap*(ims.length+1);c.height=h+gap*2;
   const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
@@ -242,8 +244,10 @@ render.image=()=>{$("#view-image").innerHTML=`
     shots.push(r.image);
     await idbPut({kind:"image",b64:r.image,prompt:"turnaround "+TR_POS[k],seed});}
    if(shots.length===TR_POS.length&&$("#tr_sheet").value==="1"){
-    const sheet=await trSheet(shots);addRes($("#tr_res"),sheet,"image");
-    await idbPut({kind:"image",b64:sheet,prompt:"turnaround sheet (4 angles)",seed});}
+    $("#tr_busy").textContent="combining the 4 angles into one sheet…";
+    try{const sheet=await trSheet(shots);addRes($("#tr_res"),sheet,"image");
+     await idbPut({kind:"image",b64:sheet,prompt:"turnaround sheet (4 angles)",seed});}
+    catch(e){$("#tr_busy").textContent="4 angles saved, but the sheet failed: "+e.message;return;}}
    $("#tr_busy").textContent="done — the combined sheet is the last picture; use it as one clean reference";}
   catch(e){$("#tr_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};
