@@ -212,10 +212,12 @@ render.image=()=>{$("#view-image").innerHTML=`
  const trSheet=async(b64s)=>{const load=(b,k)=>new Promise((ok,no)=>{const i=new Image(),t=setTimeout(()=>no(new Error(`angle ${k+1} did not load`)),20000);
    i.onload=()=>{clearTimeout(t);ok(i);};i.onerror=()=>{clearTimeout(t);no(new Error(`angle ${k+1} is not a readable image`));};i.src=b;});
   const ims=await Promise.all(b64s.map(load));
-  const h=Math.min(...ims.map(i=>i.naturalHeight)),ws=ims.map(i=>Math.round(i.naturalWidth*h/i.naturalHeight)),gap=16;
-  const c=document.createElement("canvas");c.width=ws.reduce((a,b)=>a+b,0)+gap*(ims.length+1);c.height=h+gap*2;
+  const h=Math.min(...ims.map(i=>i.naturalHeight)),w=Math.max(...ims.map(i=>Math.round(i.naturalWidth*h/i.naturalHeight))),gap=16;
+  const cols=ims.length>2?2:ims.length,rows=Math.ceil(ims.length/cols);
+  const c=document.createElement("canvas");c.width=cols*w+gap*(cols+1);c.height=rows*h+gap*(rows+1);
   const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
-  let x=gap;ims.forEach((im,k)=>{g.drawImage(im,x,gap,ws[k],h);x+=ws[k]+gap;});
+  ims.forEach((im,k)=>{const iw=Math.round(im.naturalWidth*h/im.naturalHeight),cx=gap+(k%cols)*(w+gap),cy=gap+Math.floor(k/cols)*(h+gap);
+   g.drawImage(im,cx+(w-iw)/2,cy,iw,h);});
   return c.toDataURL("image/jpeg",0.92);};
  const TR_POS=["front view: the person stands facing the camera straight on, arms relaxed at the sides",
   "three-quarter view: rotate the person about 45 degrees to their left, so one shoulder is nearer the camera and the face is seen at three-quarter angle",
@@ -233,7 +235,10 @@ render.image=()=>{$("#view-image").innerHTML=`
   const md=selModel($("#tr_model"));if(!md.id)return alert("pick a reference-capable model");
   const d=md.defaults||{},sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv;
   const btn=$("#tr_go");btn.disabled=true;
-  const shots=[],mesh=$("#tr_mesh").value==="1";
+  const shots=[],mesh=$("#tr_mesh").value==="1",TR_NAME=["1 front","2 three-quarter","3 back","4 T-pose"];
+  const show=(b64,label,wide)=>{const d=document.createElement("div");d.className="item"+(wide?" wide":"");
+   d.innerHTML=`<img src="${b64}"><div class="tag">${label}</div>`;$("#tr_res").append(d);};
+  $("#tr_res").innerHTML="";
   try{for(let k=0;k<TR_POS.length;k++){
     $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_POS[k].slice(0,30)}…`;
     const refs=mesh&&shots.length?[...photos,shots[0]]:photos,n=photos.length;
@@ -245,15 +250,15 @@ render.image=()=>{$("#view-image").innerHTML=`
      device:state.settings.device,dtype:state.settings.dtype,
      ref_mode:"edit",reference_images:refs,...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`);
     if(!r)break;
-    addRes($("#tr_res"),r.image,"image");
+    show(r.image,TR_NAME[k]);
     shots.push(r.image);
     await idbPut({kind:"image",b64:r.image,prompt:"turnaround "+TR_POS[k],seed});}
    if(shots.length===TR_POS.length&&$("#tr_sheet").value==="1"){
     $("#tr_busy").textContent="combining the 4 angles into one sheet…";
-    try{const sheet=await trSheet(shots);addRes($("#tr_res"),sheet,"image");
+    try{const sheet=await trSheet(shots);show(sheet,"combined sheet",true);
      await idbPut({kind:"image",b64:sheet,prompt:"turnaround sheet (4 angles)",seed});}
     catch(e){$("#tr_busy").textContent="4 angles saved, but the sheet failed: "+e.message;return;}}
-   $("#tr_busy").textContent="done — the combined sheet is the last picture; use it as one clean reference";}
+   $("#tr_busy").textContent="done — the combined sheet is at the bottom; use it as one clean reference";}
   catch(e){$("#tr_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};
  // ---- remix ----

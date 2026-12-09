@@ -24,3 +24,6 @@ button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)
 .live .bar i{display:block;height:100%;background:var(--acc);transition:width .4s}
 .upl{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;margin:10px 0;border:1px dashed var(--acc);
  border-radius:8px;color:var(--acc);cursor:pointer;font-weight:600;font-size:14px}
+.grid .item.wide{grid-column:1/-1;aspect-ratio:auto}
+.grid .item.wide img{height:auto;object-fit:contain}
+.grid .item .tag{position:absolute;left:6px;top:6px;padding:2px 8px;border-radius:6px;background:#000a;color:#fff;font-size:12px}
