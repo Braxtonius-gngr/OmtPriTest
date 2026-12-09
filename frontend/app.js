@@ -419,6 +419,35 @@ render.settings=()=>{const s=state.settings;
   s.repoOverrides={};$$("[data-mid]").forEach(el=>{const m=modelById(el.dataset.mid);const v=el.value.trim();if(v&&v!==m.repo_id)s.repoOverrides[m.id]=v;});
   save();render.settings();$("#st_ok").textContent="saved";};};
 
+
+// ---- box: run the VM from the phone (status, logs, free GPU, restart, update) ----
+let _boxTimer;
+render.box=()=>{const v=$("#view-box");v.innerHTML=`
+ <div class="card"><h2>Box</h2><div id="bx_stat" class="hint">checking…</div>
+  <button id="bx_ref" class="ghost">Refresh</button> <button id="bx_free" class="ghost">Free GPU</button>
+  <button id="bx_rst">Restart server</button> <button id="bx_upd" class="ghost">Update &amp; restart</button>
+  <div id="bx_msg" class="hint"></div></div>
+ <div class="card"><h2>Logs</h2><pre id="bx_log" style="white-space:pre-wrap;font-size:12px;max-height:50vh;overflow:auto;margin:0"></pre></div>`;
+ const msg=t=>$("#bx_msg").textContent=t;
+ const bar=(a,b)=>b?`${a}/${b} (${Math.round(100*a/b)}%)`:"?";
+ async function refresh(){if(!$("#bx_stat"))return clearInterval(_boxTimer);
+  try{const s=await(await fetch("/api/box/status")).json();const g=s.gpu;
+   $("#bx_stat").innerHTML=`<b style="color:var(--acc)">server up</b> · ${Math.floor(s.uptime_s/60)} min · ${s.busy?"<b>generating</b>":"idle"}<br>
+    GPU: ${g?`${g.name} · VRAM ${bar(g.mem_used_mb,g.mem_total_mb)} MB · ${g.util_pct}% util`:(s.gpu_raw||"n/a")}<br>
+    RAM free: ${s.ram_gb.MemAvailable??"?"} / ${s.ram_gb.MemTotal??"?"} GB · Volume: ${s.volume_mounted?bar(s.volume.used_gb,s.volume.total_gb)+" GB":"<b>NOT MOUNTED</b>"}<br>
+    Loaded: ${s.loaded_models.length?s.loaded_models.join(", "):"none"} · ${s.commit}`;
+   const l=await(await fetch("/api/box/logs?n=80")).json();const el=$("#bx_log");
+   const atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-20;el.textContent=l.lines.join("");if(atEnd)el.scrollTop=el.scrollHeight;
+  }catch(e){$("#bx_stat").innerHTML=`<b style="color:#e07a7a">server not answering</b> (restarting, or the VM/Tailscale is down)`;}}
+ async function act(path,confirmMsg){if(confirmMsg&&!confirm(confirmMsg))return;msg("…");
+  try{const r=await(await fetch("/api/box/"+path,{method:"POST"})).json();msg(r.msg);}catch(e){msg("sent; server went down to restart");}
+  setTimeout(refresh,1500);}
+ $("#bx_ref").onclick=refresh;
+ $("#bx_free").onclick=()=>act("free");
+ $("#bx_rst").onclick=()=>act("restart","Restart the server? Any running generation is lost.");
+ $("#bx_upd").onclick=()=>act("update","Pull the latest code and restart?");
+ clearInterval(_boxTimer);_boxTimer=setInterval(refresh,5000);refresh();};
+
 // ---- boot ----
 (async()=>{load();try{state.models=await(await fetch("/api/models")).json();}catch(e){state.models=[];}
  route();refreshLib();})();

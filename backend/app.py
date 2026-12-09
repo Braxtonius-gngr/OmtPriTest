@@ -433,6 +433,9 @@ def video(r:VidReq):
     except Exception as e: return _err(e)
     finally: _gpu.release()
 
+from .box import router as _box_router
+app.include_router(_box_router)
+
 @app.get("/")
 def index(): return FileResponse(os.path.join(FRONT_DIR,"index.html"))
 app.mount("/static", StaticFiles(directory=FRONT_DIR), name="static")
