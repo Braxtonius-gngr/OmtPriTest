@@ -7,3 +7,6 @@ photos/
 __pycache__/
 logs/
 .aider*
+ref_train/
+ref_lora/
+ai-toolkit/

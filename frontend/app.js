@@ -102,6 +102,29 @@ window.libAct=async(id,a)=>{const it=state.library.find(x=>x.id===id);
  await refreshLib();const r=location.hash.replace(/^#\/?/,"")||"image";
  if(r==="image")window.redrawRefs?.();else if(r==="film")window.redrawCast?.();};
 
+// ---- crop dialog: resolves to a JPEG data URL of the boxed area, or null if cancelled ----
+function cropBox(src){return new Promise(done=>{
+ const ov=document.createElement("div");ov.className="cropov";
+ ov.innerHTML=`<div class="cropbar"><span>Drag a box around ONE person</span><button type="button" class="ghost" data-a="no">Cancel</button><button type="button" data-a="ok">Use crop</button></div>
+  <div class="cropwrap"><img src="${src}"><div class="cropsel"></div></div>`;
+ document.body.append(ov);
+ const img=$("img",ov),sel=$(".cropsel",ov);let a=null,b=null;
+ const pt=e=>{const r=img.getBoundingClientRect();return{x:Math.max(0,Math.min(r.width,e.clientX-r.left)),y:Math.max(0,Math.min(r.height,e.clientY-r.top))};};
+ const paint=()=>{if(!a||!b)return;const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);
+  Object.assign(sel.style,{display:"block",left:x+"px",top:y+"px",width:Math.abs(a.x-b.x)+"px",height:Math.abs(a.y-b.y)+"px"});};
+ img.style.touchAction="none";img.draggable=false;
+ img.onpointerdown=e=>{e.preventDefault();img.setPointerCapture(e.pointerId);a=pt(e);b=a;paint();};
+ img.onpointermove=e=>{if(a&&e.buttons){b=pt(e);paint();}};
+ const close=v=>{ov.remove();done(v);};
+ $$("button",ov).forEach(btn=>btn.onclick=()=>{
+  if(btn.dataset.a==="no")return close(null);
+  if(!a||!b||Math.abs(a.x-b.x)<10||Math.abs(a.y-b.y)<10)return alert("drag a box first");
+  const k=img.naturalWidth/img.getBoundingClientRect().width;
+  const x=Math.min(a.x,b.x)*k,y=Math.min(a.y,b.y)*k,w=Math.abs(a.x-b.x)*k,h=Math.abs(a.y-b.y)*k;
+  const c=document.createElement("canvas");c.width=Math.round(w);c.height=Math.round(h);
+  c.getContext("2d").drawImage(img,x,y,w,h,0,0,c.width,c.height);
+  close(c.toDataURL("image/jpeg",0.95));});});}
+
 const render={};
 function addRes(c,b64,kind){const d=document.createElement("div");d.className="item";
  d.innerHTML=`${kind==="video"?`<video src="${b64}" controls loop></video>`:`<img src="${b64}">`}`;c.prepend(d);}
@@ -138,11 +161,15 @@ render.image=()=>{$("#view-image").innerHTML=`
   <button id="im_go">Make pictures</button> <span class="hint" id="im_busy"></span>
  </div>
  <div class="card"><h2>Character turnaround</h2>
-  <div class="hint">Pick one photo of a person → four clean angles (front, 3/4, back, T-pose) of the SAME person. Great for making good references. Same seed, so the person stays the same.</div>
+  <div class="hint">Pick 1–3 photos of the SAME person (more angles = more accurate) → four clean angles (front, 3/4, back, T-pose) locked to that person, plus one combined sheet. Best accuracy: Qwen-Image 2.1 Omni (35-step), not the turbo.</div>
   <div id="tr_ref" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px"></div>
+  <div class="hint">More than one person in a photo? Select it, tap <b>✂ Crop one person</b>, drag a box around that person, and the crop replaces it in your selection.</div>
+  <button class="ghost" id="tr_crop" type="button">✂ Crop one person</button>
   <div class="row" style="margin-top:10px">
    <div><label>Model (reference-capable)</label><select id="tr_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
-   <div><label>Seed (blank=random)</label><input id="tr_seed" type="number" value="101"></div></div>
+   <div><label>Seed (blank=random)</label><input id="tr_seed" type="number" value="101"></div>
+   <div><label>Combine into one sheet</label><select id="tr_sheet"><option value="1">yes</option><option value="0">no</option></select></div>
+   <div><label>Match angles to the front view</label><select id="tr_mesh"><option value="0">no</option><option value="1">yes</option></select></div></div>
   <button id="tr_go">Make 4 angles</button> <span class="hint" id="tr_busy"></span>
   <div id="tr_res" class="grid"></div>
  </div>
@@ -206,33 +233,83 @@ render.image=()=>{$("#view-image").innerHTML=`
   catch(e){$("#im_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};
  // ---- turnaround ----
- const TR_POS=["front view, facing the camera straight on",
-  "three-quarter view, body turned about 45 degrees away from the camera",
-  "full back view, head turned slightly to show the profile",
-  "neutral T-pose, both arms straight out to the sides"];
- let trRef=null;
+ // Lay the angle shots side by side on one white canvas (one reference image for edit models and the cast).
+ const trSheet=async(b64s)=>{const load=(b,k)=>new Promise((ok,no)=>{const i=new Image(),t=setTimeout(()=>no(new Error(`angle ${k+1} did not load`)),20000);
+   i.onload=()=>{clearTimeout(t);ok(i);};i.onerror=()=>{clearTimeout(t);no(new Error(`angle ${k+1} is not a readable image`));};i.src=b;});
+  const ims=await Promise.all(b64s.map(load));
+  const h=Math.min(...ims.map(i=>i.naturalHeight)),w=Math.max(...ims.map(i=>Math.round(i.naturalWidth*h/i.naturalHeight))),gap=16;
+  const cols=ims.length>2?2:ims.length,rows=Math.ceil(ims.length/cols);
+  const c=document.createElement("canvas");c.width=cols*w+gap*(cols+1);c.height=rows*h+gap*(rows+1);
+  const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
+  ims.forEach((im,k)=>{const iw=Math.round(im.naturalWidth*h/im.naturalHeight),cx=gap+(k%cols)*(w+gap),cy=gap+Math.floor(k/cols)*(h+gap);
+   g.drawImage(im,cx+(w-iw)/2,cy,iw,h);});
+  return c.toDataURL("image/jpeg",0.92);};
+ const TR_POS=["front view: the person stands facing the camera straight on, arms relaxed at the sides",
+  "three-quarter view: rotate the person about 45 degrees to their left, so one shoulder is nearer the camera and the face is seen at three-quarter angle",
+  "back view: rotate the person 180 degrees so we see their back, the back of the head and the backs of the legs; the face is NOT visible",
+  "T-pose: the person faces the camera with both arms raised straight out to the sides at shoulder height, palms down, feet shoulder-width apart"];
+ let trRefs=[];   // up to 3 photos of one person
  const drawTR=()=>{const imgs=state.library.filter(i=>i.kind==="image");
-  $("#tr_ref").innerHTML=imgs.map(i=>`<img class="thumb${trRef===i.id?" sel":""}" data-tid="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
-  $$("#tr_ref .thumb").forEach(t=>t.onclick=()=>{trRef=trRef===+t.dataset.tid?null:+t.dataset.tid;drawTR();});
-  wireUploads($("#tr_ref"),ids=>{if(!trRef&&ids.length)trRef=ids[0];drawTR();});};
+  $("#tr_ref").innerHTML=imgs.map(i=>`<img class="thumb${trRefs.includes(i.id)?" sel":""}" data-tid="${i.id}" src="${i.b64}">`).join("")+uploadBtn("Upload");
+  $$("#tr_ref .thumb").forEach(t=>t.onclick=()=>{const id=+t.dataset.tid;
+   if(trRefs.includes(id))trRefs=trRefs.filter(x=>x!==id);else if(trRefs.length<3)trRefs.push(id);else alert("3 photos max");drawTR();});
+  wireUploads($("#tr_ref"),ids=>{for(const id of ids)if(trRefs.length<3&&!trRefs.includes(id))trRefs.push(id);drawTR();});};
  drawTR();
- $("#tr_go").onclick=async()=>{const it=state.library.find(i=>i.id===trRef);if(!it)return alert("pick a photo of the person");
-  const md=selModel($("#tr_model"));if(!md.id)return alert("pick a reference-capable model");
-  const d=md.defaults||{},seed=Math.floor(Math.random()*2**31);
-  const btn=$("#tr_go");btn.disabled=true;
-  try{for(let k=0;k<TR_POS.length;k++){
-    $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_POS[k].slice(0,30)}…`;
-    const prompt=`Character turnaround sheet, ${TR_POS[k]}: full body of the exact same person as in the reference image, same face, hair, skin and build. Plain solid white background, even studio light, full body in frame, no text, no watermark.`;
-    const r=await genImage({repo_id:$("#tr_model").value,model_id:md.id,prompt,
-     width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed,
-     device:state.settings.device,dtype:state.settings.dtype,
-     ref_mode:"edit",reference_images:[it.b64],...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`);
-    if(!r)break;
-    addRes($("#tr_res"),r.image,"image");
-    await idbPut({kind:"image",b64:r.image,prompt:"turnaround "+TR_POS[k],seed});}
-   $("#tr_busy").textContent="done — add the good ones to the cast";}
+ // Crop one person: drag a box on the last selected photo; the crop is saved to the library and swapped into the selection.
+ $("#tr_crop").onclick=async()=>{const id=trRefs[trRefs.length-1],it=state.library.find(i=>i.id===id);
+  if(!it)return alert("select the photo to crop first");
+  const out=await cropBox(it.b64);if(!out)return;
+  const nid=await idbPut({kind:"image",b64:out,prompt:"cropped person"});
+  trRefs[trRefs.length-1]=nid;await refreshLib();drawTR();};
+ {const o=[...$("#tr_model").options].find(o=>o.dataset.id==="qwen-omni-35");if(o)o.selected=true;}
+ // One run's settings, kept so a single angle can be redone later with the same person and model.
+ let trRun=null;
+ const TR_NAME=["1 front","2 three-quarter","3 back","4 T-pose"];
+ const trAngle=async(k,seed,busy)=>{const {photos,md,mesh,shots}=trRun,d=md.defaults||{};
+  const front=mesh&&k>0&&shots[0]?[shots[0]]:[],refs=[...photos,...front],n=photos.length;
+  const who=n>1?`the person shown in reference images 1 to ${n} (all the same person)`:"the person in reference image 1";
+  const anchor=front.length?` Reference image ${n+1} is a front view of this person: use it only for identity, not for pose.`:"";
+  const prompt=`Change the pose and camera angle to a ${TR_POS[k]}. This new angle is required: do not copy the pose or framing of the reference images. Photorealistic, full body of exactly ${who}: identical face and facial features, identical eye shape and color, nose, lips, jawline and ears, identical skin tone, skin texture and any marks or tattoos, identical hair color, length and style, identical height, build and body proportions. Do not beautify, idealize, age or change the person.${anchor} Plain solid white background, even soft studio light, whole body in frame head to feet, sharp focus, no text, no watermark.`;
+  const r=await genImage({repo_id:trRun.repo,model_id:md.id,prompt,
+   width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed,
+   device:state.settings.device,dtype:state.settings.dtype,
+   ref_mode:"edit",reference_images:refs,...ipFields(md)},busy,`${TR_NAME[k]}`);
+  if(r)await idbPut({kind:"image",b64:r.image,prompt:"turnaround "+TR_POS[k],seed});
+  return r&&r.image;};
+ // Draw the 4 angle tiles (each with a redo button) and the combined sheet under them.
+ const trDraw=()=>{const el=$("#tr_res");el.innerHTML="";
+  trRun.shots.forEach((b64,k)=>{if(!b64)return;const d=document.createElement("div");d.className="item";
+   d.innerHTML=`<img src="${b64}"><div class="tag">${TR_NAME[k]}</div><button class="redo" type="button">↻ redo</button>`;
+   $(".redo",d).onclick=()=>trRedo(k);el.append(d);});
+  if(trRun.sheet){const d=document.createElement("div");d.className="item wide";
+   d.innerHTML=`<img src="${trRun.sheet}"><div class="tag">combined sheet</div>`;el.append(d);}};
+ const trMakeSheet=async()=>{if($("#tr_sheet").value!=="1"||trRun.shots.filter(Boolean).length<TR_POS.length)return;
+  $("#tr_busy").textContent="combining the 4 angles into one sheet…";
+  trRun.sheet=await trSheet(trRun.shots);
+  await idbPut({kind:"image",b64:trRun.sheet,prompt:"turnaround sheet (4 angles)",seed:trRun.seed});};
+ const trBusy=on=>{$("#tr_go").disabled=on;$$("#tr_res .redo").forEach(b=>b.disabled=on);};
+ // Redo one angle with a fresh seed (the other angles and the person stay as they are), then rebuild the sheet.
+ const trRedo=async(k)=>{if(!trRun)return;trBusy(true);
+  const seed=Math.floor(Math.random()*2**31);
+  try{const img=await trAngle(k,seed,$("#tr_busy"));
+   if(img){trRun.shots[k]=img;trRun.sheet=null;await trMakeSheet();trDraw();
+    $("#tr_busy").textContent=`${TR_NAME[k]} redone (seed ${seed}); sheet updated`;}}
   catch(e){$("#tr_busy").textContent="error: "+e.message;}
-  finally{btn.disabled=false;refreshLib();}};
+  finally{trBusy(false);refreshLib();}};
+ $("#tr_go").onclick=async()=>{const photos=trRefs.map(id=>state.library.find(i=>i.id===id)).filter(Boolean).map(i=>i.b64);if(!photos.length)return alert("pick 1–3 photos of the person");
+  const md=selModel($("#tr_model"));if(!md.id)return alert("pick a reference-capable model");
+  const sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv;
+  trRun={photos,md,repo:$("#tr_model").value,mesh:$("#tr_mesh").value==="1",seed,shots:[],sheet:null};
+  $("#tr_res").innerHTML="";trBusy(true);
+  try{for(let k=0;k<TR_POS.length;k++){
+    $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_NAME[k]}…`;
+    const img=await trAngle(k,seed+k,$("#tr_busy"));if(!img)break;
+    trRun.shots[k]=img;trDraw();}
+   try{await trMakeSheet();trDraw();}
+   catch(e){$("#tr_busy").textContent="4 angles saved, but the sheet failed: "+e.message;return;}
+   $("#tr_busy").textContent="done — tap ↻ redo on any bad angle; the sheet at the bottom updates itself";}
+  catch(e){$("#tr_busy").textContent="error: "+e.message;}
+  finally{trBusy(false);refreshLib();}};
  // ---- remix ----
  let rxBase=null,rxSrc=null,rxC=null;   // rxC = base picture dimensions (canvas matches it to keep framing)
  const drawRX=(which)=>{const el=$(which==="b"?"#rx_base":"#rx_src");
@@ -418,6 +495,35 @@ render.settings=()=>{const s=state.settings;
    prefixOn:$("#st_pfxon").value=="1",rulesOn:$("#st_rules").value=="1",required:list($("#st_req").value),banned:list($("#st_ban").value)});
   s.repoOverrides={};$$("[data-mid]").forEach(el=>{const m=modelById(el.dataset.mid);const v=el.value.trim();if(v&&v!==m.repo_id)s.repoOverrides[m.id]=v;});
   save();render.settings();$("#st_ok").textContent="saved";};};
+
+
+// ---- box: run the VM from the phone (status, logs, free GPU, restart, update) ----
+let _boxTimer;
+render.box=()=>{const v=$("#view-box");v.innerHTML=`
+ <div class="card"><h2>Box</h2><div id="bx_stat" class="hint">checking…</div>
+  <button id="bx_ref" class="ghost">Refresh</button> <button id="bx_free" class="ghost">Free GPU</button>
+  <button id="bx_rst">Restart server</button> <button id="bx_upd" class="ghost">Update &amp; restart</button>
+  <div id="bx_msg" class="hint"></div></div>
+ <div class="card"><h2>Logs</h2><pre id="bx_log" style="white-space:pre-wrap;font-size:12px;max-height:50vh;overflow:auto;margin:0"></pre></div>`;
+ const msg=t=>$("#bx_msg").textContent=t;
+ const bar=(a,b)=>b?`${a}/${b} (${Math.round(100*a/b)}%)`:"?";
+ async function refresh(){if(!$("#bx_stat"))return clearInterval(_boxTimer);
+  try{const s=await(await fetch("/api/box/status")).json();const g=s.gpu;
+   $("#bx_stat").innerHTML=`<b style="color:var(--acc)">server up</b> · ${Math.floor(s.uptime_s/60)} min · ${s.busy?"<b>generating</b>":"idle"}<br>
+    GPU: ${g?`${g.name} · VRAM ${bar(g.mem_used_mb,g.mem_total_mb)} MB · ${g.util_pct}% util`:(s.gpu_raw||"n/a")}<br>
+    RAM free: ${s.ram_gb.MemAvailable??"?"} / ${s.ram_gb.MemTotal??"?"} GB · Volume: ${s.volume_mounted?bar(s.volume.used_gb,s.volume.total_gb)+" GB":"<b>NOT MOUNTED</b>"}<br>
+    Loaded: ${s.loaded_models.length?s.loaded_models.join(", "):"none"} · ${s.commit}`;
+   const l=await(await fetch("/api/box/logs?n=80")).json();const el=$("#bx_log");
+   const atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-20;el.textContent=l.lines.join("");if(atEnd)el.scrollTop=el.scrollHeight;
+  }catch(e){$("#bx_stat").innerHTML=`<b style="color:#e07a7a">server not answering</b> (restarting, or the VM/Tailscale is down)`;}}
+ async function act(path,confirmMsg){if(confirmMsg&&!confirm(confirmMsg))return;msg("…");
+  try{const r=await(await fetch("/api/box/"+path,{method:"POST"})).json();msg(r.msg);}catch(e){msg("sent; server went down to restart");}
+  setTimeout(refresh,1500);}
+ $("#bx_ref").onclick=refresh;
+ $("#bx_free").onclick=()=>act("free");
+ $("#bx_rst").onclick=()=>act("restart","Restart the server? Any running generation is lost.");
+ $("#bx_upd").onclick=()=>act("update","Pull the latest code and restart?");
+ clearInterval(_boxTimer);_boxTimer=setInterval(refresh,5000);refresh();};
 
 // ---- boot ----
 (async()=>{load();try{state.models=await(await fetch("/api/models")).json();}catch(e){state.models=[];}
