@@ -1,11 +1,13 @@
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 
 // ---- state (settings + cast persisted in localStorage; outputs in IndexedDB) ----
-const DEF_SETTINGS={device:"cuda",dtype:"bf16",prefixOn:false,autoPrefix:"",rulesOn:false,required:[],banned:[],repoOverrides:{}};
-const state={models:[],library:[],castIds:[],shots:[],writerIdea:"",settings:{...DEF_SETTINGS}};
+const DEF_SETTINGS={device:"cuda",dtype:"bf16",prefixOn:false,autoPrefix:"",rulesOn:false,required:[],banned:[],repoOverrides:{},
+ reviewOn:true,loraTriggers:"jx1 = jx1\njax = jx1"};
+const state={models:[],library:[],castIds:[],shots:[],writerIdea:"",imPresets:[],rxPresets:[],settings:{...DEF_SETTINGS}};
 function load(){try{const s=JSON.parse(localStorage.getItem("omt")||"{}");
- Object.assign(state.settings,s.settings||{});state.castIds=s.castIds||[];state.shots=s.shots||[];state.writerIdea=s.writerIdea||"";}catch(e){}}
-function save(){try{localStorage.setItem("omt",JSON.stringify({settings:state.settings,castIds:state.castIds,shots:state.shots,writerIdea:state.writerIdea}));}catch(e){}}
+ Object.assign(state.settings,s.settings||{});state.castIds=s.castIds||[];state.shots=s.shots||[];state.writerIdea=s.writerIdea||"";
+ state.imPresets=s.imPresets||[];state.rxPresets=s.rxPresets||[];}catch(e){}}
+function save(){try{localStorage.setItem("omt",JSON.stringify({settings:state.settings,castIds:state.castIds,shots:state.shots,writerIdea:state.writerIdea,imPresets:state.imPresets,rxPresets:state.rxPresets}));}catch(e){}}
 
 // ---- IndexedDB library ----
 let _db;
@@ -63,16 +65,22 @@ function live(busy,label){
   }catch(e){}};
  const iv=setInterval(tick,700);
  return{job,stop(){clearInterval(iv);box.remove();}};}
-async function genImage(o,busy,label="working…"){
- const prefix=state.settings.prefixOn?state.settings.autoPrefix+" ":"";
- const body={...o,prompt:prefix+o.prompt};
+// Every request passes the review card (compose.js): it adds the prefix and LoRA trigger,
+// shows the exact prompt and attachments, and flags pieces that pull against each other.
+// ro = review options (pieces, refs, numbers, stage, noReview, ...). null = the user cleared it.
+async function genImage(o,busy,label="working…",ro={}){
+ const comp=await omtReview(o,{title:"Picture: what gets sent",...ro});
+ if(!comp){if(busy)busy.textContent="cleared, nothing sent";return null;}
+ const body={...o,prompt:comp.prompt};
  if(state.settings.rulesOn){const c=await post("/api/check",{prompt:body.prompt,required:state.settings.required,banned:state.settings.banned});
   if(!c.ok){alert("Rule check: "+c.issues.join(", "));return null;}}
  const L=live(busy,label);
  try{const r=await post("/api/image",{...body,job:L.job});if(!r.ok)throw new Error(r.error);return r;}finally{L.stop();}}
-async function genVideo(o,busy,label="working…"){
+async function genVideo(o,busy,label="working…",ro={}){
+ const comp=await omtReview(o,{title:"Video: what gets sent",prefix:false,...ro});
+ if(!comp){if(busy)busy.textContent="cleared, nothing sent";return null;}
  const L=live(busy,label);
- try{const r=await post("/api/video",{...o,job:L.job});if(!r.ok)throw new Error(r.error);return r;}finally{L.stop();}}
+ try{const r=await post("/api/video",{...o,prompt:comp.prompt,job:L.job});if(!r.ok)throw new Error(r.error);return r;}finally{L.stop();}}
 // ---- uploads: files -> library images (downscaled to ≤1536px, JPEG) ----
 function readImg(file){return new Promise((ok,no)=>{const u=URL.createObjectURL(file),im=new Image();
  im.onload=()=>{const k=Math.min(1,1536/Math.max(im.width,im.height)),c=document.createElement("canvas");
@@ -142,6 +150,7 @@ render.image=()=>{$("#view-image").innerHTML=`
      <input id="im_i2s" type="number" step="0.05" min="0.1" max="1" value="0.55"></div></div></div>
   </div>
   <label>Prompt</label><textarea id="im_prompt"></textarea>
+  <div id="im_presets"></div>
   <div class="row" style="align-items:center"><button class="ghost" id="im_rw" type="button">✨ AI rewrite for this model</button></div>
   <div id="im_guide" class="hint"></div>
   <label>Negative prompt (allowed)</label><input id="im_neg">
@@ -158,7 +167,7 @@ render.image=()=>{$("#view-image").innerHTML=`
   <div class="row">
    <div><label>Auto-prefix</label><select id="im_pfx">${onOff(state.settings.prefixOn)}</select></div>
    <div><label>Rules check</label><select id="im_rules">${onOff(state.settings.rulesOn)}</select></div></div>
-  <button id="im_go">Make pictures</button> <span class="hint" id="im_busy"></span>
+  <button id="im_go">Make pictures</button> <button class="ghost" id="im_peek" type="button">👁 What gets sent</button> <span class="hint" id="im_busy"></span>
  </div>
  <div class="card"><h2>Character turnaround</h2>
   <div class="hint">Pick 1–3 photos of the SAME person (more angles = more accurate) → four clean angles (front, 3/4, back, T-pose) locked to that person, plus one combined sheet. Best accuracy: Qwen-Image 2.1 Omni (35-step), not the turbo.</div>
@@ -178,14 +187,14 @@ render.image=()=>{$("#view-image").innerHTML=`
   <label>Base picture (the one to edit)</label><div id="rx_base" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
   <label>Source picture (optional — take something from here)</label><div id="rx_src" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
   <label>What to do</label><textarea id="rx_what"></textarea>
-  <div id="rx_presets" class="hint">Presets: <button type="button" class="ghost" data-rp="nude">nude</button> <button type="button" class="ghost" data-rp="zoomout">zoom out</button> <button type="button" class="ghost" data-rp="zoomin">zoom in</button> <button type="button" class="ghost" data-rp="hideface">hide face</button> <button type="button" class="ghost" data-rp="showface">show face</button> <button type="button" class="ghost" data-rp="flaccid">flaccid</button> <button type="button" class="ghost" data-rp="erect">erect</button> <button type="button" class="ghost" data-rp="genitals2">genitals from pic 2</button> <button type="button" class="ghost" data-rp="clear">clear</button></div>
+  <div id="rx_presets"></div>
   <div class="row" style="align-items:center"><button class="ghost" id="rx_rw" type="button">✨ AI rewrite</button></div>
   <div id="rx_guide" class="hint"></div>
   <div class="row">
    <div><label>Keep base framing exactly</label><select id="rx_keep"><option value="1">yes</option><option value="0">no, new composition</option></select></div>
    <div><label>Model (reference-capable)</label><select id="rx_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
    <div><label>Seed (blank=random)</label><input id="rx_seed" type="number" value="101"></div></div>
-  <button id="rx_go">Remix</button> <span class="hint" id="rx_busy"></span>
+  <button id="rx_go">Remix</button> <button class="ghost" id="rx_peek" type="button">👁 What gets sent</button> <span class="hint" id="rx_busy"></span>
   <div id="rx_res" class="grid"></div>
  </div>
  <div class="card"><h2>Results, newest first</h2><div id="im_res" class="grid"></div></div>`;
@@ -211,25 +220,37 @@ render.image=()=>{$("#view-image").innerHTML=`
  applyDefaults(selModel(m),ids);refreshLib().then(drawRefs);
  // refs in the order the user picked them (the first pick is the dominant one)
  const pickedRefs=()=>[...refSel].map(id=>state.library.find(i=>i.id===id)).filter(Boolean).map(i=>i.b64);
- $("#im_go").onclick=async()=>{
+ $("#im_presets").innerHTML=omtChips("gen",state.imPresets);
+ omtWireChips($("#im_presets"),()=>state.imPresets,v=>{state.imPresets=v;save();});
+ // the request and its review options, shared by Make pictures and the preview
+ const imBuild=()=>{
   state.settings.prefixOn=$("#im_pfx").value=="1";state.settings.rulesOn=$("#im_rules").value=="1";save();
-  const repo=m.value==="__custom__"?$("#im_cust").value:m.value;if(!repo)return alert("pick or type a repo-id");
+  const repo=m.value==="__custom__"?$("#im_cust").value:m.value;if(!repo){alert("pick or type a repo-id");return null;}
   const md=m.value==="__custom__"?{}:selModel(m);
   const base={repo_id:repo,model_id:md.id||null,prompt:$("#im_prompt").value,negative_prompt:$("#im_neg").value,
    width:+$("#im_w").value,height:+$("#im_h").value,steps:+$("#im_steps").value,
    guidance:+$("#im_cfg").value,device:state.settings.device,dtype:state.settings.dtype,
    lora:$("#im_lora").value||null,lora_scale:$("#im_lora").value?+$("#im_loras").value:null,
    ref_mode:"none",...ipFields(md)};
-  const refs=pickedRefs();
+  const refs=pickedRefs();let roles=[];
   if(refs.length){
-   if(md.ref_mode==="edit"||md.ref_mode==="ipadapter"){base.ref_mode=md.ref_mode;base.reference_images=refs;}
-   else{base.init_image=refs[0];base.img2img_strength=+$("#im_i2s").value||0.55;}}
-  const btn=$("#im_go");btn.disabled=true;
-  try{for(const seed of seedsFrom($("#im_seed").value,$("#im_batch").value)){
+   if(md.ref_mode==="edit"||md.ref_mode==="ipadapter"){base.ref_mode=md.ref_mode;base.reference_images=refs;
+    roles=refs.map((b,k)=>md.ref_mode==="edit"?(k?`ref ${k+1}`:"ref 1 (leads)"):`ref ${k+1}: style + face`);}
+   else{base.init_image=refs[0];base.img2img_strength=+$("#im_i2s").value||0.55;roles=["base picture"];}}
+  const seeds=seedsFrom($("#im_seed").value,$("#im_batch").value);
+  const ro={model:md,stage:$("#im_res"),pieces:[{src:"you",text:base.prompt},...omtPresetPieces(state.imPresets,"gen")],
+   refs:refs.slice(0,roles.length).map((b64,k)=>({b64,role:roles[k]})),
+   numbers:{size:`${base.width}×${base.height}`,steps:base.steps,CFG:base.guidance,
+    "follow strength":base.init_image?base.img2img_strength:null,seeds:seeds.join(", ")}};
+  return {base,ro,seeds};};
+ $("#im_peek").onclick=()=>{const b=imBuild();if(b)omtCard({title:"Preview: what would be sent",comp:omtCompose(b.base,b.ro),mode:"peek",...b.ro});};
+ $("#im_go").onclick=async()=>{const b=imBuild();if(!b)return;const {base,ro,seeds}=b;
+  const btn=$("#im_go");btn.disabled=true;let made=0;
+  try{for(const [k,seed] of seeds.entries()){
     $("#im_busy").textContent=`working… seed ${seed}`;
-    const r=await genImage({...base,seed},$("#im_busy"),`seed ${seed}`);if(!r)break;
+    const r=await genImage({...base,seed},$("#im_busy"),`seed ${seed}`,{...ro,noReview:k>0});if(!r)break;made++;
     addRes($("#im_res"),r.image,"image");await idbPut({kind:"image",b64:r.image,prompt:base.prompt,seed});}
-   $("#im_busy").textContent="done";}
+   if(made)$("#im_busy").textContent="done";}
   catch(e){$("#im_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};
  // ---- turnaround ----
@@ -273,7 +294,10 @@ render.image=()=>{$("#view-image").innerHTML=`
   const r=await genImage({repo_id:trRun.repo,model_id:md.id,prompt,
    width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed,
    device:state.settings.device,dtype:state.settings.dtype,
-   ref_mode:"edit",reference_images:refs,...ipFields(md)},busy,`${TR_NAME[k]}`);
+   ref_mode:"edit",reference_images:refs,...ipFields(md)},busy,`${TR_NAME[k]}`,
+   {model:md,stage:$("#tr_res"),noReview:k>0||trRun.reviewed,pieces:[{src:"auto",text:prompt}],
+    refs:refs.map((b64,j)=>({b64,role:j<n?`photo ${j+1}`:"front view (identity only)"})),numbers:{angle:TR_NAME[k],size:"896×1152",seed}});
+  if(r)trRun.reviewed=true;
   if(r)await idbPut({kind:"image",b64:r.image,prompt:"turnaround "+TR_POS[k],seed});
   return r&&r.image;};
  // Draw the 4 angle tiles (each with a redo button) and the combined sheet under them.
@@ -323,34 +347,43 @@ render.image=()=>{$("#view-image").innerHTML=`
    else{rxSrc=rxSrc===+t.dataset.rid?null:+t.dataset.rid;drawRX("s");drawRX("b");}});
   wireUploads(el,ids=>{if(ids.length){if(which==="b"&&!rxBase)rxBase=ids[0];if(which==="s"&&!rxSrc)rxSrc=ids[0];}drawRX("b");drawRX("s");});};
  drawRX("b");drawRX("s");
- // one-click edit presets (fill the instruction box; they combine)
- const RX_PRESETS={nude:"make the person in the first picture completely nude, no clothing, same body and pose",
-  zoomout:"reframe the first picture wider so the whole body and more of the surroundings are visible",
-  zoomin:"reframe the first picture closer on the subject, a tighter crop",
-  hideface:"turn the head away from the camera so the face is not visible, keep everything else the same",
-  showface:"make the face clearly visible, looking toward the camera",
-  flaccid:"the man is nude, penis flaccid",erect:"the man is nude, penis erect",
-  genitals2:"take the genitals from the second picture"};
- $$("#rx_presets [data-rp]").forEach(bn=>bn.onclick=()=>{const k=bn.dataset.rp,t=$("#rx_what");
-  if(k==="clear"){t.value="";return;}t.value=(t.value.trim()?t.value.replace(/[.,\s]+$/,"")+", ":"")+RX_PRESETS[k];});
+ // the library loads after the first draw: redraw the turnaround and remix pickers once it is in
+ refreshLib().then(()=>{drawTR();drawRX("b");drawRX("s");});
+ // one-click edit presets: one per slot (picking "erect" replaces "flaccid"), kept apart from your words
+ $("#rx_presets").innerHTML=omtChips("edit",state.rxPresets)+'<button type="button" class="ghost omt-reset" id="rx_preset_clear">clear presets</button>';
+ omtWireChips($("#rx_presets"),()=>state.rxPresets,v=>{state.rxPresets=v;save();});
+ $("#rx_preset_clear").onclick=()=>{state.rxPresets=[];save();$$("#rx_presets [data-preset]").forEach(x=>{x.classList.remove("on");x.setAttribute("aria-pressed","false");});};
  const rxGuide=()=>$("#rx_guide").textContent=guideText(selModel($("#rx_model")));
  $("#rx_model").addEventListener("change",rxGuide);rxGuide();
  $("#rx_rw").onclick=()=>aiRewrite($("#rx_what").value,"edit",selModel($("#rx_model")),$("#rx_rw"),t=>{$("#rx_what").value=t;});
- $("#rx_go").onclick=async()=>{
+ // Body words that call for the consent tick when they are applied to a real photo.
+ const RX_BODY=/\b(nude|naked|undress|genitals?|penis|erect|flaccid|no clothing)\b/i;
+ const rxBuild=()=>{
   const b=state.library.find(i=>i.id===rxBase),s=state.library.find(i=>i.id===rxSrc);
-  if(!b)return alert("pick the base picture");
-  const what=$("#rx_what").value.trim();if(!what)return alert("say what to do (or tap a preset)");
-  const md=selModel($("#rx_model"));if(!md.id)return alert("pick a reference-capable model");
+  if(!b){alert("pick the base picture");return null;}
+  const what=$("#rx_what").value.trim(),pp=omtPresetPieces(state.rxPresets,"edit");
+  if(!what&&!pp.length){alert("say what to do (or tap a preset)");return null;}
+  const md=selModel($("#rx_model"));if(!md.id){alert("pick a reference-capable model");return null;}
   const d=md.defaults||{},keep=$("#rx_keep").value=="1";
-  const prompt=(keep?"Keep the exact composition, camera angle, framing and layout of the first image. ":"")
-   +(s?"Using the second image, do this: "+what+" Keep everything else in the first image unchanged.":what);
+  const pieces=[...(keep?[{src:"auto",text:"Keep the exact composition, camera angle, framing and layout of the first image."}]:[]),
+   ...(s?[{src:"auto",text:"Using the second image, do this:"}]:[]),{src:"you",text:what},...pp,
+   ...(s?[{src:"auto",text:"Keep everything else in the first image unchanged.",join:". "}]:[])];
+  const body=pieces.some(p=>p.src==="preset"&&["clothing","state","source"].includes(p.slot))||RX_BODY.test(what);
   const seed=+$("#rx_seed").value||Math.floor(Math.random()*2**31);
   const bw=rxC?r32(Math.min(rxC.w,1536)):(d.width||1024),bh=rxC?r32(Math.min(rxC.h,1536)):(d.height||1024);
-  const btn=$("#rx_go");btn.disabled=true;$("#rx_busy").textContent="working…";
-  try{const r=await genImage({repo_id:$("#rx_model").value,model_id:md.id,prompt,
+  const req={repo_id:$("#rx_model").value,model_id:md.id,prompt:what,
     width:bw,height:bh,steps:d.steps||30,guidance:d.guidance??4,seed,
     device:state.settings.device,dtype:state.settings.dtype,
-    ref_mode:"edit",reference_images:s?[b.b64,s.b64]:[b.b64],...ipFields(md)},$("#rx_busy"),"remix");
+    ref_mode:"edit",reference_images:s?[b.b64,s.b64]:[b.b64],...ipFields(md)};
+  const ro={title:"Remix: what gets sent",model:md,stage:$("#rx_res"),pieces,edit:true,keepFraming:keep,
+   fixKeep:()=>{$("#rx_keep").value="0";},consentFor:body?[b.id,...(s?[s.id]:[])]:[],
+   refs:[{b64:b.b64,role:"1: base (edited)"},...(s?[{b64:s.b64,role:"2: source"}]:[])],
+   numbers:{size:`${bw}×${bh}`,steps:req.steps,CFG:req.guidance,seed,"keep framing":keep?"yes":"no"}};
+  return {req,ro,what:omtJoin([{src:"you",text:what},...pp])};};
+ $("#rx_peek").onclick=()=>{const x=rxBuild();if(x)omtCard({comp:omtCompose(x.req,x.ro),mode:"peek",...x.ro,title:"Preview: what would be sent"});};
+ $("#rx_go").onclick=async()=>{const x=rxBuild();if(!x)return;const {req,ro,what}=x,seed=req.seed;
+  const btn=$("#rx_go");btn.disabled=true;$("#rx_busy").textContent="working…";
+  try{const r=await genImage(req,$("#rx_busy"),"remix",ro);
    if(r){addRes($("#rx_res"),r.image,"image");await idbPut({kind:"image",b64:r.image,prompt:"remix: "+what,seed});
     $("#rx_busy").textContent="done";}}
   catch(e){$("#rx_busy").textContent="error: "+e.message;}
@@ -392,15 +425,19 @@ render.video=async()=>{await refreshLib();const imgs=state.library.filter(i=>i.k
  $("#view-video").innerHTML=`<div class="card">${vidForm("vd",`
   <label>Source image (from your library)</label>
   <div id="vd_src" style="display:flex;flex-wrap:wrap;gap:8px">${imgs.map(i=>`<img class="thumb" data-id="${i.id}" src="${i.b64}">`).join("")}${uploadBtn("Upload")}</div>`)}
-  <button id="vd_go">Make video</button> <span class="hint" id="vd_busy"></span></div>
+  <button id="vd_go">Make video</button> <button class="ghost" id="vd_peek" type="button">👁 What gets sent</button> <span class="hint" id="vd_busy"></span></div>
  <div class="card"><h2>Results, newest first</h2><div id="vd_res" class="grid"></div></div>`;
  vidWire("vd");let src=null;
  wireUploads($("#vd_src"),()=>render.video());
  $$("#vd_src .thumb").forEach(t=>t.onclick=()=>{$$("#vd_src .thumb").forEach(x=>x.classList.remove("sel"));t.classList.add("sel");src=+t.dataset.id;});
+ const vdRo=body=>({model:selModel($("#vd_model")),stage:$("#vd_res"),refs:[{b64:body.image,role:"start frame"}],
+  numbers:{size:`${body.width}×${body.height}`,frames:body.num_frames,fps:body.fps,steps:body.steps,CFG:body.guidance,seed:body.seed}});
+ $("#vd_peek").onclick=()=>{const it=state.library.find(i=>i.id===src);if(!it)return alert("pick a source image");
+  const body=vidBody("vd",it.b64),ro=vdRo(body);omtCard({title:"Preview: what would be sent",comp:omtCompose(body,{prefix:false,...ro}),mode:"peek",...ro});};
  $("#vd_go").onclick=async()=>{const it=state.library.find(i=>i.id===src);if(!it)return alert("pick a source image");
   const body=vidBody("vd",it.b64);if(!body.repo_id)return alert("pick or type a repo-id");
   const btn=$("#vd_go");btn.disabled=true;$("#vd_busy").textContent="working… (video takes a while)";
-  try{const r=await genVideo(body,$("#vd_busy"),"video");addRes($("#vd_res"),r.video,"video");
+  try{const r=await genVideo(body,$("#vd_busy"),"video",vdRo(body));if(!r)return;addRes($("#vd_res"),r.video,"video");
    await idbPut({kind:"video",b64:r.video,prompt:body.prompt,seed:body.seed});$("#vd_busy").textContent="done";}
   catch(e){$("#vd_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};};
@@ -428,17 +465,15 @@ render.film=async()=>{await refreshLib();
  const shotsEl=$("#fm_shots");
  shotsEl.innerHTML=state.shots.map((s,i)=>`<div class="shot"><h3>Shot ${i+1}</h3>
   <label>Scene prompt</label><textarea data-i="${i}" data-f="prompt">${s.prompt||""}</textarea>
-  <div class="hint">Presets: <button type="button" class="ghost" data-sp="nude" data-i="${i}">nude</button> <button type="button" class="ghost" data-sp="zoomin" data-i="${i}">zoom in</button> <button type="button" class="ghost" data-sp="zoomout" data-i="${i}">zoom out</button></div>
+  <div class="fm-presets" data-i="${i}">${omtChips("gen",s.presets||[],["nude","zoomin","zoomout","hideface","showface"])}</div>
   <label>Motion prompt</label><input data-i="${i}" data-f="motion" value="${(s.motion||"").replace(/"/g,"&quot;")}">
   <button data-act="img" data-i="${i}">Render still</button> <button data-act="vid" data-i="${i}" ${s.image?"":"disabled"}>Animate</button>
   <button class="ghost" data-act="del" data-i="${i}">Remove</button> <span class="hint" id="fm_busy${i}"></span>
   <div class="grid">${s.image?`<div class="item"><img src="${s.image}"></div>`:""}${s.video?`<div class="item"><video src="${s.video}" controls loop></video></div>`:""}</div></div>`).join("");
  $$("[data-f]",shotsEl).forEach(el=>el.oninput=()=>{state.shots[+el.dataset.i][el.dataset.f]=el.value;save();});
- // per-shot presets: append to that shot's scene prompt (they combine)
- const SHOT_PRESETS={nude:"the person is completely nude, no clothing",zoomin:"tighter crop, closer on the subject",zoomout:"wider framing, more of the scene visible"};
- $$("[data-sp]",shotsEl).forEach(b=>b.onclick=()=>{const i=+b.dataset.i,cur=state.shots[i].prompt||"";
-  state.shots[i].prompt=(cur.trim()?cur.replace(/[.,\s]+$/,"")+", ":"")+SHOT_PRESETS[b.dataset.sp];
-  const ta=shotsEl.querySelector(`textarea[data-f="prompt"][data-i="${i}"]`);if(ta)ta.value=state.shots[i].prompt;save();});
+ // per-shot presets: one per slot, kept apart from the scene prompt and joined at render time
+ $$(".fm-presets",shotsEl).forEach(el=>{const i=+el.dataset.i;
+  omtWireChips(el,()=>state.shots[i].presets||[],v=>{state.shots[i].presets=v;save();});});
  $("#fm_add").onclick=()=>{state.shots.push({prompt:"",motion:""});save();render.film();};
  $$("[data-act]",shotsEl).forEach(b=>b.onclick=async()=>{const i=+b.dataset.i,s=state.shots[i],busy=$("#fm_busy"+i);
   if(b.dataset.act==="del"){state.shots.splice(i,1);save();return render.film();}
@@ -448,10 +483,13 @@ render.film=async()=>{await refreshLib();
     const r=await genImage({repo_id:m.value,model_id:md.id,prompt:s.prompt,width:d.width||1024,height:d.height||1024,steps:d.steps||30,
      guidance:d.guidance??5,seed:+$("#fm_seed").value,device:state.settings.device,dtype:state.settings.dtype,
      lora,lora_scale:lora?+$("#fm_loras").value:null,
-     reference_images:c.length?c.map(x=>x.b64):null,ref_mode:c.length?md.ref_mode:"none",...ipFields(md)},busy,"still");
+     reference_images:c.length?c.map(x=>x.b64):null,ref_mode:c.length?md.ref_mode:"none",...ipFields(md)},busy,"still",
+     {model:md,stage:b.closest(".shot"),pieces:[{src:"you",text:s.prompt},...omtPresetPieces(s.presets||[],"gen")],
+      refs:c.map((x,k)=>({b64:x.b64,role:`cast ${k+1}`})),numbers:{seed:+$("#fm_seed").value}});
     if(!r)return;s.image=r.image;s.video=null;await idbPut({kind:"image",b64:r.image,prompt:s.prompt,seed:r.seed});}
    else{const body=vidBody("fv",s.image);body.prompt=s.motion||s.prompt;
-    const r=await genVideo(body,busy,"animating");s.video=r.video;await idbPut({kind:"video",b64:r.video,prompt:body.prompt,seed:body.seed});}
+    const r=await genVideo(body,busy,"animating",{model:selModel($("#fv_model")),stage:b.closest(".shot"),refs:[{b64:s.image,role:"start frame"}]});
+    if(!r){b.disabled=false;return;}s.video=r.video;await idbPut({kind:"video",b64:r.video,prompt:body.prompt,seed:body.seed});}
    save();render.film();}
   catch(e){busy.textContent="error: "+e.message;b.disabled=false;}});
  // cast picker (local redraw only, so scroll position is kept)
@@ -485,14 +523,19 @@ render.settings=()=>{const s=state.settings;
   <div class="row"><div><label>Auto-prefix</label><select id="st_pfxon">${onOff(s.prefixOn)}</select></div>
    <div><label>Rules check</label><select id="st_rules">${onOff(s.rulesOn)}</select></div></div>
   <label>Required words (comma)</label><input id="st_req" value="${s.required.join(", ")}">
-  <label>Banned words (comma)</label><input id="st_ban" value="${s.banned.join(", ")}"></div>
+  <label>Banned words (comma)</label><input id="st_ban" value="${s.banned.join(", ")}">
+  <div class="row"><div><label>Show “what gets sent” before every request</label><select id="st_review">${onOff(s.reviewOn!==false)}</select>
+   <div class="hint">Off: it still pops up when something conflicts.</div></div></div>
+  <label>LoRA trigger words (one per line: part of the LoRA name = trigger). Put first in every prompt that uses that LoRA.</label>
+  <textarea id="st_trig">${esc(s.loraTriggers||"")}</textarea></div>
  <div class="card"><h2>Models</h2><div class="hint">Override repo-ids here. Entries still on a <code>your-user/…</code> placeholder are marked.</div>
   ${state.models.map(m=>`<label>${m.label} <span class="hint">(${m.kind}${repoOf(m).startsWith("your-user/")?" · placeholder":""})</span></label>
    <input data-mid="${m.id}" value="${repoOf(m)}" placeholder="${m.repo_id}">`).join("")}</div>
  <button id="st_save">Save</button> <span class="hint" id="st_ok"></span>`;
  $("#st_save").onclick=()=>{const list=v=>v.split(",").map(x=>x.trim()).filter(Boolean);
   Object.assign(s,{device:$("#st_dev").value,dtype:$("#st_dt").value,autoPrefix:$("#st_pfx").value,
-   prefixOn:$("#st_pfxon").value=="1",rulesOn:$("#st_rules").value=="1",required:list($("#st_req").value),banned:list($("#st_ban").value)});
+   prefixOn:$("#st_pfxon").value=="1",rulesOn:$("#st_rules").value=="1",required:list($("#st_req").value),banned:list($("#st_ban").value),
+   reviewOn:$("#st_review").value=="1",loraTriggers:$("#st_trig").value});
   s.repoOverrides={};$$("[data-mid]").forEach(el=>{const m=modelById(el.dataset.mid);const v=el.value.trim();if(v&&v!==m.repo_id)s.repoOverrides[m.id]=v;});
   save();render.settings();$("#st_ok").textContent="saved";};};
 
