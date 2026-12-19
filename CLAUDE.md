@@ -88,3 +88,12 @@ They're in `requirements.txt` and `bootstrap.sh`.
   - "no kernel image": install the torch wheel that matches the CUDA version.
   - Out of memory: use fewer `num_frames`, a lower resolution, or the 4-step Rapid model.
   - Face drift: raise `ip_scale`, load the LoRA, or check `ref_mode`.
+
+## Project status and handoffs (brax-vault)
+
+The owner keeps every project's status and session handoffs in the private repo `braxtonius-gngr/brax-vault`. This project's page there is `Projects/OMT-box.md`.
+
+- **Start of a session:** read the vault's `Now.md`, this project's page and the newest session note it links. Check its handoff against this repo before relying on it.
+- **End of a session, or stopping with work left:** follow the vault's `CLAUDE.md`: a session note ending in a Handoff, the page's Status block, and this project's row in `Now.md`.
+- **No access to the vault?** Put the session note and status update in your final reply under the heading "Vault handoff".
+- Never write keys, passwords, tokens or `.env` contents to the vault.
