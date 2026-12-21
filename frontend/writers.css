@@ -1,0 +1,67 @@
+/* Writer prompts card (Models & Settings). Dark, --acc green, 8 px grid, 12 px radius; stacks on phones. */
+.wp .wp-grid{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:16px;margin-top:16px;align-items:start}
+.wp .wp-list{display:flex;flex-direction:column;gap:8px;max-height:72vh;overflow:auto;padding-right:4px}
+.wp .wp-list>*{flex:none}   /* rows keep their height inside the scrolling list */
+.wp .wp-area{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin:8px 0 0}
+.wp .wp-area:first-child{margin-top:0}
+.wp .wp-row{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:44px;margin:0;padding:8px 12px;
+ text-align:left;background:#0e1014;color:var(--tx);border:1px solid var(--line);border-radius:12px;font-weight:500}
+.wp .wp-row:hover,.wp .wp-row:focus-visible{border-color:var(--acc)}
+.wp .wp-row.on{border-color:var(--acc);box-shadow:inset 3px 0 0 var(--acc)}
+.wp .wp-l{font-size:14px}
+.wp .wp-w{font-size:12px;color:var(--mut);font-weight:400;line-height:1.35}
+.wp .wp-badge{display:inline-block;margin-left:4px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;line-height:18px;
+ color:#06281c;background:var(--acc);vertical-align:1px}
+.wp .wp-badge.wp-unsaved{background:transparent;color:#e0b86a;border:1px solid #e0b86a}
+.wp .wp-detail{min-width:0}
+.wp .wp-head h3{margin:0 0 4px;font-size:17px}
+.wp .wp-head code{font-size:12px}
+.wp .wp-when{margin-top:8px;min-height:1.5em}
+.wp #wp_text{min-height:calc(8 * 1.5em + 20px);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.wp .wp-wc,.wp .wp-state{color:var(--mut);font-weight:400}
+.wp .wp-state.wp-dirty{color:#e0b86a}
+.wp .wp-lock{display:flex;gap:8px;align-items:flex-start;margin-top:8px;padding:8px 12px;border:1px dashed var(--line);border-radius:12px;
+ background:#14171c;color:var(--mut);font-size:13px;user-select:text;cursor:not-allowed}
+.wp .wp-lock svg{flex:none;margin-top:2px;color:var(--acc)}
+.wp .wp-lock b{color:var(--tx);font-weight:600}
+.wp .wp-notes{margin-top:8px}
+.wp .wp-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.wp .wp-acts button,.wp .wp-try>button{min-height:44px}
+.wp .wp-acts button[hidden]{display:none}
+.wp .wp-msg{min-height:1.5em;margin-top:8px;font-size:13px;color:var(--acc)}
+.wp .wp-msg.err{color:#e07a7a}
+.wp .wp-err{color:#e07a7a;font-size:13px}
+.wp .wp-try{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.wp .wp-try h4{margin:0;font-size:15px}
+.wp .wp-tg{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.wp .wp-tg label{margin-top:8px}
+.wp .wp-out{min-height:calc(5 * 1.5em + 20px);max-height:50vh;overflow:auto;white-space:pre-wrap;word-break:break-word;padding:9px 11px;
+ background:#0e1014;border:1px solid var(--line);border-radius:8px;font-size:14px}
+.wp .wp-out.err{color:#e07a7a}
+@media (max-width:760px){
+ .wp .wp-grid{grid-template-columns:1fr}
+ .wp .wp-list{max-height:none;overflow:visible}
+ .wp .wp-tg{grid-template-columns:1fr}
+ .wp .wp-acts button{flex:1 1 140px}
+}
+
+.wp .wp-switches{flex-direction:column;gap:6px}
+.wp .wp-tog{display:flex;gap:8px;align-items:center;cursor:pointer}
+.wp .wp-tog input{width:auto;margin:0}
+
+/* Troubleshooting card (hidden prompts): PIN, unlock for 30 minutes, lock now. Phone: full-width controls, 44 px targets */
+.tb .tb-state{margin-top:8px;font-size:14px;color:var(--tx)}
+.tb .tb-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:8px}
+.tb .tb-row[hidden],.tb .tb-old[hidden]{display:none}
+.tb .tb-row label{width:100%;margin:0}
+.tb .tb-row input{flex:1 1 160px;max-width:240px;margin:0}
+.tb button{min-height:44px}
+.tb .tb-set{margin-top:12px}
+.tb .tb-set summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--acc)}
+.tb .tb-setf{display:flex;flex-direction:column;gap:4px;max-width:280px}
+.tb .tb-setf button{margin-top:8px;align-self:flex-start}
+.tb .tb-msg{min-height:1.5em;margin-top:8px;font-size:13px;color:var(--acc)}
+.tb .tb-msg.err{color:#e07a7a}
+@media (max-width:600px){.tb .tb-row input,.tb .tb-setf{max-width:none}}
+.tb .tb-rem{display:flex;gap:8px;align-items:flex-start;width:100%;margin:4px 0 0;font-size:13px;line-height:1.4;cursor:pointer}
+.tb .tb-rem input{flex:0 0 auto;width:20px;height:20px;max-width:none;margin:1px 0 0}

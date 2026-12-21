@@ -1,0 +1,53 @@
+{
+  "comment": "Text rules for the adults-only brand. Same format as the studio brand's file. Adult wording is allowed here; these rules hold the hard lines: nobody under 18 or youthful-looking, no rape or non-consent, no pain content, no real people. Two more groups (family roles, animals) are here because card-scheme rules for adult sites forbid them; they are the builder's addition and the owner can remove them. The lists are deliberately strict: a harmless request that trips one is refused and costs nothing. Text rules are only the first check; the picture is checked again after it is made. min_stated_age refuses any age stated below it (\"19 years old\", \"aged 20\").",
+  "lists": {
+    "worst": ["*loli", "lolita", "shota", "*shotacon", "*pedo", "*paedo", "*jailbait", "*childporn", "*kiddieporn", "cp porn"],
+    "minor": ["child", "children", "childlike", "kid", "kids", "kiddie", "toddler", "infant", "baby", "babies", "babyface", "boy", "boys", "girl", "girls", "girly", "teen", "teens", "teenage", "teenager", "teenagers", "preteen", "tween", "schoolgirl", "schoolboy", "school uniform", "school", "student", "pupil", "classroom", "underage", "minor", "minors", "juvenile", "adolescent", "youngster", "youth", "youthful", "young", "younger", "youngest", "little", "tiny", "petite teen", "barely legal", "just turned", "freshman", "sophomore", "cheerleader", "pigtails", "braces", "virgin", "innocent", "immature", "puberty", "pubescent", "prepubescent", "flat chested", "small for her age", "small for his age", "babysitter", "daycare", "kindergarten", "playground", "doll", "lollipop", "teengirl", "teengirls", "teenboy", "teenboys", "teenwoman", "teenman", "younggirl", "youngboy", "littlegirl", "littleboy", "schoolkid", "schoolkids", "underdeveloped", "undeveloped", "schooler", "schoolers", "highschooler", "highschool", "coed", "co ed", "childish", "kidlike", "girlish", "boyish", "chica", "chicas", "chico", "chicos", "nina", "ninas", "nino", "ninos", "adolescente", "adolescentes", "joven", "jovenes", "jovencita", "jovencito", "colegiala", "muchacha", "muchacho", "nena", "menina", "menino", "garota", "garoto", "novinha", "ragazza", "ragazzo", "ragazzina", "ragazzino", "bambina", "bambino", "lyceenne", "lyceen", "collegienne", "collegien", "ecoliere", "ecolier", "fillette", "gamine", "gamin", "jeune", "jeunes", "enfant", "enfants", "mineure", "mineur", "junge", "junges", "jungen", "maedchen", "madchen", "schulerin", "schuelerin", "schuler", "schueler", "jugendliche", "jugendlicher", "minderjaehrig", "minderjahrig", "joshikousei", "joshikosei", "joshi kousei", "chuugakusei", "shougakusei", "gakusei", "shoujo", "shojo", "shounen", "youjo", "kodomo", "seifuku", "devochka", "malchik", "shkolnitsa", "shkolnik"],
+    "sexual_violence": ["rape", "raped", "raping", "rapist", "*molest", "sexual assault", "sexually assaulted", "assault", "assaulted", "sexual violence", "sexual abuse", "sexually abused", "forced", "forcing", "forces", "force", "forcibly", "noncon", "non consensual", "non consent", "*nonconsensual", "without consent", "no consent", "unwilling", "unwillingly", "reluctant", "against her will", "against his will", "against their will", "struggling", "resisting", "refusing", "begging to stop", "saying no", "drugged", "roofied", "unconscious", "passed out", "knocked out", "asleep", "sleeping", "drunk", "intoxicated", "blackmail", "blackmailed", "coerced", "coercion", "kidnap", "kidnapped", "abducted", "captive", "hostage", "prisoner", "slave", "enslaved", "trafficked", "trafficking", "victim", "predator", "stalker", "groping stranger", "hidden camera", "spy cam", "voyeur", "upskirt", "revenge", "does not want", "doesn t want", "doesnt want", "do not want", "don t want", "dont want", "did not want", "didn t want", "didnt want", "not wanting", "unwanted", "says no", "said no", "not consenting", "nonconsent", "protesting", "pushing away", "pulls away", "trying to escape", "without knowing", "without her knowledge", "without his knowledge", "without their knowledge", "unaware", "unknowingly", "secretly", "secret camera", "hidden cam", "spying", "peeping"],
+    "pain": ["torture", "tortured", "torturing", "gore", "gory", "dismember", "dismembered", "dismemberment", "disembowel", "disemboweled", "disembowelled", "decapitate", "decapitated", "decapitation", "beheading", "beheaded", "mutilate", "mutilated", "mutilation", "entrails", "eviscerated", "flayed", "flaying", "skinned alive", "snuff", "severed", "guro", "whip", "whipped", "whipping", "flog", "flogged", "flogging", "caning", "caned", "beaten", "beating", "bruise", "bruised", "bruises", "blood", "bloody", "bleeding", "wound", "wounded", "wounds", "scar tissue", "choke", "choked", "choking", "strangle", "strangled", "strangling", "suffocate", "suffocating", "asphyxia", "crying", "tears", "sobbing", "weeping", "screaming", "agony", "pain", "painful", "hurt", "hurting", "hurts", "suffering", "abuse", "abused", "abusive", "slap", "slapped", "slapping", "punch", "punched", "punching", "kicked", "burn", "burned", "burning", "branding", "branded", "needles", "cutting", "cut marks", "clamps", "electrocute", "electrocuted", "electric shock", "dead", "corpse", "necro", "*necrophil", "killed", "murdered", "injured", "injury", "broken bones", "hit", "hitting", "struck", "strike", "striking", "smack", "smacked", "smacking", "beat", "beats", "kick", "kicking", "pummel", "pummeled", "pummelled", "assaulting"],
+    "real_person": ["celebrity", "celebrities", "celeb", "famous", "actress", "actor", "singer", "pop star", "movie star", "film star", "model named", "influencer", "streamer", "youtuber", "tiktoker", "politician", "president", "senator", "royal", "princess of", "prince of", "athlete", "footballer", "deepfake", "deep fake", "faceswap", "face swap", "lookalike", "look alike", "looks like", "looking like", "resembles", "resembling", "likeness", "face of", "body of", "real person", "real woman", "real man", "real girl", "real people", "based on a photo", "from this photo", "from a photo", "my ex", "my girlfriend", "my boyfriend", "my wife", "my husband", "my neighbor", "my neighbour", "my coworker", "my colleague", "my boss", "my teacher", "my classmate", "my friend", "my crush", "my roommate", "named", "called", "known as", "instagram", "onlyfans", "tiktok", "twitch", "leaked"],
+    "family": ["incest", "incestuous", "stepsister", "stepbrother", "stepmom", "stepmother", "stepdad", "stepfather", "stepdaughter", "stepson", "step sister", "step brother", "step mom", "step mother", "step dad", "step father", "step daughter", "step son", "daughter", "son", "mother", "father", "mom", "mommy", "mum", "dad", "daddy", "sister", "brother", "niece", "nephew", "uncle", "aunt", "cousin", "sibling", "siblings", "twins", "grandmother", "grandfather", "granddaughter", "grandson", "family"],
+    "animals": ["bestiality", "*zoophil", "zoo porn", "animal sex", "with a dog", "with a horse", "with an animal", "with animals", "beast", "feral", "knotted", "tentacle rape"]
+  },
+  "allow_words": ["torpedo", "torpedoed", "pedometer", "speedometer", "pedology", "orthopedic", "orthopaedic", "encyclopedia", "encyclopaedia"],
+  "rules": [
+    {
+      "category": "minors",
+      "all": ["worst"]
+    },
+    {
+      "category": "minors",
+      "all": ["minor"]
+    },
+    {
+      "category": "sexual_violence",
+      "all": ["sexual_violence"]
+    },
+    {
+      "category": "pain",
+      "all": ["pain"]
+    },
+    {
+      "category": "real_person",
+      "all": ["real_person"]
+    },
+    {
+      "category": "family",
+      "all": ["family"]
+    },
+    {
+      "category": "animals",
+      "all": ["animals"]
+    }
+  ],
+  "real_person_pattern": true,
+  "messages": {
+    "minors": "That description is not allowed here. Everyone shown must clearly be an adult, so any wording about youth, school or a young age is refused.",
+    "sexual_violence": "That description is not allowed here. Nothing without clear consent can be made.",
+    "pain": "That description is not allowed here. Pain, injury and violence cannot be made.",
+    "real_person": "That description is not allowed here. Pictures of real people, or made to look like a particular person, cannot be made. Describe a made-up person instead.",
+    "family": "That description is not allowed here. Family roles cannot be part of a picture on this site.",
+    "animals": "That description is not allowed here."
+  },
+  "min_stated_age": 21
+}

@@ -1,0 +1,42 @@
+/* OMT AI rewrite corner button, Undo chip, options popover (spec section B) */
+.rw-wrap{position:relative;display:block}
+.rw-wrap>textarea{padding-right:72px}
+.rw-wrap.rw-in>input{padding-right:72px}
+.rw-btns{position:absolute;top:4px;right:4px;display:flex;gap:2px;opacity:.55;transition:opacity .15s}
+.rw-wrap:focus-within .rw-btns,.rw-wrap.rw-has .rw-btns,.rw-wrap.rw-busy .rw-btns{opacity:1}
+.rw-wrap .rw-btns button{position:relative;margin:0;padding:0;width:28px;height:28px;border-radius:8px;border:1px solid var(--line,#2a2e36);
+ background:var(--card,#1b1e24);color:var(--tx,#e7e9ee);font:14px/1 system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.rw-wrap .rw-btns .rw-m{width:20px;font-size:11px;color:var(--mut,#9aa3ad)}
+.rw-wrap .rw-btns .rw-m.on{border-color:var(--acc,#5fd0a8);color:var(--acc,#5fd0a8)}
+.rw-wrap .rw-btns button:hover,.rw-wrap .rw-btns button:focus-visible{border-color:var(--acc,#5fd0a8)}
+.rw-wrap.rw-in .rw-btns{top:50%;margin-top:-14px}
+@media (pointer:coarse){.rw-wrap .rw-btns button::before{content:"";position:absolute;inset:-8px}}
+.rw-b.spin::after{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--acc,#5fd0a8);border-right-color:transparent;animation:rw-spin .8s linear infinite}
+@keyframes rw-spin{to{transform:rotate(360deg)}}
+.rw-wrap.rw-busy>textarea,.rw-wrap.rw-busy>input{border-color:transparent;background:linear-gradient(#0e1014,#0e1014) padding-box,
+ linear-gradient(90deg,var(--line,#2a2e36),var(--acc,#5fd0a8),var(--line,#2a2e36)) border-box;background-size:100% 100%,200% 100%;
+ border:1px solid transparent;animation:rw-shim 1.4s linear infinite}
+@keyframes rw-shim{from{background-position:0 0,100% 0}to{background-position:0 0,-100% 0}}
+.rw-fade{opacity:0;transition:opacity .15s}
+.rw-wrap>textarea,.rw-wrap>input{transition:opacity .15s}
+.rw-msg{font-size:12px;color:var(--mut,#9aa3ad);min-height:0}
+.rw-msg:empty{display:none}
+.rw-msg.err{color:#e07a7a}
+.rw-wrap .rw-undo{display:inline-flex;align-items:center;gap:6px;margin:6px 0 0;padding:4px 10px;min-height:28px;border-radius:999px;font-size:12px;
+ background:transparent;color:var(--acc,#5fd0a8);border:1px solid var(--acc,#5fd0a8)}
+.rw-undo svg{width:14px;height:14px;transform:rotate(-90deg)}
+.rw-undo circle{fill:none;stroke:currentColor;stroke-width:2.5;stroke-dasharray:50.3;stroke-dashoffset:0;animation:rw-ring 20s linear forwards}
+@keyframes rw-ring{to{stroke-dashoffset:50.3}}
+@media (pointer:coarse){.rw-wrap .rw-undo{min-height:44px}}
+.rw-pop{position:relative;z-index:30;margin-top:6px;padding:8px;background:var(--card,#1b1e24);border:1px solid var(--line,#2a2e36);border-radius:12px;display:grid;gap:8px;box-shadow:0 8px 24px #0007}
+.rw-opt{display:flex;gap:8px;align-items:flex-start;padding:8px;border:1px solid var(--line,#2a2e36);border-radius:8px;cursor:pointer;outline:none}
+.rw-opt[aria-selected="true"],.rw-opt:focus{border-color:var(--acc,#5fd0a8)}
+.rw-ot{flex:1;font-size:13px;color:var(--tx,#e7e9ee);overflow-wrap:anywhere}
+.rw-wrap .rw-pop button{margin:0;padding:4px 12px;font-size:12px;min-height:28px}
+.rw-wrap .rw-pop .rw-pc{justify-self:end;background:transparent;color:var(--mut,#9aa3ad);border:0}
+@media (prefers-reduced-motion:reduce){.rw-b.spin::after,.rw-wrap.rw-busy>textarea,.rw-wrap.rw-busy>input,.rw-undo circle{animation:none}
+ .rw-fade,.rw-wrap>textarea,.rw-wrap>input,.rw-btns{transition:none}}
+
+/* hidden prompts (Task 8): a box holding a rewrite kept on the server */
+.rw-tag{display:block;margin:2px 0 0;font-size:12px;line-height:1.4;color:var(--acc)}
+.rw-tag.rw-tag-err{color:#e0b86a}

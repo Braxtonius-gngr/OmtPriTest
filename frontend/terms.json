@@ -1,0 +1,38 @@
+{
+  "trigger": "mzqv",
+  "note": "Every caption is one line: the trigger word, then one term from each field below, in this order, separated by commas. Optional extras go last. To allow a new term, add it here first.",
+  "fields": [
+    { "name": "cut", "terms": ["uncut", "circumcised"] },
+    { "name": "foreskin", "terms": ["no foreskin", "covering", "partly retracted", "retracted"] },
+    { "name": "state", "terms": ["flaccid", "semi-erect", "erect"] },
+    { "name": "direction", "terms": ["pointing up", "pointing forward", "pointing down"] },
+    { "name": "curve", "terms": ["straight", "curved up", "curved down", "curved left", "curved right"] },
+    { "name": "size", "terms": ["tiny", "small", "average", "large", "gigantic"] },
+    { "name": "girth", "terms": ["very thin girth", "thin girth", "average girth", "thick girth", "huge girth"] },
+    { "name": "veins", "terms": ["no visible veins", "some veins", "many veins", "extreme veins"] },
+    { "name": "testicles", "terms": ["testicles hanging low", "testicles held tight", "testicles not visible"] },
+    { "name": "skin", "terms": ["light skin", "medium skin", "tan skin", "dark skin"] },
+    { "name": "build", "terms": ["slim build", "average build", "muscular build", "heavy build"] },
+    { "name": "hair", "terms": ["shaved", "trimmed", "natural hair"] },
+    { "name": "angle", "terms": ["front view", "three-quarter view", "side view", "view from above", "view from below"] },
+    { "name": "pose", "terms": ["standing", "sitting", "lying down", "kneeling"] },
+    { "name": "framing", "terms": ["close-up", "navel to mid-thigh", "neck down"] },
+    { "name": "lighting", "terms": ["soft daylight", "warm indoor light", "bright studio light", "dim light"] }
+  ],
+  "extras": ["shirt visible", "plain background", "bedroom background", "bathroom background", "outdoor background"],
+  "pairs": [
+    { "when": ["cut", "circumcised"], "must": ["foreskin", "no foreskin"] },
+    { "when": ["foreskin", "no foreskin"], "must": ["cut", "circumcised"] }
+  ],
+  "measured_note": "Centimetres, as measured in the state the picture shows. Each pair is [upper limit, tier]. Ranges follow Veale et al. 2015 (BJU International): average is within 1 standard deviation of the mean, the end tiers start 2.5 standard deviations out. There are no published figures for semi-erect, so those are labelled by eye.",
+  "measured": [
+    { "field": "size", "column": "length_cm", "by": "state", "ranges": {
+      "erect": [[9.0, "tiny"], [11.5, "small"], [14.8, "average"], [17.3, "large"], [null, "gigantic"]],
+      "flaccid": [[5.2, "tiny"], [7.6, "small"], [10.7, "average"], [13.1, "large"], [null, "gigantic"]] } },
+    { "field": "girth", "column": "girth_cm", "by": "state", "ranges": {
+      "erect": [[8.9, "very thin girth"], [10.6, "thin girth"], [12.8, "average girth"], [14.4, "thick girth"], [null, "huge girth"]],
+      "flaccid": [[7.1, "very thin girth"], [8.4, "thin girth"], [10.2, "average girth"], [11.6, "thick girth"], [null, "huge girth"]] } }
+  ],
+  "balance_fields": ["cut", "state", "size"],
+  "min_per_term": 10
+}

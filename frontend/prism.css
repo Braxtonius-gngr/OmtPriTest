@@ -1,0 +1,93 @@
+/* Prism Noir foundation, quiet everyday set (OMT show split, Task 10).
+   Everyday pages keep: the black ground, gold Georgia titles, gold hairlines, status colours, 44px touch targets.
+   The glass look (foil, carbon weave, stitched seams, scanlines, sheen, iridescent rim) lives in show.css under .show.
+   Motion here is limited to hover/press transitions and the rendering shimmer; all of it stops under prefers-reduced-motion. */
+
+:root{
+ --pn-ground:#0a0b0a;--pn-panel:#121310;--pn-bezel:#6d5719;
+ --pn-gold:#c9a227;--pn-gold-hi:#e0bb45;
+ --pn-leaf:linear-gradient(175deg,#f7e7ae 0%,#d4ad2c 42%,#9d7c17 100%);
+ --pn-text:#f4efe4;--pn-muted:#9c958a;--pn-dim:#645e56;
+ --pn-ok:#3d8767;--pn-ok-t:#56a882;
+ --pn-warn:#e07b2e;--pn-warn-t:#f0954a;
+ --pn-bad:#9e3540;--pn-bad-t:#d0505e;
+ --pn-cyan:#00e5ff;--pn-magenta:#ff2fb0;--pn-violet:#a45cff;
+ --pn-hair:rgba(201,162,39,.22);
+ --pn-t1:120ms;--pn-t2:200ms;--pn-t3:300ms;
+
+ /* remap of the old styles.css variables: every existing page takes the new colours at once */
+ --bg:var(--pn-ground);--card:var(--pn-panel);--line:#4a3e1c;
+ --tx:var(--pn-text);--mut:var(--pn-muted);--acc:var(--pn-gold);
+}
+html{background:var(--pn-ground)}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
+ background:radial-gradient(120% 80% at 8% -10%,rgba(201,162,39,.10) 0%,transparent 60%) fixed no-repeat,var(--pn-ground)}
+input,select,textarea{background:#0d0e0b}
+/* 44px touch targets everywhere (checkbox, radio, range and hidden keep their native size) */
+button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]){min-height:44px}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--pn-cyan);outline-offset:2px}
+.card{border-radius:3px;border-color:var(--pn-bezel)}
+.pn-num{min-height:44px}
+
+/* ---- page ---- */
+.pn-page{position:relative;color:var(--pn-text)}
+
+/* ---- type ---- */
+.pn-serif{font-family:Georgia,"Times New Roman",serif;font-weight:400}
+.pn-leaf-text{background:linear-gradient(175deg,#f6e7b4 0%,#c9a227 42%,#8f6f18 70%,#e3cb7d 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:var(--pn-gold)}
+.pn-mono{font-family:"Courier New",Courier,monospace;letter-spacing:.04em}
+.pn-over{font-size:11px;font-weight:600;letter-spacing:.22em;text-transform:uppercase;color:var(--pn-gold)}
+
+/* ---- panel: flat dark card with a gold hairline ---- */
+.pn-panel{position:relative;border:1px solid var(--pn-hair);border-radius:12px;background:#0f100e}
+
+/* ---- buttons: >= 44px, one gold-leaf per screen ---- */
+.pn-btn{display:inline-flex;align-items:center;justify-content:center;margin:0;font:600 12px Inter,system-ui,sans-serif;letter-spacing:.08em;white-space:nowrap;text-transform:uppercase;border-radius:1px;padding:10px 16px;min-height:44px;background:transparent;cursor:pointer;
+ transition:opacity var(--pn-t1) ease,transform var(--pn-t1) ease}
+.pn-btn:hover{opacity:.88}
+.pn-btn:active{transform:translateY(1px)}
+.pn-btn:disabled{opacity:.4;cursor:not-allowed}
+.pn-btn.pn-gold{color:var(--pn-gold);border:1px solid rgba(201,162,39,.55)}
+.pn-btn.pn-cyan{color:rgba(0,229,255,.9);border:1px solid rgba(0,229,255,.4)}
+.pn-btn.pn-red{color:var(--pn-bad-t);border:1px solid rgba(158,53,64,.6)}
+.pn-btn.pn-leaf{color:#17130a;border:0;font-weight:700;background-image:var(--pn-leaf);position:relative;overflow:hidden}
+
+/* ---- stage strip plaque + tabs ---- */
+.pn-plaque{overflow:hidden;display:flex;gap:4px;padding:5px;position:relative;border:1px solid var(--pn-hair);border-radius:3px;background:#0f100e}
+.pn-tab{display:inline-flex;align-items:center;min-height:44px;font:600 12px Inter,system-ui,sans-serif;letter-spacing:.1em;padding:8px 14px;border-radius:2px;border:1px solid transparent;color:var(--pn-gold);white-space:nowrap;background:transparent;margin:0;cursor:pointer}
+.pn-tab.on{color:#17130a;border-color:#8a6c1d;font-weight:800;background:linear-gradient(175deg,#f0dda3 0%,#c9a227 45%,#9d7c17 100%)}
+.pn-tab.off{color:var(--pn-muted)}
+
+/* ---- stamped tag, monogram plate ---- */
+.pn-tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:2px 7px;border-radius:1px;border:1px solid rgba(201,162,39,.55);color:var(--pn-gold)}
+.pn-mono-plate{width:42px;height:42px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:2px;border:1px solid rgba(201,162,39,.55);background-color:#0d0e0b;color:var(--pn-gold-hi);font:400 17px Georgia,serif;letter-spacing:.06em}
+
+/* ---- progress ring (percentage in Georgia) ---- */
+.pn-ring{width:58px;height:58px;border-radius:50%;position:relative;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid var(--pn-gold);font-family:Georgia,serif;background:#0d0e0b}
+
+/* ---- status: symbol + word are written by the view; colour only supports them ---- */
+.pn-ok{color:var(--pn-ok-t)}.pn-re{color:var(--pn-cyan)}.pn-warn{color:var(--pn-warn-t)}.pn-bad{color:var(--pn-bad-t)}
+.pn-bar-ok{box-shadow:inset 3px 0 0 var(--pn-ok)}.pn-bar-re{box-shadow:inset 3px 0 0 #00b8cc}.pn-bar-warn{box-shadow:inset 3px 0 0 var(--pn-warn)}.pn-bar-bad{box-shadow:inset 3px 0 0 var(--pn-bad)}
+
+/* ---- timeline cell, rendering shimmer, progress track, flag (for the Production view) ---- */
+.pn-cell{position:relative;border-radius:2px;padding:8px;box-sizing:border-box;border:1px solid rgba(201,162,39,.22);background:linear-gradient(160deg,#4a3d33,#1c1915)}
+.pn-cell .pn-n{position:relative;font-size:11px;font-weight:600;letter-spacing:.04em}
+.pn-cell .pn-s{position:absolute;left:8px;bottom:8px;font-size:12px;font-weight:700;letter-spacing:.06em}
+.pn-cell.pn-live{overflow:hidden;border:1px solid #8a6c1d;background:#15130b}
+.pn-cell.pn-live>*{z-index:1}
+.pn-cell.pn-live::after{content:'';position:absolute;top:0;bottom:0;left:-480px;width:calc(100% + 480px);z-index:0;pointer-events:none;background:linear-gradient(90deg,#15130b 0,#3d3115 50%,#15130b 100%) 0 0/480px 100% repeat-x;animation:pn-shimmer 1.8s linear infinite}
+@keyframes pn-shimmer{from{transform:translateX(0)}to{transform:translateX(480px)}}
+.pn-track{height:3px;background:#1b1c17;overflow:hidden;position:relative}
+.pn-fill{height:100%;background:linear-gradient(90deg,#9d7c17,#e0bb45);transform-origin:left;position:relative}
+.pn-fill::after{content:'';position:absolute;right:0;top:-2px;width:6px;height:7px;background:var(--pn-cyan);box-shadow:0 0 8px var(--pn-cyan)}
+.pn-flag{border:1px solid rgba(224,123,46,.55);border-radius:2px;background:linear-gradient(168deg,rgba(60,34,14,.85),rgba(24,15,8,.92));box-shadow:inset 3px 0 0 var(--pn-warn)}
+
+/* ---- phone ---- */
+@media (max-width:600px){
+ body{background-attachment:scroll}
+}
+/* ---- reduced motion: the shimmer and transitions stop ---- */
+@media (prefers-reduced-motion:reduce){
+ .pn-cell.pn-live::after{animation:none}
+ .pn-btn{transition:none}
+}

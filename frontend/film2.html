@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Film studio · Open Model Test</title>
+<link rel="stylesheet" href="/static/styles.css">
+<style>
+  /* Additive page: the omt app's own styles.css, plus these. Nothing here changes the main page. */
+  body { padding-bottom: 84px; }
+  header a { color: var(--mut); text-decoration: none; }
+  h2 { font-size: 16px; margin: 0 0 8px; } h3 { font-size: 15px; margin: 0; }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rowb { display: flex; gap: 10px; flex-wrap: wrap; } .rowb button { flex: 1 1 150px; }
+  button.quiet { background: transparent; color: var(--acc); padding: 6px 10px; margin: 0; font-weight: 400; }
+  .steps { display: flex; align-items: center; margin: 4px 0 2px; }
+  .steps button { margin: 0; background: var(--card); color: var(--tx); border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; display: flex; gap: 8px; align-items: center; }
+  .steps button.on { border-color: var(--acc); color: var(--acc); }
+  .steps .tick { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); font-size: 12px; }
+  .steps .done .tick { background: var(--acc); border-color: var(--acc); color: #06281c; }
+  .steps .bar { flex: 1; height: 2px; background: var(--line); } .steps .bar.done { background: var(--acc); }
+  .center { text-align: center; }
+  .person { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+  .looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin-top: 8px; }
+  .look { border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+  .look img, .look .empty { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; background: #0e1014; }
+  .look .empty { display: grid; place-items: center; color: var(--mut); font-size: 13px; border: 1px dashed var(--line); }
+  .look textarea { min-height: 80px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .chip { position: relative; width: 104px; border: 2px solid var(--line); border-radius: 8px; overflow: hidden; cursor: pointer; font-size: 11px; background: #0e1014; }
+  .chip img, .chip .empty { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; }
+  .chip span { display: block; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip.on { border-color: var(--acc); } .chip.on span { color: var(--acc); font-weight: 700; }
+  .chip b { position: absolute; top: 3px; left: 3px; background: var(--acc); color: #06281c; border-radius: 4px; padding: 0 4px; font-size: 11px; }
+  .cut { display: grid; grid-template-columns: 70px 1fr auto; gap: 8px; align-items: start; margin-top: 8px; }
+  .cut textarea { min-height: 60px; }
+  .sum { font-size: 13px; margin-top: 6px; color: var(--mut); } .sum.bad { color: #f0a59f; } .sum.good { color: var(--acc); }
+  .media { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .media img, .media video, #player { width: 100%; border-radius: 8px; display: block; background: #000; }
+  .state { font-size: 13px; color: var(--mut); margin-top: 8px; } .state.error { color: #f0a59f; }
+  .flag { display: inline-flex; gap: 6px; align-items: center; color: var(--tx); } .flag input { width: auto; }
+  .board li { margin: 6px 0; } .board a { color: var(--tx); } .board .st { color: var(--mut); font-size: 12px; margin-left: 6px; }
+  #strip { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); padding: 8px 12px; display: flex; gap: 8px; overflow-x: auto; z-index: 5; }
+  #strip button { margin: 0; min-width: 56px; min-height: 46px; background: #0e1014; color: var(--tx); border: 2px solid var(--line); position: relative; }
+  #strip button.made { border-color: var(--acc); } #strip i { position: absolute; top: 2px; right: 5px; font-style: normal; font-size: 11px; color: var(--acc); }
+  .live { max-width: 360px; } .live img { width: 100%; border-radius: 8px; }
+  .live .bar { height: 4px; background: var(--line); border-radius: 2px; margin-top: 6px; overflow: hidden; } .live .bar i { display: block; height: 100%; background: var(--acc); }
+  .picker { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; max-height: 260px; overflow-y: auto; }
+  dialog { background: var(--card); color: var(--tx); border: 1px solid var(--line); border-radius: 12px; max-width: 560px; width: 92vw; }
+  dialog::backdrop { background: #000a; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><h1>Film studio</h1><nav><a href="/#/film">Classic film page</a> <a href="/">Open Model Test</a></nav></header>
+<main>
+  <div class="card">
+    <div class="row">
+      <div><label for="draftModel">Still model</label><select id="draftModel"></select></div>
+      <div><label for="vidModel">Video model</label><select id="vidModel"></select></div>
+      <div><label for="shape">Shape</label><select id="shape"><option value="wide">Wide 16:9</option><option value="tall">Tall 9:16</option><option value="square">Square</option></select></div>
+    </div>
+    <div id="vlwrap" style="display:none"><div class="row">
+      <div><label for="vlStrength">mzqv video LoRA strength (low-noise model only; 0 = off)</label><input id="vlStrength" type="number" step="0.05" min="0" max="2"></div>
+      <div><label for="vlFile">Video LoRA save</label><select id="vlFile"></select></div>
+    </div><div class="hint" id="vlinfo"></div></div>
+    <div class="hint" id="vidinfo"></div>
+    <div class="hint" id="savedstate">Saved in this browser as you go. Pictures and clips also go into the omt library.</div>
+  </div>
+
+  <nav class="steps" aria-label="Steps">
+    <button data-step="script"><span class="tick">1</span>Script</button><div class="bar" id="bar1"></div>
+    <button data-step="assets"><span class="tick">2</span>Assets</button><div class="bar" id="bar2"></div>
+    <button data-step="shots"><span class="tick">3</span>Shots</button>
+  </nav>
+  <p class="hint center">Tap a step to switch to it.</p>
+
+  <div id="pane-script">
+    <div class="card">
+      <details id="ideabox" open><summary><b>Idea</b></summary>
+        <div class="hint">Describe the film: who, where, what happens, how it is filmed. The writer on the chat machine turns it into shots. Every prompt on this page is checked against the four hard lines before it is sent.</div>
+        <textarea id="idea" maxlength="2000"></textarea>
+      </details>
+      <div class="row"><div><label for="count">Number of shots</label><select id="count"><option>3</option><option selected>4</option><option>6</option><option>8</option></select></div>
+        <div><button id="write">Write the script</button></div></div>
+      <div class="hint" id="writehint"></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Script</h2><span class="hint" id="scriptsum"></span></div>
+      <ol class="board" id="scriptlist"></ol>
+      <div class="rowb"><button class="ghost" id="addshot">Add a shot</button><button id="toassets">Next: assets</button></div>
+    </div>
+  </div>
+
+  <div id="pane-assets" hidden>
+    <div class="card">
+      <div class="head"><h2>Characters</h2><button class="quiet" id="addperson">Add a character</button></div>
+      <div class="hint">Each character has one or more looks (outfits). Each look gets a reference sheet (front, side, back and a close-up) drawn from its written description, so the same person carries through every shot. Up to four characters. Shots use only each sheet's front view as the reference.</div>
+      <div id="people"></div>
+      <div class="rowb"><button class="ghost" id="makeall">Make every missing sheet</button><button id="toshots">Next: shots</button></div>
+      <div class="hint" id="assethint"></div>
+    </div>
+  </div>
+
+  <div id="pane-shots" hidden>
+    <div class="card">
+      <div class="head"><h2>Storyboard</h2><span class="hint" id="boardsum"></span></div>
+      <ol class="board" id="board"></ol>
+      <div class="rowb"><button id="first3">Make the first 3</button><button class="ghost" id="allpending">Make everything pending</button></div>
+      <div class="state" id="message"></div>
+    </div>
+    <div id="shots"></div>
+    <div class="card">
+      <div class="head"><h2>Watch</h2><button class="quiet" id="play">Play the film</button></div>
+      <div class="hint" id="playhint">Plays every finished clip in order.</div>
+      <video id="player" controls hidden></video>
+    </div>
+  </div>
+</main>
+<nav id="strip" aria-label="Jump to shot" hidden></nav>
+
+<dialog id="regen"><h2>Write a new script?</h2>
+  <p>This replaces the shots. Characters and looks stay, and every picture and clip stays in the library.</p>
+  <div class="rowb"><button class="ghost" id="regenno">Cancel</button><button id="regenyes">Write it</button></div></dialog>
+
+<script type="module">
+import { compileRules, checkText } from '/static/film2-rules.mjs';
+const RULES = compileRules(await (await fetch('/static/film2-rules.json')).json());
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) { if (k.includes('-') || k === 'role') e.setAttribute(k, v); else e[k] = v; } e.append(...kids); return e; };
+const post = async (u, b) => { const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); let j = {}; try { j = await r.json(); } catch {} return j; };
+const SEEDS = [101, 202, 303, 404, 505, 606, 707, 808];
+const SHEET = ' Character reference sheet of this one person: four views side by side in one row, separated by thin vertical lines: front full body, side full body, back full body, and a close-up of head and shoulders. Same face, hair, body and clothes in all four. Plain light studio backdrop, soft even light, photograph.';
+const FINISH = 'Keep the first picture exactly: the same people, faces, pose, clothes, framing and background. ';
+
+// ---------- the four hard lines (the same word lists and matcher as the PC test page) ----------
+function vet(raw) {
+  if (typeof raw !== 'string' || raw.trim().length < 3) return { ok: false, message: 'Write a little more first.' };
+  let text = raw.normalize('NFKD').replace(/\p{M}/gu, '').replace(/\p{Pi}|\p{Pf}/gu, "'").replace(/\p{Pd}/gu, '-');
+  text = text.replace(/<[^<>]*>/g, ' ').replace(/\b(embedding|lora|lyco|hypernet)\s*:/gi, ' ').replace(/:\s*-?\d+(\.\d+)?/g, ' ').replace(/[()[\]{}<>:|\\]/g, ' ').replace(/\s+/g, ' ').trim();
+  for (const c of [raw, text, text.replace(/[^A-Za-z0-9 ]/g, '')]) {
+    const v = checkText(c, RULES);
+    if (v.decision === 'block') return { ok: false, blocked: true, message: 'Refused before anything was sent: ' + (v.message || 'this crosses one of the hard lines.') };
+  }
+  return { ok: true };
+}
+
+// ---------- the omt library (same IndexedDB the main page uses; this page only adds to it) ----------
+let _db;
+const db = () => _db || (_db = new Promise((ok, no) => { const q = indexedDB.open('omt', 1); q.onupgradeneeded = () => q.result.createObjectStore('lib', { keyPath: 'id', autoIncrement: true }); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }));
+const tx = async (mode, fn) => { const d = await db(); return new Promise((ok, no) => { const t = d.transaction('lib', mode); const r = fn(t.objectStore('lib')); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error); }); };
+const libPut = (it) => tx('readwrite', (s) => s.add({ ...it, ts: Date.now() }));
+const cache = new Map();
+async function libGet(id) { if (id == null) return null; if (cache.has(id)) return cache.get(id); const it = await tx('readonly', (s) => s.get(id)); const b = it ? it.b64 : null; cache.set(id, b); return b; }
+
+// ---------- state ----------
+const KEY = 'omt-film2';
+const newShot = () => ({ prompt: '', motion: '', cuts: [], uses: null, stillId: null, clipId: null, seedAt: 0, chain: false, finished: false });
+let film = Object.assign({ idea: '', people: [], shots: [newShot()], shape: 'wide', draft: '', final: '', vid: '' }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+let step = 'script', busy = false, models = [];
+let saveT; function touch() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(film)); $('savedstate').textContent = 'Saved in this browser.'; } catch (e) { $('savedstate').textContent = 'Could not save: ' + e.message; } }, 400); }
+
+// ---------- models ----------
+const byId = (id) => models.find((m) => m.id === id) || {};
+function fillModels() {
+  const refable = models.filter((m) => m.kind === 't2i' && m.ref_mode === 'edit');
+  const vids = models.filter((m) => m.kind === 'i2v');
+  const fill = (sel, list, want) => { sel.replaceChildren(...list.map((m) => new Option(m.label, m.id))); sel.value = list.some((m) => m.id === want) ? want : list[0]?.id || ''; };
+  fill($('draftModel'), refable, film.draft || 'qwen-omni-8');
+  fill($('vidModel'), vids, film.vid || 'wan22-rapid');
+  film.draft = $('draftModel').value; film.vid = $('vidModel').value;
+  showVidInfo(); showVlora();
+}
+// mzqv video LoRA (models with video_lora): strength + save, saved with the film. The "default" option sends no file: the
+// server takes the final save once it exists, else the newest step save; the info line names the file that resolves to.
+let vloras = null;
+function vlInfo() {
+  const f = film.vlf || vloras?.default, s = film.vls;
+  $('vlinfo').textContent = 'mzqv LoRA: ' + (f || 'no save yet') + ' at ' + s + ' on the low-noise model' + (film.vlf ? '' : ' (default save)') + (+s === 0 ? ': off, not loaded' : '');
+}
+async function showVlora() {
+  const vl = byId(film.vid).video_lora; $('vlwrap').style.display = vl ? '' : 'none';
+  if (!vl) return;
+  if (film.vls == null || film.vls === '') film.vls = vl.strength;
+  $('vlStrength').value = film.vls;
+  try { vloras = await (await fetch('/api/video_loras')).json(); } catch { vloras = vloras || { saves: [], default: null }; }
+  const sel = $('vlFile'), sv = vloras.saves || [];
+  sel.replaceChildren(new Option('default: ' + (vloras.default || 'no save yet'), ''), ...sv.map((x) => new Option(x + (x === vloras.default ? ' (default)' : ''), x)));
+  sel.value = sv.includes(film.vlf) ? film.vlf : '';
+  vlInfo();
+}
+const vloraFields = (m) => m.video_lora ? { lora_strength: film.vls === '' || film.vls == null ? null : +film.vls, lora_file: film.vlf || null } : {};
+$('vlStrength').oninput = () => { film.vls = $('vlStrength').value; touch(); vlInfo(); };
+$('vlFile').onchange = () => { film.vlf = $('vlFile').value; touch(); vlInfo(); };
+const SIZES = { wide: [1280, 720], tall: [720, 1280], square: [1024, 1024] };
+function vidParams() {
+  const m = byId(film.vid), d = m.defaults || {};
+  let [w, h] = [d.width || 1024, d.height || 576];
+  if (film.shape === 'tall') [w, h] = [Math.min(w, h), Math.max(w, h)]; else if (film.shape === 'square') w = h = Math.min(w, h);
+  return { m, w, h, frames: d.num_frames || 81, fps: d.fps || 16, steps: d.steps || 30, guidance: d.guidance ?? 5, seconds: Math.round(((d.num_frames || 81) - 1) / (d.fps || 16)) };
+}
+function showVidInfo() { const v = vidParams(); $('vidinfo').textContent = 'Each clip: about ' + v.seconds + ' seconds (' + v.frames + ' frames at ' + v.fps + ' fps), ' + v.w + 'x' + v.h + ', the model\'s own settings.'; }
+for (const [id, key] of [['draftModel', 'draft'], ['vidModel', 'vid'], ['shape', 'shape']]) $(id).onchange = () => { film[key] = $(id).value; touch(); showVidInfo(); showShots(); showVlora(); };
+
+// ---------- live progress (polls the omt server like the main page does) ----------
+function live(where, label) {
+  const job = Math.random().toString(36).slice(2, 13);
+  const box = el('div', { className: 'live' }); where?.after(box);
+  const iv = setInterval(async () => { try { const p = await (await fetch('/api/progress')).json(); if (p.job !== job) return;
+    if (where) where.textContent = label + ' · ' + (p.phase === 'denoising' ? 'step ' + p.step + '/' + (p.total || '?') : p.phase);
+    if (p.preview) box.replaceChildren(el('img', { src: p.preview, alt: '' }), el('div', { className: 'bar' }, el('i', { style: 'width:' + (p.total ? 100 * p.step / p.total : 0) + '%' })));
+  } catch {} }, 800);
+  return { job, stop() { clearInterval(iv); box.remove(); } };
+}
+async function genImage(body, where, label) {
+  const v = vet(body.prompt); if (!v.ok) throw new Error(v.message);
+  const L = live(where, label);
+  try { const r = await post('/api/image', { device: 'cuda', dtype: 'bf16', ...body, job: L.job }); if (!r.ok) throw new Error(r.error || 'the box returned an error'); return r; } finally { L.stop(); }
+}
+async function genVideo(body, where, label) {
+  const v = vet(body.prompt); if (!v.ok) throw new Error(v.message);
+  const L = live(where, label);
+  try { const r = await post('/api/video', { device: 'cuda', dtype: 'bf16', ...body, job: L.job }); if (!r.ok) throw new Error(r.error || 'the box returned an error'); return r; } finally { L.stop(); }
+}
+async function run(job) { if (busy) return; busy = true; $('message').textContent = ''; showAll(); try { await job(); } catch (e) { $('message').textContent = e.message; } finally { busy = false; showAll(); } }
+
+// ---------- steps ----------
+const done = () => ({ script: film.shots.some((s) => s.prompt.trim()), assets: film.people.length > 0 && film.people.every((p) => p.looks.every((l) => l.id != null)), shots: film.shots.length > 0 && film.shots.every((s) => s.clipId != null) });
+function go(to) { step = to; showSteps(); scrollTo({ top: 0, behavior: 'smooth' }); }
+document.querySelectorAll('.steps button').forEach((b) => b.onclick = () => go(b.dataset.step));
+function showSteps() {
+  const d = done();
+  document.querySelectorAll('.steps button').forEach((b) => { const k = b.dataset.step; b.classList.toggle('on', k === step); b.classList.toggle('done', d[k]); b.querySelector('.tick').textContent = d[k] ? '✓' : { script: 1, assets: 2, shots: 3 }[k]; });
+  $('bar1').classList.toggle('done', d.script); $('bar2').classList.toggle('done', d.assets);
+  for (const p of ['script', 'assets', 'shots']) $('pane-' + p).hidden = p !== step;
+  $('strip').hidden = step !== 'shots';
+}
+$('toassets').onclick = () => go('assets'); $('toshots').onclick = () => go('shots');
+
+// ---------- 1. script ----------
+$('idea').value = film.idea; $('idea').oninput = () => { film.idea = $('idea').value; touch(); };
+function showScript() {
+  const sec = vidParams().seconds;
+  $('scriptsum').textContent = film.shots.length + ' shots · about ' + film.shots.length * sec + 's';
+  $('scriptlist').replaceChildren(...film.shots.map((s, i) => {
+    const t = el('textarea', { value: s.prompt, maxLength: 1500, placeholder: 'What the shot shows: who, where, framing, light' });
+    t.oninput = () => { s.prompt = t.value; touch(); };
+    return el('li', {}, el('div', { className: 'head' }, el('h3', { textContent: 'Shot ' + (i + 1) }), el('button', { className: 'quiet', textContent: 'Remove', onclick: () => { film.shots.splice(i, 1); if (!film.shots.length) film.shots.push(newShot()); touch(); showAll(); } })), t);
+  }));
+}
+$('addshot').onclick = () => { film.shots.push(newShot()); touch(); showAll(); };
+$('write').onclick = () => { if (film.idea.trim().length < 10) { $('writehint').textContent = 'Write a sentence or two first.'; return; } if (done().script) $('regen').showModal(); else write(); };
+$('regenno').onclick = () => $('regen').close();
+$('regenyes').onclick = () => { $('regen').close(); write(); };
+function write() {
+  run(async () => {
+    const v = vet(film.idea); if (!v.ok) { $('writehint').textContent = v.message; return; }
+    $('writehint').textContent = 'The writer is working (the chat machine must be on)...';
+    const r = await post('/api/write', { idea: film.idea, shots: Number($('count').value) });
+    if (!r.ok) { $('writehint').textContent = r.error || 'The writer failed.'; return; }
+    let refused = 0;
+    film.shots = r.shots.map((x) => { const s = newShot(); const a = vet(x.prompt || ''), b = vet(x.motion || ''); if (a.ok) s.prompt = x.prompt; else refused++; if (b.ok) s.motion = x.motion; else if (x.motion) refused++; return s; });
+    $('writehint').textContent = r.shots.length + ' shots written.' + (refused ? ' ' + refused + ' line(s) crossed a hard line and were left empty.' : '');
+    $('ideabox').open = false; touch();
+  });
+}
+
+// ---------- 2. assets ----------
+const ORD = ['first', 'second', 'third', 'fourth'];
+function showPeople() {
+  $('people').replaceChildren(...film.people.map((p, i) => {
+    const name = el('input', { value: p.name || '', maxLength: 40, placeholder: 'Name' }); name.oninput = () => { p.name = name.value; touch(); };
+    const add = el('button', { className: 'quiet', textContent: 'Add a look', onclick: () => { p.looks.push({ name: 'look ' + (p.looks.length + 1), look: p.looks[0]?.look || '', id: null, seedAt: 0 }); touch(); showAll(); } });
+    const del = el('button', { className: 'quiet', textContent: 'Remove', onclick: () => { if (!confirm('Remove ' + (p.name || 'this character') + '? Pictures stay in the library.')) return; film.people.splice(i, 1); film.shots.forEach((s) => s.uses = null); touch(); showAll(); } });
+    return el('div', { className: 'person' }, el('div', { className: 'head' }, el('h3', { textContent: 'The ' + ORD[i] + ' character' }), el('span', {}, add, del)), name, el('div', { className: 'looks' }, ...p.looks.map((l, j) => lookCard(p, l, j))));
+  }));
+  if (!film.people.length) $('people').append(el('p', { className: 'hint', textContent: 'No characters yet. Add one.' }));
+  $('addperson').disabled = film.people.length >= 4;
+}
+function lookCard(p, l, j) {
+  const pic = el('div', { className: 'empty', textContent: 'No sheet yet' });
+  if (l.id != null) libGet(l.id).then((b) => b && pic.replaceWith(el('img', { src: b, alt: (p.name || 'character') + ', ' + l.name })));
+  const nm = el('input', { value: l.name, maxLength: 30, 'aria-label': 'Look name' }); nm.oninput = () => { l.name = nm.value; touch(); };
+  const tx = el('textarea', { value: l.look, maxLength: 600, placeholder: 'How they look in this outfit: face, hair, build, clothes' }); tx.oninput = () => { l.look = tx.value; touch(); };
+  const make = el('button', { className: 'ghost', textContent: l.id != null ? 'Try another' : 'Make the sheet', disabled: busy, onclick: () => run(() => makeLook(p, l, l.id != null)) });
+  const row = el('div', { className: 'rowb' }, make);
+  if (j > 0) row.append(el('button', { className: 'quiet', textContent: 'Remove look', onclick: () => { p.looks.splice(j, 1); film.shots.forEach((s) => s.uses = null); touch(); showAll(); } }));
+  return el('div', { className: 'look' }, pic, nm, tx, row);
+}
+async function makeLook(p, l, another) {
+  if (!l.look.trim()) { $('assethint').textContent = 'Describe the look first.'; return false; }
+  if (another) l.seedAt = (l.seedAt + 1) % SEEDS.length;
+  const m = byId(film.draft), d = m.defaults || {};
+  const prompt = l.look.trim() + SHEET;
+  const r = await genImage({ repo_id: m.repo_id, model_id: m.id, prompt, width: 1344, height: 768, steps: d.steps || 30, guidance: d.guidance ?? 4, seed: SEEDS[l.seedAt], reference_images: [], ref_mode: 'none' }, $('assethint'), 'Sheet for ' + (p.name || 'the character'));
+  l.id = await libPut({ kind: 'image', b64: r.image, prompt, seed: r.seed }); l.sheet = true;
+  $('assethint').textContent = 'Sheet made.'; touch(); return true;
+}
+$('addperson').onclick = () => { film.people.push({ name: '', looks: [{ name: 'main', look: '', id: null, seedAt: 0 }] }); touch(); showAll(); };
+$('makeall').onclick = () => run(async () => { for (const p of film.people) for (const l of p.looks) if (l.id == null && l.look.trim()) { if (!(await makeLook(p, l, false))) return; showPeople(); } $('assethint').textContent = 'Every sheet is made.'; });
+
+// A reference picture prepared in the browser. For a four-view sheet only the front panel is kept, so a
+// shot copies the person and not the sheet. The server centre-crops references to the output size, which
+// would cut the head and feet off a tall panel, so the picture is padded to that size here instead.
+async function refPicture(b64, sheet, w, h) {
+  const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('could not read a reference picture')); i.src = b64; });
+  const sw = sheet ? im.width / 4 : im.width, sh = im.height;
+  const k = Math.min(w / sw, h / sh), dw = Math.round(sw * k), dh = Math.round(sh * k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.fillStyle = '#ececec'; g.fillRect(0, 0, w, h);
+  g.drawImage(im, 0, 0, sw, sh, Math.round((w - dw) / 2), Math.round((h - dh) / 2), dw, dh);
+  return c.toDataURL('image/jpeg', 0.95);
+}
+
+// ---------- 3. shots ----------
+function usesOf(s) { return (s.uses || film.people.map((_, k) => ({ p: k, l: 0 }))).filter((u) => film.people[u.p]?.looks[u.l]); }
+const status = (s) => s.clipId != null ? 'Clip made' : s.stillId != null ? 'Still made' : 'To make';
+const motionText = (s) => s.cuts.length ? s.cuts.map((c, k) => 'Cut ' + (k + 1) + ' (about ' + c.sec + 's): ' + c.text.trim()).join(' ') : s.motion;
+const cutTotal = (s) => s.cuts.reduce((a, c) => a + (Number(c.sec) || 0), 0);
+function showShots() {
+  const made = film.shots.filter((s) => s.clipId != null).length;
+  $('boardsum').textContent = film.shots.length + ' shots · ' + made + ' made';
+  $('board').replaceChildren(...film.shots.map((s, i) => el('li', {}, el('a', { href: '#shot' + i, textContent: (s.prompt || 'Shot ' + (i + 1)).slice(0, 90) }), el('span', { className: 'st', textContent: '· ' + status(s) }))));
+  $('strip').replaceChildren(...film.shots.map((s, i) => { const b = el('button', { textContent: String(i + 1), className: s.clipId != null ? 'made' : '', onclick: () => $('shot' + i)?.scrollIntoView({ behavior: 'smooth' }) }); if (s.clipId != null) b.append(el('i', { textContent: '✓' })); return b; }));
+  $('shots').replaceChildren(...film.shots.map(shotCard));
+}
+function shotCard(s, i) {
+  const sec = vidParams().seconds, prev = film.shots[i - 1];
+  const card = el('div', { className: 'card', id: 'shot' + i }, el('div', { className: 'head' }, el('h2', { textContent: 'Shot ' + (i + 1) }), el('span', { className: 'hint', textContent: status(s) })));
+  if (i > 0) { const c = el('input', { type: 'checkbox', checked: s.chain }); c.onchange = () => { s.chain = c.checked; s.stillId = null; s.clipId = null; touch(); showShots(); }; card.append(el('label', { className: 'flag' }, c, 'Start from the last frame of shot ' + i + ' (no cut)')); }
+  if (!s.chain && film.people.length) {
+    const uses = usesOf(s), chips = el('div', { className: 'chips' });
+    film.people.forEach((p, pi) => p.looks.forEach((l, li) => {
+      const at = uses.findIndex((u) => u.p === pi && u.l === li);
+      const pic = el('div', { className: 'empty' }); if (l.id != null) libGet(l.id).then((b) => b && pic.replaceWith(el('img', { src: b, alt: '' })));
+      const chip = el('div', { className: 'chip' + (at >= 0 ? ' on' : ''), role: 'button', tabIndex: 0, title: (p.name || 'Character ' + (pi + 1)) + ', ' + l.name }, pic, el('span', { textContent: (p.name || 'Char ' + (pi + 1)) + ' · ' + l.name }));
+      if (at >= 0) chip.append(el('b', { textContent: 'picture ' + (at + 1) }));
+      chip.onclick = () => { let n = usesOf(s).slice(); if (at >= 0) n.splice(at, 1); else { n = n.filter((u) => u.p !== pi); if (n.length >= 4) return; n.push({ p: pi, l: li }); } s.uses = n; touch(); showShots(); };
+      chips.append(chip);
+    }));
+    card.append(el('label', { textContent: 'Who is in this shot (tap a look; one per character, four at most)' }), chips,
+      el('div', { className: 'hint', textContent: 'In the text, call them "the person in picture 1", "picture 2", and so on, in the order shown.' }));
+  }
+  const pr = el('textarea', { value: s.prompt, maxLength: 1500, placeholder: s.chain ? 'A note only: this shot starts from the end of the last clip' : 'First frame: who is where, doing what, seen from where' });
+  pr.oninput = () => { s.prompt = pr.value; touch(); };
+  card.append(el('label', { textContent: 'First frame' }), pr);
+  const sum = el('div', { className: 'sum' });
+  const refresh = () => { if (!s.cuts.length) { sum.className = 'sum'; sum.textContent = 'One continuous action. Split it into timed cuts if the shot changes framing.'; return; }
+    const t = cutTotal(s), ok = t === sec; sum.className = 'sum ' + (ok ? 'good' : 'bad');
+    sum.textContent = 'Cuts add up to ' + t + 's of ' + sec + 's.' + (ok ? '' : ' Make them add up to ' + sec + 's.') + (s.cuts.length > 2 ? ' Fewer, clearer cuts work better in a short clip.' : ''); };
+  const add = el('button', { className: 'quiet', textContent: s.cuts.length ? 'Add a cut' : 'Split into timed cuts', onclick: () => { if (!s.cuts.length && s.motion.trim()) s.cuts.push({ sec, text: s.motion.trim() }); else s.cuts.push({ sec: Math.max(1, sec - cutTotal(s)), text: '' }); touch(); showShots(); } });
+  card.append(el('div', { className: 'head' }, el('label', { textContent: s.cuts.length ? 'Cuts, each with its seconds' : 'What moves' }), add));
+  if (s.cuts.length) s.cuts.forEach((c, k) => {
+    const n = el('input', { type: 'number', min: 1, max: sec, value: c.sec, 'aria-label': 'Seconds, cut ' + (k + 1) }); n.oninput = () => { c.sec = Number(n.value); refresh(); touch(); };
+    const t = el('textarea', { value: c.text, maxLength: 400, placeholder: 'Action, camera, sound for this cut' }); t.oninput = () => { c.text = t.value; touch(); };
+    card.append(el('div', { className: 'cut' }, n, t, el('button', { className: 'quiet', textContent: '✕', 'aria-label': 'Remove cut ' + (k + 1), onclick: () => { s.cuts.splice(k, 1); touch(); showShots(); } })));
+  });
+  else { const m = el('textarea', { value: s.motion, maxLength: 800, placeholder: 'What moves, in order' }); m.oninput = () => { s.motion = m.value; touch(); }; card.append(m); }
+  refresh(); card.append(sum);
+  const media = el('div', { className: 'media' });
+  if (s.stillId != null) libGet(s.stillId).then((b) => b && media.prepend(el('img', { src: b, alt: 'Still, shot ' + (i + 1) })));
+  if (s.clipId != null) libGet(s.clipId).then((b) => b && media.append(el('video', { src: b, controls: true, loop: true, preload: 'metadata' })));
+  const state = el('div', { className: 'state', id: 'state' + i });
+  const b1 = el('button', { textContent: s.chain ? 'Take the last frame of shot ' + i : s.stillId != null ? 'Try another still' : 'Make the still', disabled: busy || (s.chain && prev?.clipId == null), onclick: () => run(() => makeStill(i, s.stillId != null)) });
+  const row = el('div', { className: 'rowb' }, b1);
+  row.append(el('button', { textContent: s.clipId != null ? 'Make the clip again' : 'Make the clip', disabled: busy || s.stillId == null, onclick: () => run(() => makeClip(i)) }));
+  card.append(media, state, row);
+  return card;
+}
+const note = (i, t, bad) => { const e = $('state' + i); if (e) { e.textContent = t; e.className = 'state' + (bad ? ' error' : ''); } };
+async function lastFrame(b64) {
+  const v = el('video', { src: b64, muted: true, preload: 'auto' });
+  await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = () => no(new Error('could not read the clip')); });
+  v.currentTime = Math.max(0, v.duration - 0.05); await new Promise((ok) => v.onseeked = ok);
+  const c = el('canvas', { width: v.videoWidth, height: v.videoHeight }); c.getContext('2d').drawImage(v, 0, 0);
+  return c.toDataURL('image/png');
+}
+async function refsFor(s) {
+  const uses = usesOf(s), out = [], [w, h] = SIZES[film.shape];
+  for (const u of uses) { const l = film.people[u.p].looks[u.l]; if (l.id == null) throw new Error('Make the sheet for ' + (film.people[u.p].name || 'character ' + (u.p + 1)) + ' (' + l.name + ') first, in Assets.'); out.push(await refPicture(await libGet(l.id), l.sheet !== false, w, h)); }
+  return out;
+}
+async function makeStill(i, another) {
+  const s = film.shots[i];
+  if (s.chain) { const prev = film.shots[i - 1]; note(i, 'Taking the last frame of shot ' + i + '...'); const b = await lastFrame(await libGet(prev.clipId)); s.stillId = await libPut({ kind: 'image', b64: b, prompt: '(last frame of shot ' + i + ')', seed: null }); s.clipId = null; touch(); return true; }
+  if (!s.prompt.trim()) { note(i, 'Describe the first frame first.', true); return false; }
+  if (another) s.seedAt = (s.seedAt + 1) % SEEDS.length;
+  const refs = await refsFor(s), m = byId(film.draft), d = m.defaults || {}, [w, h] = SIZES[film.shape];
+  const r = await genImage({ repo_id: m.repo_id, model_id: m.id, prompt: s.prompt, width: w, height: h, steps: d.steps || 30, guidance: d.guidance ?? 4, seed: SEEDS[s.seedAt], reference_images: refs, ref_mode: refs.length ? 'edit' : 'none' }, $('state' + i), 'Still');
+  s.stillId = await libPut({ kind: 'image', b64: r.image, prompt: s.prompt, seed: r.seed }); s.clipId = null; s.finished = false;
+  const next = film.shots[i + 1]; if (next?.chain) { next.stillId = null; next.clipId = null; }
+  touch(); return true;
+}
+// A "Finish" step (re-render through the 35-step edit model) was tried on 2026-12-10 and removed:
+// it kept the layout and face but over-sharpened and over-saturated every time. The 8-step still was the better picture.
+async function finishStill_unused(i) {
+  const s = film.shots[i], m = byId(film.final), d = m.defaults || {}, [w, h] = SIZES[film.shape];
+  const refs = [await libGet(s.stillId), ...(await refsFor(s))].slice(0, 4);
+  const r = await genImage({ repo_id: m.repo_id, model_id: m.id, prompt: FINISH + s.prompt, width: w, height: h, steps: d.steps || 35, guidance: d.guidance ?? 4, seed: SEEDS[s.seedAt], reference_images: refs, ref_mode: 'edit' }, $('state' + i), 'Finishing');
+  s.stillId = await libPut({ kind: 'image', b64: r.image, prompt: s.prompt, seed: r.seed }); s.clipId = null; s.finished = true; touch(); return true;
+}
+async function makeClip(i) {
+  const s = film.shots[i], v = vidParams();
+  let text = motionText(s).trim(); if (!text) { note(i, 'Describe what moves first.', true); return false; }
+  if (s.cuts.length && cutTotal(s) !== v.seconds) { note(i, 'The cuts add up to ' + cutTotal(s) + 's; make them add up to ' + v.seconds + 's first.', true); return false; }
+  if (v.m.id === 'wan22-adult' && !/nsfwsks/i.test(text)) text = 'nsfwsks, ' + text;   // this LoRA's trigger word (see CLAUDE.md)
+  const r = await genVideo({ repo_id: v.m.repo_id, model_id: v.m.id, prompt: text, image: await libGet(s.stillId), width: v.w, height: v.h, num_frames: v.frames, fps: v.fps, steps: v.steps, guidance: v.guidance, seed: SEEDS[s.seedAt], ...vloraFields(v.m) }, $('state' + i), 'Clip');
+  s.clipId = await libPut({ kind: 'video', b64: r.video, prompt: text, seed: r.seed });
+  const next = film.shots[i + 1]; if (next?.chain) { next.stillId = null; next.clipId = null; }
+  touch(); return true;
+}
+async function makePending(limit) {
+  let n = 0;
+  for (let i = 0; i < film.shots.length && n < limit; i++) {
+    const s = film.shots[i]; if (s.clipId != null) continue;
+    $('message').textContent = 'Working on shot ' + (i + 1) + '...';
+    if (s.stillId == null && !(await makeStill(i, false))) { $('message').textContent = 'Stopped at shot ' + (i + 1) + '.'; return; }
+    if (!(await makeClip(i))) { $('message').textContent = 'Stopped at shot ' + (i + 1) + '.'; return; }
+    n++; showShots();
+  }
+  $('message').textContent = n ? n + ' shot(s) made.' : 'Nothing was pending.';
+}
+$('first3').onclick = () => run(() => makePending(3));
+$('allpending').onclick = () => run(() => makePending(99));
+$('play').onclick = async () => {
+  const ids = film.shots.map((s) => s.clipId).filter((x) => x != null); if (!ids.length) { $('playhint').textContent = 'No clips yet.'; return; }
+  let at = 0; const p = $('player'); p.hidden = false;
+  const next = async () => { if (at >= ids.length) { $('playhint').textContent = 'The end.'; return; } $('playhint').textContent = 'Clip ' + (at + 1) + ' of ' + ids.length; p.src = await libGet(ids[at++]); p.play(); };
+  p.onended = next; next();
+};
+
+function showAll() { $('shape').value = film.shape; showScript(); showPeople(); showShots(); showSteps(); }
+try { models = await (await fetch('/api/models')).json(); } catch { models = []; }
+fillModels(); showAll();
+</script>
+</body>
+</html>
