@@ -3,7 +3,7 @@
 The rewrite goals register themselves in rewrite_util.py. Any other module can register its writer the same way:
     from . import writerprompts as _wp
     _wp.register("castlock.analyse", "Cast Lock analyser", "Film: Cast Lock", BUILTIN_TEXT, area="Film")
-    sys_prompt = _wp.system("castlock.analyse", tail=JSON_CONTRACT)      # active prompt + safety floor + contract
+    sys_prompt = _wp.system("castlock.analyse", tail=JSON_CONTRACT)      # active prompt + contract
 Try it works for any registered writer that has a runner in TRY below (others answer "no sample runner yet")."""
 import json
 import os
@@ -38,7 +38,7 @@ _wp.register(
     "face suits whose build, which skin, hair and body parts match, and how light and setting can be made consistent. Then write "
     "ONE consistent image-edit instruction that builds one man from the reference pictures, naming which picture each part comes "
     "from (Picture 1, Picture 2, ...), and the setting and light. One paragraph, under 90 words. Do not start with mzqv. ",
-    notes=_FIXED + " The server puts 'mzqv, ' in front of the result.", area="Library",
+    notes=" The server puts 'mzqv, ' in front of the result.", area="Library",
     sample="", sample_hint="2 to 4 library file names (blank: your 2 newest pictures)")
 _wp.register(
     "order", "Auto order", "Library and Film: Auto order for a film",
@@ -46,22 +46,20 @@ _wp.register(
     "(a note is an idea or a scene description with no picture yet). Put ALL of them in the order that tells the best story, "
     "with a clear opening, a build, and an ending; keep related shots together and let shots flow into each other by subject, "
     "setting, light and motion. Judge the clips and pictures by the images you are shown as well as by their prompts. ",
-    notes=_FIXED + " Each reply item is the original item's number plus one short reason.", area="Film",
+    notes=" Each reply item is the original item's number plus one short reason.", area="Film",
     sample="he wakes up alone in a hotel room\nthe two men say goodbye at the station\nthey meet at a rainy bus stop\n"
            "they share a taxi through the neon city",
     sample_hint="One prompt note per line (text-only items)")
 _wp.register(
     "fable.story", "Fable story", "Library: Fable (the story)",
-    "You are a storyteller for an adult image and film studio. Look at the pictures and write one short story (150 to 300 words) "
-    "that the people and places in them could live, with a clear opening, a build and an ending. Plain readable prose. ",
-    notes=_FIXED, area="Film",
+    "You are a storyteller for an image and film studio. Look at the pictures and write one short story (150 to 300 words) "
+    "that the people and places in them could live, with a clear opening, a build and an ending. Plain readable prose. ",             area="Film",
     sample="", sample_hint="An idea to follow (optional); uses your newest picture")
 _wp.register(
     "fable.beats", "Fable beats", "Library: Fable (story to film beats, and Fable pictures)",
     "You are a film director. Turn the story into film beats: short shots that tell it in order. For each beat give a "
     "prompt-ready description of the still image (begin it with the trigger word mzqv; the man, pose, setting, light, framing), "
-    "the camera (shot size and movement) and the motion (what moves during the clip). Keep the people looking like the pictures. ",
-    notes=_FIXED + " Each beat has the keys prompt, camera and motion.", area="Film",
+    "the camera (shot size and movement) and the motion (what moves during the clip). Keep the people looking like the pictures. " Each beat has the keys prompt, camera and motion.", area="Film",
     sample="A man checks into a seaside hotel after a long drive. He meets a stranger on the balcony at sunset. "
            "They talk until the lights of the town come on, and at dawn he leaves a note on the stranger's door.",
     sample_hint="A short story; uses your newest picture for the look")
@@ -72,8 +70,7 @@ _wp.register(
     "{n} DIVERSE, concrete, complete image prompts that each realize the idea a different way "
     "- vary composition, setting, lighting, camera angle, mood and style across them. "
     "Each prompt stands alone and is richly descriptive. "
-    "Do not include a negative prompt or style suffix; those are handled separately. ",
-    notes=_FIXED + " {n} is how many prompts. The target model's prompting advice is added after.", area="Prompt Lab",
+    "Do not include a negative prompt or style suffix; those are handled separately. " {n} is how many prompts. The target model's prompting advice is added after.", area="Prompt Lab",
     sample="a man reading on a sunny balcony", sample_hint="The idea")
 _wp.register(
     "lab.evolve", "Evolve prompts", "Prompt Lab: next generation from your likes and dislikes",
@@ -82,8 +79,7 @@ _wp.register(
     "Produce {n} NEW prompts for the next generation: keep and recombine what made the liked "
     "prompts work, push a little further in those directions, and avoid the qualities of the "
     "disliked ones. Keep every prompt faithful to the core idea, concrete and complete, and keep "
-    "the set diverse with no near-duplicates. Do not include a negative prompt or style suffix. ",
-    notes=_FIXED + " {n} is how many prompts.", area="Prompt Lab",
+    "the set diverse with no near-duplicates. Do not include a negative prompt or style suffix. " {n} is how many prompts.", area="Prompt Lab",
     sample="a man reading on a sunny balcony\n+ a man reading on a sunny balcony, warm afternoon light, medium shot\n"
            "- a man on a balcony, harsh flash, wide shot",
     sample_hint="Line 1: the idea. Then '+ prompt' for liked, '- prompt' for disliked")
@@ -92,8 +88,7 @@ _wp.register(
     "You are running a controlled experiment in a text-to-image prompt search. Start from the BEST prompt (the first "
     "liked one). Write {n} variants of it. Each variant changes EXACTLY ONE aspect - for example lighting, pose, camera "
     "angle, framing, setting, expression, body detail, wardrobe, colour or mood - and keeps every other word the same. "
-    "Use a different aspect for each variant, favouring aspects the liked pictures suggest matter. ",
-    notes=_FIXED + " {n} is how many variants; each reply item also names what changed.", area="Prompt Lab",
+    "Use a different aspect for each variant, favouring aspects the liked pictures suggest matter. " {n} is how many variants; each reply item also names what changed.", area="Prompt Lab",
     sample="a man reading on a sunny balcony\n+ a man reading on a sunny balcony, warm afternoon light, medium shot",
     sample_hint="Line 1: the idea. Then '+ prompt' for the best (liked) prompt")
 
