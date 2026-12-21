@@ -39,7 +39,7 @@ case "${1:-status}" in
     if running; then echo "already running: $(url)"; exit 0; fi
     mkdir -p logs
     tmux new-session -d -s "$SESSION"
-    tmux send-keys -t "$SESSION" "cd $PWD && export HF_HOME=$HF_HOME HF_HUB_ENABLE_HF_TRANSFER=1 && .venv/bin/uvicorn backend.app:app --host 0.0.0.0 --port $PORT 2>&1 | tee -a logs/server.log" C-m
+    tmux send-keys -t "$SESSION" "cd $PWD && export $(grep -v ^# omt.env 2>/dev/null | xargs) HF_HOME=$HF_HOME HF_HUB_ENABLE_HF_TRANSFER=1 && .venv/bin/uvicorn backend.app:app --host 0.0.0.0 --port $PORT 2>&1 | tee -a logs/server.log" C-m
     for _ in $(seq 30); do curl -sf "localhost:$PORT/api/models" >/dev/null && break; sleep 1; done
     curl -sf "localhost:$PORT/api/models" >/dev/null && echo "up: $(url)" || echo "not answering yet: bash omt.sh logs" ;;
   stop)
@@ -56,7 +56,15 @@ case "${1:-status}" in
     ( crontab -l 2>/dev/null | grep -v 'omt.sh start'; echo "$line" ) | crontab -
     echo "added to crontab: $line" ;;
   check)
-    "$PY" -m py_compile backend/*.py scripts/*.py prep_captions.py && echo "python OK"
-    /mnt/models/.tools/bin/python -c "import quickjs,json;quickjs.Context().eval('new Function('+json.dumps(open('frontend/app.js').read())+')')" && echo "app.js OK" ;;
+    rc=0
+    "$PY" -m py_compile backend/*.py scripts/*.py prep_captions.py && echo "python OK" || rc=1
+    /mnt/models/.tools/bin/python -c "
+import quickjs,json,glob,sys
+bad=0
+for p in sorted(glob.glob('frontend/*.js')):
+    try: quickjs.Context().eval('new Function('+json.dumps(open(p).read())+')')
+    except Exception as e: print('!!',p,str(e).strip().splitlines()[0] if str(e).strip() else e); bad=1
+sys.exit(bad)" && echo "frontend JS OK" || rc=1
+    exit $rc ;;
   *) sed -n '2,12p' "$0"; exit 1 ;;
 esac

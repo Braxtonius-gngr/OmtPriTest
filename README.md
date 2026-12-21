@@ -1,0 +1,73 @@
+# Open Model Test (OMT)
+
+A private web app for testing open image and video models on a rented GPU machine: text to image, image to video, and a film mode that writes a shot list, renders a still and a clip for each shot, and stitches the clips into one movie. The browser is only a remote control; everything runs on the GPU machine.
+
+This repository is the code as it runs on the live box. `CLAUDE.md` holds the working conventions and the loader notes; `BUILD.md` is the original spec.
+
+## What is in it
+
+| Path | What it does |
+|---|---|
+| `backend/app.py` | The FastAPI server: image, video, sound, library, jobs, film runs, cast lock, box status. |
+| `backend/models.py` | The model list: ids, repos, loader extras, defaults, guidance text. |
+| `backend/filmrun.py` | The film run store and planner (which step comes next, retries, splits). No torch, so it tests fast. |
+| `backend/castlock.py`, `checks.py`, `detectors.py`, `splitter.py` | Cast Lock looks, the face / pose / must-show checks, and beat splitting. |
+| `backend/comfy_h3.py` | Client for the local ComfyUI (the MiniMax H3 family, LTX-2.5, Wan graphs). |
+| `backend/pan2/` | FastPAN2 image-to-video through ComfyUI, with its caption rewriter prompt. |
+| `backend/writerprompts*.py`, `writers_api.py`, `rewrite_util.py` | The film writer's prompts, presets and API. |
+| `backend/stacks.py`, `privacy.py`, `promptrefs.py`, `jobsent.py` | PIN-locked stacks, hidden prompts, prompt references, and the "what was sent" record. |
+| `backend/tests/` | Unit tests (pytest). |
+| `frontend/` | Vanilla JS single-page app, served from `/static`. No build step. |
+| `omt.sh` | One entry point: `setup`, `start`, `stop`, `restart`, `status`, `logs`, `smoke`, `check`. |
+| `omt.env` | Read by `omt.sh start`: the writer model and the settings below. |
+
+## Running it
+
+```bash
+bash omt.sh setup
+```
+
+```bash
+bash omt.sh start
+```
+
+The server listens on port 8000 and has no login of its own. Keep that port closed to the internet and put a login in front of it (the live box uses Caddy with basic auth, and a firewall rule on the model ports).
+
+Three helpers run beside the server on the same machine:
+
+- **Ollama** on port 11434: the film writer and the FastPAN2 caption rewriter.
+- **ComfyUI** on port 8188: FastPAN2 and the other ComfyUI video models.
+- **MMAudio**, started per clip, for the sound pass.
+
+Models and weights are not in this repository. They live on the machine's data volume (`/mnt/models`).
+
+## Two graphics cards
+
+With `OMT_GPU_SPLIT=1` in `omt.env`, OMT expects two cards and a second ComfyUI on port 8189 bound to card 0 (the first stays on 8188, card 1):
+
+- Nothing is unloaded to make room: the writer and image model stay on card 0, video and sound on card 1.
+- Film mode renders two FastPAN2 clips at once, one per card.
+
+Without the setting, OMT behaves exactly as before on one card.
+
+Measured on 2026-12-21 with the same 4-shot film (4 stills, 4 five-second FastPAN2 clips at 576p with the sound pass):
+
+| Setup | Film time |
+|---|---|
+| One A100 80 GB | 1,011 s |
+| Two A100s, clips one after another | 917 s |
+| Two A100s, two clips at once | 519 s |
+
+Start the second ComfyUI with `--cuda-device 0 --port 8189` and its own `--output-directory` and `--temp-directory`. Give Ollama a long `OLLAMA_KEEP_ALIVE` so the writer stays loaded.
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q backend/tests --ignore=backend/tests/test_strip_old.py
+```
+
+`test_strip_old.py` needs a script that lives outside this repository on the box. As of 2026-12-21: 624 pass, 9 skipped, 2 fail (`test_writerprompts.py`, the two safety-line tests).
+
+## Licences of the models
+
+Model licences differ and some forbid commercial use or use in some countries (the MiniMax H3 family excludes the United States). Check each model's licence before using its output for anything but private testing.

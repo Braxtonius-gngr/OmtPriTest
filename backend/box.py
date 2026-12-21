@@ -1,7 +1,8 @@
 # Box control: status, logs, restart, free GPU, update. Lets the phone run the VM without SSH.
 # Only reachable on the tailnet (the server is not exposed publicly), so no extra auth here.
 import os, shutil, subprocess, time
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
+from . import privacy
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DATA_DIR = os.environ.get("DATA_DIR", "/mnt/models")
@@ -53,7 +54,9 @@ def status():
 
 
 @router.get("/logs")
-def logs(n: int = 60):
+def logs(request: Request, n: int = 60):
+    if privacy.hiding(request):   # tracebacks in the raw log can quote prompts and writer replies
+        return {"ok": False, "error": "unlock Troubleshooting to read the server log"}
     n = max(10, min(n, 400))
     try:
         with open(LOG, errors="replace") as f:
