@@ -1,0 +1,38 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Caption fixer</title>
+<style>:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#14171b;color:#e8eaed;font:16px/1.45 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:#14171b;border-bottom:1px solid #333a42;padding:10px 14px}h1{font-size:18px;margin:0 0 6px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}button,select,.file{font:inherit;min-height:44px;border-radius:10px;border:1px solid #47515c;background:#222830;color:inherit;padding:8px 14px}
+button.go{background:#2f7d6d;border-color:#2f7d6d;color:#fff}button:disabled{opacity:.4}main{max-width:1100px;margin:auto;padding:14px;display:grid;gap:16px}
+@media(min-width:800px){main{grid-template-columns:1fr 1fr}#pic{position:sticky;top:130px;align-self:start}}#pic img{width:100%;max-height:78vh;object-fit:contain;border-radius:10px;background:#000}
+label.f{display:block;margin:0 0 10px;font-size:14px;color:#b5bcc4}label.f select{display:block;width:100%;margin-top:3px;font-size:16px;color:#e8eaed}label.f.miss select{border-color:#e58a7b}
+label.x{display:inline-flex;gap:8px;align-items:center;min-height:44px;margin-right:14px}input[type=checkbox]{width:20px;height:20px}.cap{background:#1c2127;border-radius:10px;padding:10px 12px;margin:12px 0}
+#msg{font-size:14px;color:#b5bcc4;margin-top:6px}input[type=file]{position:absolute;opacity:0;width:1px;height:1px}.file:focus-within,:focus-visible{outline:3px solid #6fc3b1;outline-offset:2px}</style></head><body>
+<header><h1>Caption fixer <span id="n"></span></h1><div class="bar"><button id="prev">Back</button><button id="ok" class="go">Looks right, next</button><button id="skip">Skip</button>
+<select id="show" aria-label="Which pictures"><option value="todo">To check</option><option value="miss">Missing a label</option><option value="all">All</option></select>
+<button id="save">Save my labels</button><label class="file">Load labels<input type="file" id="load" accept=".json,application/json"></label></div><div id="msg" role="status" aria-live="polite">Your work stays in this browser. Tap Save my labels when you stop.</div></header>
+<main><div id="pic"></div><div id="form"></div></main><script>
+const T=/*TERMS*/null,I=/*ITEMS*/null,KEY="caption-fixer-v1",$=q=>document.querySelector(q);let at=null,back=[];
+const el=(t,p,...k)=>{const e=Object.assign(document.createElement(t),p||{});e.append(...k);return e;};
+const say=t=>$("#msg").textContent=t;
+const dump=()=>Object.fromEntries(I.filter(i=>i.t).map(i=>[i.file,{labels:i.labels,extras:i.extras,reviewed:i.reviewed,t:i.t}]));
+function take(d){let n=0;for(const i of I){const s=d&&d[i.file];if(!s||typeof s!=="object"||(i.t||0)>(s.t||0))continue;i.labels=s.labels||{};i.extras=s.extras||[];i.reviewed=!!s.reviewed;i.t=s.t||0;n++;}return n;}
+function keep(i){i.t=Date.now()/1000;try{localStorage.setItem(KEY,JSON.stringify(dump()));}catch(e){say("This browser can't keep your work. Tap Save my labels often.");}count();}
+const miss=i=>T.fields.some(f=>!i.labels[f.name]),caption=i=>[T.trigger,...T.fields.map(f=>i.labels[f.name]).filter(Boolean),...i.extras].join(", ");
+const list=()=>{const s=$("#show").value;return I.filter(i=>s==="all"||(s==="todo"?!i.reviewed:miss(i)));};
+const count=()=>$("#n").textContent=`${I.filter(i=>i.reviewed).length} of ${I.length} checked`;
+function pairs(i){for(const p of T.pairs||[])if(i.labels[p.when[0]]===p.when[1])i.labels[p.must[0]]=p.must[1];}
+function draw(){count();const i=at;$("#pic").replaceChildren();$("#form").replaceChildren();$("#prev").disabled=!back.length;$("#ok").disabled=$("#skip").disabled=!i;
+ if(!i){$("#form").append(el("p",{textContent:"Nothing left in this list. Tap Save my labels, or choose All."}));return;}
+ $("#pic").append(el("img",{src:"data:image/jpeg;base64,"+i.img,alt:"Training picture "+i.file}));const cap=el("div",{className:"cap"});
+ const f=$("#form");f.append(el("div",{textContent:i.file+(i.reviewed?" (checked)":"")}),cap);
+ const sel=T.fields.map(fd=>{const s=el("select",{},el("option",{value:"",textContent:"Not set"}),...fd.terms.map(t=>el("option",{value:t,textContent:t})));const l=el("label",{className:"f"},fd.name,s);
+  s.onchange=()=>{i.labels[fd.name]=s.value||null;pairs(i);keep(i);sync();};f.append(l);return[fd,s,l];});
+ for(const x of T.extras||[]){const c=el("input",{type:"checkbox",checked:i.extras.includes(x)});c.onchange=()=>{i.extras=(T.extras||[]).filter(y=>y===x?c.checked:i.extras.includes(y));keep(i);sync();};f.append(el("label",{className:"x"},c,x));}
+ function sync(){cap.textContent=caption(i);for(const[fd,s,l]of sel){s.value=i.labels[fd.name]||"";l.classList.toggle("miss",!s.value);}}sync();}
+function next(){const L=list(),k=I.indexOf(at);if(at)back.push(at);at=L.find(i=>I.indexOf(i)>k)||L.find(i=>i!==at)||null;draw();scrollTo(0,0);}
+$("#ok").onclick=()=>{if(miss(at)&&!confirm("Some labels are not set. Mark it as checked anyway?"))return;at.reviewed=true;keep(at);next();};$("#skip").onclick=next;
+$("#prev").onclick=()=>{at=back.pop();draw();};$("#show").onchange=()=>{at=null;back=[];at=list()[0]||null;draw();};
+$("#save").onclick=()=>{const a=el("a",{href:URL.createObjectURL(new Blob([JSON.stringify(dump(),null,1)],{type:"application/json"})),download:"my-labels.json"});document.body.append(a);a.click();a.remove();say("Saved my-labels.json to your downloads. Load it back with Load a labels file on the Captions page.");};
+$("#load").onchange=async e=>{try{say(`Loaded labels for ${take(JSON.parse(await e.target.files[0].text()))} pictures.`);if(at)keep(at);draw();}catch(x){say("That file is not a labels file.");}e.target.value="";};
+try{take(JSON.parse(localStorage.getItem(KEY)||"{}"));}catch(e){}at=list()[0]||null;draw();
+</script></body></html>
