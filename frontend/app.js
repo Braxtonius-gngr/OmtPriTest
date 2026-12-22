@@ -1104,7 +1104,7 @@ render.captions=async()=>{const v=$("#view-captions");
    Qwen3.5 looks at each picture and drafts the labels; you review and fix them; then build the v4 dataset and train.</div>
   <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px"><button id="cp_auto">🤖 Auto-label missing</button>
    <button class="ghost" id="cp_redo">🤖 Re-label everything not reviewed</button><button class="ghost" id="cp_build">🔨 Build v4 dataset</button>
-   <button class="ghost" id="cp_train">🏋 Train v4</button></div>
+   <button class="ghost" id="cp_train">🏋 Train v4</button><button class="ghost" id="cp_off">Download the offline page</button><button class="ghost" id="cp_load">Load a labels file</button><input type="file" id="cp_file" accept=".json,application/json" hidden></div>
   <div class="hint" id="cp_prog" style="margin-top:6px"></div></div>
  <div class="card"><h2>Balance <span class="hint" id="cp_balhint"></span></h2><div id="cp_bal" style="font-size:12px;line-height:1.7"></div></div>
  <div class="card"><h2>Pictures</h2>
@@ -1153,6 +1153,14 @@ render.captions=async()=>{const v=$("#view-captions");
   drawBal();drawProg();if(!keepGrid)drawGrid();};
  $("#cp_f").onchange=()=>{fillTerms();shown=24;drawGrid();};$("#cp_t").onchange=$("#cp_show").onchange=()=>{shown=24;drawGrid();};
  const start=async only=>{const r=await post("/api/captions/auto",{only_missing:only});$("#cp_prog").textContent=r.ok?`queued ${r.queued} pictures…`:r.error;load(true);};
+ $("#cp_off").onclick=()=>{$("#cp_prog").textContent="Building the page. The download starts in about half a minute.";location.href="/api/captions/offline";};
+ $("#cp_load").onclick=()=>$("#cp_file").click();   // my-labels.json from the offline caption page (scripts/caption_page.py)
+ $("#cp_file").onchange=async e=>{const file=e.target.files[0];e.target.value="";if(!file)return;let d;try{d=JSON.parse(await file.text());}catch(x){alert("That file is not a labels file.");return;}
+  const known=new Set(D.items.map(i=>i.file)),todo=Object.entries(d||{}).filter(([f,x])=>known.has(f)&&x&&x.labels);
+  if(!todo.length){alert("No labels for these pictures in that file.");return;}
+  if(!confirm(`Replace the labels of ${todo.length} pictures with the ones in this file?`))return;let n=0;
+  for(const[f,x]of todo){const r=await post("/api/captions/item",{file:f,labels:x.labels,extras:x.extras||[],reviewed:!!x.reviewed});if(r.ok)n++;$("#cp_prog").textContent=`loading labels ${n}/${todo.length}…`;}
+  await load(false);$("#cp_prog").textContent=`Loaded labels for ${n} of ${todo.length} pictures.`;};
  $("#cp_auto").onclick=()=>start(true);
  $("#cp_redo").onclick=()=>{if(confirm("Re-draft every picture you have not marked reviewed? Your reviewed ones are kept."))start(false);};
  $("#cp_build").onclick=async()=>{const r=await post("/api/captions/build",{});

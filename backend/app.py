@@ -2263,7 +2263,7 @@ def autohib(r: HibReq):
     return _hib_state()
 
 # ---- v4 LoRA captions: auto-label in the caption-terms vocabulary (Qwen3.5 looks at each picture), review, build, train ----
-import types, shutil as _sh, subprocess as _sp
+import sys, types, shutil as _sh, subprocess as _sp
 CAP_SRC = "/mnt/models/omt/ref_train"; CAP_V4 = "/mnt/models/omt/ref_train_v4"
 CAP_TERMS = CAP_V4 + "/caption-terms.json"; CAP_LABELS = CAP_V4 + "/labels.json"
 AIT = "/mnt/models/omt/ai-toolkit"; V4_LOG = "/mnt/models/omt/ref_lora_v4_train.log"
@@ -2387,6 +2387,14 @@ def captions():
             if v and k in counts and v in counts[k]: counts[k][v] += 1
         items.append({"file": f, **it, "truth_state": _cap_truth(f), "caption": _cap_caption(it, terms) if it.get("labels") else ""})
     return {"terms": terms, "items": items, "counts": counts, "progress": _CAP, "built": os.path.isdir(CAP_V4 + "/dataset"), "training": _train_state()}
+
+@app.get("/api/captions/offline")
+def captions_offline():
+    """One web page with every picture and its labels inside, to fix captions while the box is off (scripts/caption_page.py)."""
+    out = os.path.join(CAP_V4, "caption-fixer.html"); script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "caption_page.py")
+    r = _sp.run([sys.executable, script, out], capture_output=True, text=True, timeout=300)
+    if r.returncode: return JSONResponse({"ok": False, "error": "could not build the page: " + r.stderr[-300:]}, status_code=500)
+    return FileResponse(out, media_type="text/html", filename="caption-fixer.html", headers={"Cache-Control": "no-store"})
 
 @app.get("/api/capimg/{fn}")
 def capimg(fn: str, full: int = 0):
