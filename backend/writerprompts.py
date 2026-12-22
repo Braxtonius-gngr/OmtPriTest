@@ -36,7 +36,8 @@ MAX_LEN = 8000                     # characters in one saved prompt
 AREAS = ("Rewrite", "Film", "Library", "Prompt Lab")
 DEFAULT_PRESET = "pro"             # the registered default; never stored
 
-SETTINGS_DEFAULTS = {"safety_line": False, "canon_line": True, "auto_trigger": True, "ref_legend": True, "video_negative": True,
+_RSI_ENV = os.environ.get("RSI_WRITER_RULES", "0") not in ("", "0")   # the start value of story_rules; a saved switch wins
+SETTINGS_DEFAULTS = {"safety_line": False, "canon_line": True, "story_rules": _RSI_ENV, "push_in": True, "auto_trigger": True, "ref_legend": True, "video_negative": True,
                      "rw_model_notes": True, "rw_keep_subject": True, "rw_mzqv_rule": False, "rw_budget": False,
                      "edit_new_seed": True, "blank_negative": True, "edit_refs_keep_shape": True, "rerender_before_lock": True,
                      "check_beats": True, "check_face": True, "check_pose": True, "check_must_show": True,
@@ -50,8 +51,12 @@ SETTINGS_DEFAULTS = {"safety_line": False, "canon_line": True, "auto_trigger": T
                      "hide_prompts": True}             # keep model prompts on the server unless Troubleshooting is unlocked
 _NUM = {"face_min": (0.0, 1.0, float), "check_budget_s": (5, 120, int), "face_match_floor": (0.0, 1.0, float),
         "pose_kp_conf": (0.05, 0.95, float), "pose_merge_px": (1, 64, int), "pose_merge_shared": (1, 17, int)}   # name -> (low, high, type)
-_MINOR = re.compile(r"\b(under[- ]?aged?|pre[- ]?teens?|child(?:ren)?|kids?|toddlers?|infants?|school ?(?:boy|girl)s?|"
-                    r"(?:[1-9]|1[0-7])[- ]?(?:yo|y/o|years?[- ]old))\b", re.I)
+_N_WORD = ("one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen")
+_MINOR = re.compile(r"\b(under[- ]?aged?|pre[- ]?teens?|child(?:ren)?|kids?|toddlers?|infants?|bab(?:y|ies) (?:boy|girl)s?|"
+                    r"teen(?:s|ager|agers|aged?)?|tweens?|adolescents?|juveniles?|minors|jail ?bait|lolis?|lolicon|shotas?|shotacon|"
+                    r"(?:young|little|small) (?:boy|girl)s?|school ?(?:boy|girl)s?|(?:high|middle|grade|elementary|junior high)[- ]?school(?:ers?|[- ]?(?:boy|girl|student|kid)s?)|"
+                    r"(?:[1-9]|1[0-7])[- ]?(?:yo|y/o|years?[- ]old)|(?:" + _N_WORD + r")[- ]years?[- ]old|"
+                    r"(?:aged?|age of|age:|turned|turning) ?(?:[1-9]|1[0-7]|" + _N_WORD + r")\b(?! (?:years? in|months? in|%)))\b", re.I)
 
 
 def setting(name):
@@ -112,6 +117,21 @@ def minor_terms(text):
     """The first clearly-underage term in text, or None. Used to refuse a request; never edits the prompt."""
     m = _MINOR.search(str(text or ""))
     return m.group(0) if m else None
+
+
+class Refused(ValueError):
+    """Text that reads as underage. Always on: no switch, override or preset turns this off."""
+
+
+def refuse_minor(*texts):
+    """Raise Refused on the first underage term in any text (lists and dicts are searched too). Every writer call and every
+    rewritten caption goes through this; /api/image and /api/video check their own prompt as well."""
+    for t in texts:
+        if isinstance(t, dict): refuse_minor(*t.values())
+        elif isinstance(t, (list, tuple)): refuse_minor(*t)
+        elif isinstance(t, str) and minor_terms(t):
+            raise Refused(f"Refused: \"{minor_terms(t)}\" reads as underage. Your text was not changed.")
+
 
 _REG = OrderedDict()               # id -> {id, label, where_used, default, notes, family, area, sample, sample_hint}
 _LOCK = threading.RLock()

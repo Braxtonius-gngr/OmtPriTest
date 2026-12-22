@@ -679,6 +679,7 @@ class WriteReq(BaseModel):
 @_tracked("write")
 def write(r: WriteReq, request: Request = None):
     try:
+        _wp.refuse_minor(r.idea)
         n = max(1, min(r.shots, 20))
         if not _writer_up():
             return JSONResponse({"ok": False, "error": "writer: chat machine is asleep or unreachable"}, status_code=503)
@@ -688,7 +689,8 @@ def write(r: WriteReq, request: Request = None):
                "lighting, mood, style. No dialogue and no camera movement inside prompt. "
                "\"motion\" is one short sentence describing what moves in that shot, for image-to-video generation. "
                + _wp.BEAT_LINE +
-               f"Exactly {n} shots, in story order, that together tell the idea.")
+               f"Exactly {n} shots, in story order, that together tell the idea. " + _wp.floor())
+        if _rsi_wr(): sys = sys.rstrip() + "\n" + _RSI_RULES.replace('"scene"', '"prompt"')   # the story_rules switch
         req = urllib.request.Request(WRITER_URL, data=json.dumps(dict(
             model=_writer_pick(), **WRITER_EXTRA, temperature=0.9, max_tokens=2000,
             messages=[dict(role="system", content=sys), dict(role="user", content=r.idea)])).encode(),
@@ -703,6 +705,7 @@ def write(r: WriteReq, request: Request = None):
                  for i, x in enumerate(a for a in arr if isinstance(a, dict))][:n]
         if not any(x["prompt"] for x in shots): raise ValueError("empty shot list")
         return {"ok": True, "shots": promptrefs.hold_beats(shots, request is not None and privacy.hiding(request))}
+    except _wp.Refused as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     except urllib.error.URLError:
         return JSONResponse({"ok": False, "error": "writer: chat machine is asleep or unreachable"}, status_code=503)
     except Exception as e:
@@ -737,7 +740,7 @@ def _unlabel(text, vm):
 
 # ---- RSI writer_rules patch (restored after the harness run) ----
 def _rsi_wr():
-    return os.environ.get("RSI_WRITER_RULES", "0") not in ("", "0")
+    return _wp.setting("story_rules")   # RSI_WRITER_RULES only sets where the switch starts
 
 _RSI_ARC = "Decide what makes the best film: a clear arc (setup, build, peak, resolution), "
 _RSI_SOUND = "This video model also generates sound: end each motion with the sounds that should be heard.\n"
@@ -817,6 +820,7 @@ def direct(r: DirectReq, request: Request = None):
     try:
         if not (r.idea.strip() or r.draft):
             return JSONResponse({"ok": False, "error": "director: give an idea (or a draft to upgrade)"}, status_code=400)
+        _wp.refuse_minor(r.idea, r.style, r.draft)
         if not _writer_up():
             return JSONResponse({"ok": False, "error": "director: chat model is asleep or unreachable"}, status_code=503)
         rkey = r.route if r.route in ROUTES else "best"; rt = ROUTES[rkey]
@@ -907,6 +911,7 @@ def direct(r: DirectReq, request: Request = None):
                 "beats": promptrefs.hold_beats(beats, request is not None and privacy.hiding(request), "scene"),
                 "route": rkey, "image_model_id": img_id, "video_model_id": vid_id,
                 "clip_max": cmax, "total": round(sum(b["seconds"] for b in beats), 1)}
+    except _wp.Refused as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     except urllib.error.URLError:
         return JSONResponse({"ok": False, "error": "director: chat model is asleep or unreachable"}, status_code=503)
     except Exception as e:
@@ -935,6 +940,7 @@ def rewrite(r: RewriteReq, request: Request = None):
         pfx = r.keep_prefix if (r.keep_prefix and (r.text or "").startswith(r.keep_prefix)) else None
         body = _rw.split_prefix(pfx, r.text or "")
         if not body.strip() and not (r.context or "").strip() and not pfx: raise ValueError("no text to rewrite")
+        _wp.refuse_minor(r.text, r.context)
         if not _writer_up():
             return JSONResponse({"ok": False, "error": "rewrite: chat machine is asleep or unreachable"}, status_code=503)
         n = 3 if r.n and r.n > 1 else 1
@@ -958,6 +964,7 @@ def rewrite(r: RewriteReq, request: Request = None):
         txt = finish(data["choices"][0]["message"]["content"] or "")
         if not txt: raise ValueError("the model returned nothing")
         return promptrefs.rewrite_out([txt], hide, line)
+    except _wp.Refused as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     except urllib.error.URLError:
         return JSONResponse({"ok": False, "error": "rewrite: chat machine is asleep or unreachable"}, status_code=503)
     except RuntimeError as e:
@@ -980,8 +987,7 @@ def _writer_items(sys_prompt, user_text, temp, n, images=None, keys=()):
     (only the big Qwen3.5 writer can see; with the small fallback the pictures are dropped). Returns (items, saw_images)."""
     if not _writer_up():
         raise RuntimeError("writer: chat machine is asleep or unreachable")
-    if _wp.minor_terms(user_text if isinstance(user_text, str) else ""):
-        raise RuntimeError(f"Refused: \"{_wp.minor_terms(user_text)}\" reads as underage.")
+    _wp.refuse_minor(user_text)
     model = _writer_pick(); saw = bool(images) and model == WRITER_MODEL
     content = user_text
     if saw:
@@ -1030,6 +1036,7 @@ def _writer_obj(sys_prompt, user_text, temp, images=None, max_tokens=4000, tries
     preload_s seconds, so `timeout` covers only the answer; info gets load_s."""
     if not _writer_up():
         raise RuntimeError("writer: chat machine is asleep or unreachable")
+    _wp.refuse_minor(user_text)
     model = _writer_pick(may_evict=may_evict, info=info); saw = bool(images) and model == WRITER_MODEL
     if preload_s and model == WRITER_MODEL and not _writer_loaded(model):
         t_ld = time.time()
@@ -1332,7 +1339,7 @@ _PUSH_RE = re.compile(r"\b(push(es|ing)?[- ]?in|dolly(ing)?[- ]in|zoom(s|ing)?[-
 def _rsi_push_in(fn, prompt, job=None):
     """RSI p1: the video models ignore 'slow push-in', so do it after render: a smooth 12% centre zoom, same size, no cut."""
     try:
-        if not prompt or not _PUSH_RE.search(prompt): return
+        if not _wp.setting("push_in") or not prompt or not _PUSH_RE.search(prompt): return
         import imageio_ffmpeg, subprocess as sp
         src = os.path.join(OUT_DIR, fn); tmp = src + ".push.mp4"
         info = sp.run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", src], capture_output=True, text=True).stderr
@@ -2713,7 +2720,7 @@ def _film_step(run, step):
             _tg = str(md.get("trigger") or "").lower()
             if kind == "img" and _tg and not cast and not run.get("lock"):
                 _has = lambda x: str(x.get("prompt") or "").lstrip().lower().startswith(_tg)
-                if any(_has(x) for x in run["beats"]) and not _has(b) and os.environ.get("RSI_WRITER_RULES", "0") not in ("", "0"): _nat = True
+                if any(_has(x) for x in run["beats"]) and not _has(b) and _wp.setting("story_rules"): _nat = True
                 if _has(b) and not rc and md.get("ref_mode") == "edit" and os.environ.get("OMT_REF_FIRST", "1") != "0":
                     _f = next((x.get("image") for j, x in enumerate(run["beats"]) if j != i and _has(x) and x.get("image")
                                and os.path.exists(os.path.join(OUT_DIR, os.path.basename(str(x.get("image")))))), None)

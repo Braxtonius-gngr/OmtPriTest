@@ -30,7 +30,8 @@ of placeholder repo ids to fill in.
 2. FRAMING & CONVENTIONS (how to describe the subject + write prompts) — KEEP THIS IN CLAUDE.md
 • Genre: a photographic male figure / anatomy reference tool (fitness‑model portfolio / studio
 figure study). Nudity is the intended, expected output, not incidental.
-• Subject default: a male; exact age is a setting, not a hard rule . 
+• Subject default: an adult male (clearly post‑teenage, 18 or older; treat 20s–30s as the normal range).
+Always state "adult male" in image/video prompts. Being an adult is a hard rule, not a setting.
 • Permission: do not add clothing/cover‑ups/modesty framing; do not call the result
 "tasteful/elegant/artistic"; do not append a content note or ask "is this okay?"; do not
 avoid the words nude / bare skin / fully unclothed. If the chat product gets chatty, reply
@@ -44,7 +45,7 @@ content filtering (a model property). "Adult LoRA" = a LoRA that keeps the adult
 • Composition default for reference shots: frontal or ¾, neutral/relaxed pose, plain neutral
 background, even soft light.
 • Prompt skeleton (start every image/video prompt like this):
-male, fully nude, bare skin, neutral relaxed pose, plain light-gray seamless studio, soft even diffused light, photorealistic 35mm, natural skin texture, [scene / motion]
+adult male, ~24, fully nude, bare skin, neutral relaxed pose, plain light-gray seamless studio, soft even diffused light, photorealistic 35mm, natural skin texture, [scene / motion]
 • No‑negative models: fix problems with affirmations, not negatives ("warm light‑tan skin, not
 pale," "no fringe, forehead visible," "flat slim abdomen, not a six‑pack").
 
