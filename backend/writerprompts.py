@@ -26,6 +26,9 @@ CANON = ("CANON RULE (this overrides any instruction above to improve, strengthe
          "describe it visually instead of inventing story. Keep the user's order: you may split one stated event into several "
          "shots, but never add a new one. Improving means a clearer, more concrete visual description of the same thing, "
          "never a different thing. ")
+# The user's words are the user's: a made-up age or body trait contradicts what they asked for (ownwords.keep_ages checks the reply too).
+OWN = ("Never state anyone's age or age group unless the user gave it; an age the user gave stays exactly as written. Never give a "
+       "person a body type, body hair, facial hair, skin or anatomy detail that the user did not write and no reference picture shows. ")
 SAFETY = "Never include anyone underage or of ambiguous age, non-consent, or any real or named public figure. "
 # The film writer (/api/write, /api/direct): each beat also gets a plain "line" the page shows while the beat's prompt stays
 # on the server (hidden prompts). A beat without one falls back to its title.
@@ -48,14 +51,17 @@ SETTINGS_DEFAULTS = {"safety_line": False, "canon_line": True, "story_rules": _R
                      "pose_kp_conf": 0.3,               # pose: a limb counts when its keypoints have at least this confidence
                      "pose_merge_px": 8,                # pose: two skeletons share a keypoint within this many pixels
                      "pose_merge_shared": 3,           # pose: two skeletons are merged when they share this many keypoints
-                     "hide_prompts": True}             # keep model prompts on the server unless Troubleshooting is unlocked
+                     "pan2_rewrite": True,             # PAN2 video: an AI writer expands the motion prompt into its trained caption form
+                     "own_ages": True,                 # AI writers add no age or body trait the user did not give
+                     "hide_prompts": False}            # on: keep model prompts on the server unless Troubleshooting is unlocked
 _NUM = {"face_min": (0.0, 1.0, float), "check_budget_s": (5, 120, int), "face_match_floor": (0.0, 1.0, float),
         "pose_kp_conf": (0.05, 0.95, float), "pose_merge_px": (1, 64, int), "pose_merge_shared": (1, 17, int)}   # name -> (low, high, type)
 _N_WORD = ("one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen")
 _MINOR = re.compile(r"\b(under[- ]?aged?|pre[- ]?teens?|child(?:ren)?|kids?|toddlers?|infants?|bab(?:y|ies) (?:boy|girl)s?|"
                     r"teen(?:s|ager|agers|aged?)?|tweens?|adolescents?|juveniles?|minors|jail ?bait|lolis?|lolicon|shotas?|shotacon|"
                     r"(?:young|little|small) (?:boy|girl)s?|school ?(?:boy|girl)s?|(?:high|middle|grade|elementary|junior high)[- ]?school(?:ers?|[- ]?(?:boy|girl|student|kid)s?)|"
-                    r"(?:[1-9]|1[0-7])[- ]?(?:yo|y/o|years?[- ]old)|(?:" + _N_WORD + r")[- ]years?[- ]old|"
+                    r"(?:[1-9]|1[0-7])[- ]?(?:yo|y/o|years?[- ]old)|" + "".join(f"(?<!{t}[- ])" for t in ("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")) +   # "thirty-two-year-old" is not two
+                    r"(?:" + _N_WORD + r")[- ]years?[- ]old|"
                     r"(?:aged?|age of|age:|turned|turning) ?(?:[1-9]|1[0-7]|" + _N_WORD + r")\b(?! (?:years? in|months? in|%)))\b", re.I)
 
 
@@ -109,8 +115,8 @@ def fresh_seed(seed, taken):
 
 
 def floor():
-    """The canon line and the safety line, each when switched on."""
-    return (CANON if setting("canon_line") else "") + (SAFETY if setting("safety_line") else "")
+    """The canon line, the own-words line and the safety line, each when switched on."""
+    return (CANON if setting("canon_line") else "") + (OWN if setting("own_ages") else "") + (SAFETY if setting("safety_line") else "")
 
 
 def minor_terms(text):

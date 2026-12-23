@@ -97,6 +97,8 @@
       <div class="head"><h2>Characters</h2><button class="quiet" id="addperson">Add a character</button></div>
       <div class="hint">Each character has one or more looks (outfits). Each look gets a reference sheet (front, side, back and a close-up) drawn from its written description, so the same person carries through every shot. Up to four characters. Shots use only each sheet's front view as the reference.</div>
       <div id="people"></div>
+      <label for="sheettext">Added after every character's description, so the sheet has four matching views. Change or empty it if you like.</label>
+      <textarea id="sheettext" maxlength="800"></textarea>
       <div class="rowb"><button class="ghost" id="makeall">Make every missing sheet</button><button id="toshots">Next: shots</button></div>
       <div class="hint" id="assethint"></div>
     </div>
@@ -268,6 +270,7 @@ function write() {
 // ---------- 2. assets ----------
 const ORD = ['first', 'second', 'third', 'fourth'];
 function showPeople() {
+  if (document.activeElement !== $('sheettext')) $('sheettext').value = film.sheetText ?? SHEET.trim();
   $('people').replaceChildren(...film.people.map((p, i) => {
     const name = el('input', { value: p.name || '', maxLength: 40, placeholder: 'Name' }); name.oninput = () => { p.name = name.value; touch(); };
     const add = el('button', { className: 'quiet', textContent: 'Add a look', onclick: () => { p.looks.push({ name: 'look ' + (p.looks.length + 1), look: p.looks[0]?.look || '', id: null, seedAt: 0 }); touch(); showAll(); } });
@@ -291,11 +294,12 @@ async function makeLook(p, l, another) {
   if (!l.look.trim()) { $('assethint').textContent = 'Describe the look first.'; return false; }
   if (another) l.seedAt = (l.seedAt + 1) % SEEDS.length;
   const m = byId(film.draft), d = m.defaults || {};
-  const prompt = l.look.trim() + SHEET;
+  const prompt = (l.look.trim() + ' ' + (film.sheetText ?? SHEET).trim()).trim();
   const r = await genImage({ repo_id: m.repo_id, model_id: m.id, prompt, width: 1344, height: 768, steps: d.steps || 30, guidance: d.guidance ?? 4, seed: SEEDS[l.seedAt], reference_images: [], ref_mode: 'none' }, $('assethint'), 'Sheet for ' + (p.name || 'the character'));
   l.id = await libPut({ kind: 'image', b64: r.image, prompt, seed: r.seed }); l.sheet = true;
   $('assethint').textContent = 'Sheet made.'; touch(); return true;
 }
+$('sheettext').oninput = () => { film.sheetText = $('sheettext').value; touch(); };
 $('addperson').onclick = () => { film.people.push({ name: '', looks: [{ name: 'main', look: '', id: null, seedAt: 0 }] }); touch(); showAll(); };
 $('makeall').onclick = () => run(async () => { for (const p of film.people) for (const l of p.looks) if (l.id == null && l.look.trim()) { if (!(await makeLook(p, l, false))) return; showPeople(); } $('assethint').textContent = 'Every sheet is made.'; });
 

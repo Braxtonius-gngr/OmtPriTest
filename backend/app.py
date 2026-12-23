@@ -12,6 +12,7 @@ from . import comfy_h3, stacks, filmrun, castlock, checks, splitter
 from .mediautil import trim_s as _trim_s
 from . import mediautil as _mu
 from . import again
+from . import ownwords as _own
 
 app = FastAPI(title="Open Model Test")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -675,6 +676,24 @@ class WriteReq(BaseModel):
     idea: str
     shots: int = 6
 
+def _shot_list(txt):
+    """The shots in the writer's answer. The writer often leaves off the closing ] or breaks a line inside a text, so each
+    {...} is read on its own when the whole list does not parse."""
+    s, e = txt.find("["), txt.rfind("]")
+    if 0 <= s < e:
+        try:
+            arr = json.loads(txt[s:e+1], strict=False)
+            if isinstance(arr, list) and any(isinstance(x, dict) for x in arr): return arr
+        except ValueError: pass
+    dec = json.JSONDecoder(strict=False); out = []; at = txt.find("{")
+    while at >= 0:
+        try: x, end = dec.raw_decode(txt, at)
+        except ValueError: end = at + 1
+        else: out += x["shots"] if isinstance(x.get("shots"), list) else [x]
+        at = txt.find("{", end)
+    if not out: raise ValueError("no JSON array in the model's answer")
+    return out
+
 @app.post("/api/write")
 @_tracked("write")
 def write(r: WriteReq, request: Request = None):
@@ -697,12 +716,11 @@ def write(r: WriteReq, request: Request = None):
             headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=WRITER_TIMEOUT) as f: data = json.load(f)
         txt = data["choices"][0]["message"]["content"]
-        s, e = txt.find("["), txt.rfind("]")
-        if s < 0 or e <= s: raise ValueError("no JSON array in the model's answer")
-        arr = json.loads(txt[s:e+1])
+        arr = _shot_list(txt)
         shots = [dict(prompt=str(x.get("prompt", "")).strip(), motion=str(x.get("motion", "")).strip(), title=str(x.get("title") or "").strip(),
                       line=str(x.get("line") or "").strip() or str(x.get("title") or "").strip() or f"Shot {i + 1}")
                  for i, x in enumerate(a for a in arr if isinstance(a, dict))][:n]
+        shots = _own.keep_ages_in(r.idea, shots)
         if not any(x["prompt"] for x in shots): raise ValueError("empty shot list")
         return {"ok": True, "shots": promptrefs.hold_beats(shots, request is not None and privacy.hiding(request))}
     except _wp.Refused as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
@@ -895,6 +913,7 @@ def direct(r: DirectReq, request: Request = None):
             beats.append(dict(title=str(x.get("title", "")).strip(), scene=str(x.get("scene") or x.get("prompt") or "").strip(),
                               motion=_unlabel(str(x.get("motion", "")).strip(), vm), seconds=sec,
                               line=str(x.get("line") or "").strip() or str(x.get("title", "")).strip()))
+        beats = _own.keep_ages_in(user, beats)   # user: the idea, the style notes and the draft
         if not any(b["scene"] for b in beats): raise ValueError("empty beat sheet")
         cl = lambda v: max(1.0, min(cmax, v))
         for b in beats: b["seconds"] = cl(b["seconds"])
@@ -907,7 +926,7 @@ def direct(r: DirectReq, request: Request = None):
                 if abs(gap) < 0.05 or not room: break
                 for b in room: b["seconds"] = cl(b["seconds"] + gap / len(room))
         for b in beats: b["seconds"] = round(b["seconds"], 1)
-        return {"ok": True, "title": str(obj.get("title", "")).strip(), "logline": str(obj.get("logline", "")).strip(),
+        return {"ok": True, "title": _own.keep_ages(user, str(obj.get("title", "")).strip()), "logline": _own.keep_ages(user, str(obj.get("logline", "")).strip()),
                 "beats": promptrefs.hold_beats(beats, request is not None and privacy.hiding(request), "scene"),
                 "route": rkey, "image_model_id": img_id, "video_model_id": vid_id,
                 "clip_max": cmax, "total": round(sum(b["seconds"] for b in beats), 1)}
@@ -947,7 +966,7 @@ def rewrite(r: RewriteReq, request: Request = None):
         sys, user = _rw.build_prompt(r.goal, body, _wp.floor(), r.model_label, r.guidance, pfx, r.context, n, refs=r.refs)
         def finish(t):
             if "</think>" in t: t = t.split("</think>")[-1]
-            t = t.strip().strip('"').strip()
+            t = _own.keep_ages("\n".join(x for x in (r.text, r.context, r.keep_prefix, *(r.refs or [])) if x), t.strip().strip('"').strip())
             if r.goal == "camera" and t: t = _rw.camera_fix(t)
             return (_rw.with_legend(_rw.apply_prefix(pfx, t), pfx, r.goal, r.model_label, r.refs) if _wp.setting("ref_legend") else _rw.apply_prefix(pfx, t)) if t else ""
         hide = request is not None and privacy.hiding(request)
@@ -1017,7 +1036,7 @@ def _writer_items(sys_prompt, user_text, temp, n, images=None, keys=()):
             if isinstance(x, dict) and str(x.get("prompt", "")).strip():
                 out.append({"prompt": str(x["prompt"]).strip(), "changed": str(x.get("changed", "")).strip(),
                             **{k: str(x.get(k, "") or "").strip() for k in keys}})
-        if out: return out[:n], saw
+        if out: return _own.keep_ages_in(user_text, out[:n]), saw
         _event(f"optimizer writer reply unusable (attempt {attempt + 1}); retrying", "warn")
     raise ValueError("the writer did not return any prompts")
 
@@ -1062,7 +1081,7 @@ def _writer_obj(sys_prompt, user_text, temp, images=None, max_tokens=4000, tries
         if s_ >= 0 and e_ > s_:
             try:
                 obj = json.loads(txt[s_:e_ + 1])
-                if isinstance(obj, dict): return obj, saw
+                if isinstance(obj, dict): return _own.keep_ages_in(user_text, obj), saw
             except Exception: pass
         _event(f"writer reply was not a JSON object (attempt {attempt + 1})", "warn", job)
     raise ValueError("the writer did not return a JSON object")
@@ -1199,6 +1218,50 @@ def check(b:dict, request: Request = None):
     if held and request is not None and privacy.hiding(request): return {"ok": not issues, "passed": not issues}
     return {"ok":not issues,"issues":issues}
 
+class FinalReq(BaseModel):
+    prompt: str = ""
+    prompt_ref: str|None = None
+    prefix: str = ""                 # the page's Auto-prefix, when on
+    fixed: list = []                 # [text, why] the page itself put into prompt (a tool's own instruction)
+    model_id: str|None = None
+    what: str = "image"              # image | video
+    cast: int = 0                    # how many cast pictures go along (film beats): they get the "Image 1 is ..." names
+    names: list|None = None
+    guidance: float|None = None
+    negative: str = ""
+    no_auto_trigger: bool = False
+
+@app.post("/api/prompt/final")
+def prompt_final(r: FinalReq, request: Request = None):
+    """The exact text a render with these settings sends, and who wrote each part. Renders nothing, changes nothing."""
+    try: promptrefs.resolve_obj(r)
+    except KeyError as e: return JSONResponse({"ok": False, "error": promptrefs.why(e)}, status_code=410)
+    if request is not None and privacy.hiding(request): return {"ok": True, "hidden": True}
+    md = MODEL_BY_ID.get(r.model_id or "") or {}; video = r.what == "video"; added = []; p = r.prompt or ""
+    if r.cast and _wp.setting("ref_legend"):
+        roles = filmrun.ref_roles(md, max(0, min(int(r.cast), _LIB_REFS_MAX)), r.what, r.names); k = filmrun.ref_kind(md)
+        if not video or md.get("refs"):
+            lg = filmrun.legend(roles, k); had = lg and lg in p; p = filmrun.label_refs(p, roles, k)
+            if lg and not had: added.append((lg, "tells the model which reference picture is who", "ref_legend"))
+    if r.prefix and not video: p = r.prefix + p; added.append((r.prefix, "your Auto-prefix", "prefix"))
+    if not video:
+        p, t = _own.add_trigger(p, md.get("trigger"), r.no_auto_trigger)
+        if t: added.append((t, "this model's trigger word: its training only switches on with it", "auto_trigger"))
+    added += [(str(f[0]), str(f[1]), None) for f in r.fixed if isinstance(f, (list, tuple)) and len(f) == 2 and f[0]]
+    off = []; trg = md.get("trigger")
+    if not video and trg and not r.no_auto_trigger and not _wp.setting("auto_trigger") and str(trg).lower() not in p.lower(): off.append(dict(switch="auto_trigger", what=f"this model's trigger word, {trg}"))
+    if r.cast and not _wp.setting("ref_legend") and (not video or md.get("refs")): off.append(dict(switch="ref_legend", what="the names of the cast pictures"))
+    if video and md.get("backend") == "pan2" and not _wp.setting("pan2_rewrite"): off.append(dict(switch="pan2_rewrite", what="PAN2's rewrite of the motion prompt"))
+    neg = r.negative; nwhy = None
+    if video and not neg.strip() and (md.get("comfy") or {}).get("graph") == "ltx25" and _wp.setting("video_negative"):
+        neg = comfy_h3.LTX_NEG; nwhy = "LTX 2.5's default negative prompt, because yours is empty"
+    if video and md.get("backend") == "pan2": neg = _pan2_negative(5); nwhy = "PAN2's own fixed negative prompt; yours is not used by this model"
+    bad = _wp.minor_terms(p)
+    return {"ok": True, "prompt": p, "parts": _own.split_parts(p, r.prompt, added), "negative": neg, "negative_why": nwhy, "off": off,
+            "rewrite": "PAN2 was trained on long timed captions, so an AI writer expands this from the first frame when the clip starts. The job lists the text it sent."
+                       if video and md.get("backend") == "pan2" and _wp.setting("pan2_rewrite") else None,
+            "refused": f"\"{bad}\" reads as underage: this will be refused." if bad else None}
+
 @app.post("/api/image")
 @_tracked("image")
 def image(r:ImgReq, request: Request = None):
@@ -1220,8 +1283,8 @@ def image(r:ImgReq, request: Request = None):
                 _fired.append(f"Edits: don't reuse a reference picture's seed: seed {r.seed} changed to {_ns}")
                 r.seed=_ns
         _trig=_sp.get("trigger")
-        if _trig and not r.no_auto_trigger and _wp.setting("auto_trigger") and os.environ.get("RSI_AUTO_TRIGGER", "1") != "0" and _trig.lower() not in (r.prompt or "").lower():
-            r.prompt=(_trig+", "+r.prompt) if (r.prompt or "").strip() else _trig
+        r.prompt,_tadd=_own.add_trigger(r.prompt,_trig,r.no_auto_trigger)
+        if _tadd:
             _fired.append(f"Put the LoRA trigger word first: added \"{_trig}\" at the start of the prompt")
         dev,dt=_device(r.device),_dtype(r.dtype)
         pipe=_load(r.repo_id,r.variant,dt,dev,r.lora,r.lora_scale,r.ref_mode,r.ip_repo,r.ip_subfolder,r.cn_repo,
@@ -1398,6 +1461,10 @@ def _vid_stamp():
     with _VID_STAMP[1]:
         _VID_STAMP[0] = max(int(time.time()), _VID_STAMP[0] + 1); return _VID_STAMP[0]
 
+def _pan2_negative(secs):
+    try: return open(os.path.join(os.path.dirname(__file__), "pan2", "pan2_negative.txt"), encoding="utf-8").read().format(a=float(secs))
+    except Exception: return ""
+
 def _video_pan2(r, spec, request=None):
     import subprocess as sp, tempfile, sys
     lk, curl, card = _pan2_slot()   # OMT_TWO_CLIPS
@@ -1410,8 +1477,9 @@ def _video_pan2(r, spec, request=None):
         name = f"vid_{_vid_stamp()}_{r.seed}.mp4"; outp = os.path.join(OUT_DIR, name)
         jf = os.path.join(td, "jobs.json"); rf = os.path.join(td, "res.json")
         json.dump([dict(id="live", image=ip, prompt=r.prompt, seed=int(r.seed), seconds=secs, out=outp)], open(jf, "w"))
-        _job_sent(r.job, dict(model="fastpan2", prompt=r.prompt, seed=r.seed, size=f"{w}x{h}", frames=r.num_frames, fps=24, start_image=True,
-                              notes=["a vision model rewrites the beat into a full caption before rendering; no sound"]))
+        sent = dict(model="fastpan2", prompt=r.prompt, negative=_pan2_negative(secs), seed=r.seed, size=f"{w}x{h}", frames=r.num_frames, fps=24, start_image=True,
+                    notes=["the AI writer is expanding this prompt; the text it sends replaces this line when the clip is done" if _wp.setting("pan2_rewrite") else "sent as written"])
+        _job_sent(r.job, sent)
         _prog.update(phase="rendering (FastPAN2)")
         env = dict(os.environ, PAN2_SIZE=f"{w}x{h}", PAN2_KEEPALIVE="10m")
         if curl: env["COMFY_URL"] = curl
@@ -1420,7 +1488,10 @@ def _video_pan2(r, spec, request=None):
         row = (json.load(open(rf)).get("rows") or [{}])[0] if os.path.exists(rf) else {}
         if not row.get("ok") or not os.path.exists(outp):
             raise RuntimeError(row.get("error") or (pr.stderr or pr.stdout)[-400:] or "FastPAN2 produced no clip")
-        try: os.remove(outp[:-4] + ".caption.txt")
+        cf = outp[:-4] + ".caption.txt"
+        try:   # what PAN2 really got goes on the job: no rewrite the user cannot read
+            cap = open(cf, encoding="utf-8").read(); os.remove(cf)
+            if cap and cap != r.prompt: _job_sent(r.job, dict(sent, prompt=cap, notes=["expanded by the AI writer from: " + r.prompt]))
         except Exception: pass
         _rsi_push_in(name, r.prompt, r.job)   # RSI_PUSH_IN
         if r.sound: name = _pan2_sound(name, r.prompt, r.seed, r.job, card)   # LIVE_PAN2_SOUND (LIVE_PAN2_SOUND_OPT: skip when sound=false)
@@ -3209,7 +3280,8 @@ def film_lock_analyse(r: LockAnalyseReq, request: Request = None):
     plan["fingerprint"] = castlock.fingerprint(files, beats, r.idea, plan)
     flags = castlock.flags(plan, files, texts, have_file=lambda f: os.path.isfile(os.path.join(OUT_DIR, f)))
     hide = request is not None and privacy.hiding(request)   # the plan's desc / change / must_show feed the look prompts: refs while hiding
-    return {"ok": True, "plan": promptrefs.hold_plan(castlock.public_plan(plan), hide), "estimate": castlock.estimate(plan, r.full_views, _lock_render_s(), flags=flags),
+    return {"ok": True, "prompts": [] if hide else castlock.look_prompts(plan, files, r.full_views),
+            "plan": promptrefs.hold_plan(castlock.public_plan(plan), hide), "estimate": castlock.estimate(plan, r.full_views, _lock_render_s(), flags=flags),
             "flags": flags, "fallback": fallback, "note": note, "vision": saw,
             "errors": promptrefs.plan_errors(errors) if hide else [[privacy.scrub_error(m, request, r.idea, r.beats) for m in errs] for errs in errors]}
 

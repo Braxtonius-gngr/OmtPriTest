@@ -40,3 +40,15 @@
 /* hidden prompts (Task 8): a box holding a rewrite kept on the server */
 .rw-tag{display:block;margin:2px 0 0;font-size:12px;line-height:1.4;color:var(--acc)}
 .rw-tag.rw-tag-err{color:#e0b86a}
+
+/* the exact prompt panel (final.js) */
+.fp{margin:10px 0;border:1px solid rgba(127,127,127,.3);border-radius:8px;padding:8px 10px}
+.fp summary{cursor:pointer;font-weight:600}
+.fp-n{font-weight:400;opacity:.75}
+.fp-text{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.fp mark{background:rgba(245,194,107,.2);color:inherit;border-bottom:2px solid #f5c26b;border-radius:3px;padding:0 2px}
+.fp-why{margin:8px 0 0;padding-left:18px;font-size:.9em}
+.fp-bad{margin-top:8px;color:#ff9c9c}
+.fp .fp-edit,.fp .fp-back{margin-top:8px}
+.fp .fp-sw{padding:2px 8px;font-size:.85em;margin-left:4px}
+.fp+.fp{margin-top:-4px}

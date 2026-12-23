@@ -27,7 +27,7 @@ _wp.register(
     "describe", "Describe", "Library: Describe (one prompt per picked picture)",
     "You write prompt-ready descriptions of pictures for the Qwen-Image model with the mzqv LoRA. "
     "You are shown {k} picture{s}. For each one, in order, write one rich natural-language prompt that would "
-    "recreate it: the man (age, build, skin, hair, face, body), pose and action, clothing or nudity, setting, light, colour, "
+    "recreate it: the man (build, skin, hair, face, body; never state an age), pose and action, clothing or nudity, setting, light, colour, "
     "framing and camera. Begin every prompt with the trigger word mzqv. ",
     notes=_FIXED + " {k} is the number of pictures and {s} is 's' when there are several. With several pictures the server "
     "also asks for one combined prompt.", area="Library",
@@ -144,6 +144,8 @@ class WriterSettingsReq(BaseModel):
     pose_kp_conf: float | None = None
     pose_merge_px: int | None = None
     pose_merge_shared: int | None = None
+    own_ages: bool | None = None
+    pan2_rewrite: bool | None = None
     hide_prompts: bool | None = None
 
 

@@ -16,7 +16,7 @@ OMT = os.environ.get("OMT_DIR", "/mnt/models/omt")
 EXT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(OMT, "backend"))
 sys.path.insert(0, OMT)
-from backend import writerprompts as _wp   # the same switches as the app (torch-free)
+from backend import writerprompts as _wp, ownwords as _own   # the same switches as the app (torch-free)
 OLLAMA = "http://127.0.0.1:11434"
 REWRITER_MODEL = os.environ.get("PAN2_REWRITER", "huihui_ai/qwen3.5-abliterated:27b-q8_0")   # has vision
 
@@ -36,7 +36,7 @@ def _frames(secs, fps, rule):
 def pan2_caption(image, prompt, secs):
     _wp.refuse_minor(prompt)
     sysmsg = open(os.path.join(EXT_DIR, "pan2_rewriter.txt")).read().rstrip() + ("\n\n" + _wp.floor() if _wp.floor() else "")
-    if os.environ.get("PAN2_NOREWRITE"):   # c37: skip the rewriter, send the beat as written
+    if os.environ.get("PAN2_NOREWRITE") or not _wp.setting("pan2_rewrite"):   # c37: skip the rewriter, send the beat as written
         return prompt
     if os.environ.get("PAN2_ACTION"):   # c33: ask for every listed action to be completed, in order, with its end state
         prompt = prompt.rstrip(". ") + (". Every action listed must be carried out fully and finished before the clip ends, in the stated order; "
@@ -60,6 +60,7 @@ def pan2_caption(image, prompt, secs):
         cap = m.group(1).encode().decode("unicode_escape") if m else None
     if isinstance(cap, (dict, list)): cap = json.dumps(cap)
     if not cap or len(cap) < 40: raise RuntimeError("rewriter returned no usable caption")
+    cap = _own.keep_ages_json(prompt, cap)   # no age the user did not write
     _wp.refuse_minor(cap)
     return cap
 

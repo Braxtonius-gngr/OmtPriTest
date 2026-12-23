@@ -130,6 +130,7 @@ function reviewHTML(a,host){const dec=a.dec,full=!!a.full,e=estimate(a,dec,full)
   <div class="hint">${plural(e.people,"person","people")} · ${plural(e.looks,"look")} · about ${Math.round(e.rs)} s a render${e.reused?` · ${e.reused} already made`:""}${a.reused?" · same plan as before":""}</div></div>
  ${a.note?`<div class="cl-warn" role="note">${esc(a.note)}</div>`:""}
  ${descsHTML(a.plan)}
+ ${(a.prompts||[]).length?`<details class="fp"><summary>Exact prompts for these looks <span class="fp-n">· ${a.prompts.length}</span></summary>${a.prompts.map(p=>`<div class="fp-text"><b>${esc(p.name||"cast")} · ${esc(p.state)}${p.view==="patch"?"":" · "+esc(p.view)}</b><br>${esc(p.prompt)}</div>`).join("")}</details>`:""}
  ${fl.length?`<div class="cl-flags"><div class="cl-sub">Before it starts: ${plural(fl.length,"thing")} to check</div><ul>${fl.map(f=>`<li>
    <label class="cl-flag"><input type="checkbox" data-flag="${esc(f.id)}" ${dec[f.id]?"checked":""}>
    <span><span class="cl-why">${esc(f.reason)}</span><span class="cl-fix">${dec[f.id]?"Fix":"Suggested"}: ${esc(f.suggest&&f.suggest.label)}${ACT_NOTE[f.suggest&&f.suggest.action]?` <em>(${esc(ACT_NOTE[f.suggest.action])})</em>`:""}</span></span></label></li>`).join("")}</ul></div>`:""}

@@ -90,6 +90,8 @@
  const SW=[["wp_hideprompts","hide_prompts","Hide prompts from all pages (unlock in Troubleshooting to see them)",()=>"On: the prompts sent to the models, AI rewrites and each job\u2019s \u201cwhat was sent\u201d stay on the server; pages show your own words, the kind of job and the model. Turning it off needs Troubleshooting unlocked (below)"],
   ["wp_safety","safety_line","Add the safety line after every writer prompt",()=>S.data.floor],
   ["wp_canon","canon_line","Keep to my story: add the canon line after every writer prompt",()=>S.data.canon],
+  ["wp_ownages","own_ages","Never add an age or body detail I didn\u2019t write",()=>"The AI writers are told not to, and any age they add anyway is taken out. An age you write is kept exactly. Off: the writer may guess"],
+  ["wp_pan2rw","pan2_rewrite","PAN2 video: let an AI writer expand my motion prompt",()=>"PAN2 was trained on long timed captions, so short prompts are expanded from the first frame. The job lists the text it sent. Off: your words go as written"],
   ["wp_story","story_rules","Film writers: strict story rules",()=>"Every action you wrote appears, in your order, and nothing after your last event. Off: the writer may shape the story"],
   ["wp_push","push_in","Video: add the push-in or zoom after render when the prompt asks for one",()=>"The video models ignore \u201cslow push-in\u201d, so a smooth 12% zoom is added to the finished clip"],
   ["wp_trigger","auto_trigger","Put the LoRA trigger word first in image prompts when it's missing",()=>"mzqv, (or the model's own trigger word)"],

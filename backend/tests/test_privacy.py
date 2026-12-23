@@ -20,8 +20,8 @@ class Req:
     def __init__(self, cookie=None): self.cookies = {privacy.COOKIE: cookie} if cookie else {}
 
 
-def test_switch_row_default_on():
-    assert _wp.SETTINGS_DEFAULTS["hide_prompts"] is True
+def test_switch_row_default_off():   # the user sees the full prompt unless the owner hides it
+    assert _wp.SETTINGS_DEFAULTS["hide_prompts"] is False
 
 
 def test_cookie_valid_then_expired(env):
@@ -66,7 +66,7 @@ def test_set_pin_needs_old_pin_when_one_exists(env):
 
 
 def test_api_flow(env):
-    c = env
+    c = env; _wp.set_settings(hide_prompts=True)
     s = c.get("/api/debug/state").json()
     assert s["has_pin"] is False and s["unlocked"] is False and s["hide_prompts"] is True
     assert c.post("/api/debug/pin", json={"pin": "1234"}).json()["ok"]
@@ -111,7 +111,7 @@ def test_writer_settings_endpoint_gate(env):
     from backend import writers_api
     app = FastAPI(); app.include_router(writers_api.router)
     c = TestClient(app)
-    privacy.set_pin("1234")
+    privacy.set_pin("1234"); _wp.set_settings(hide_prompts=True)
     r = c.post("/api/writer-settings", json={"hide_prompts": False})
     assert r.status_code == 403 and _wp.setting("hide_prompts") is True
     c.cookies.set(privacy.COOKIE, privacy.make_cookie())

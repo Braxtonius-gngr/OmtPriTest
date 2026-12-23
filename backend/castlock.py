@@ -364,9 +364,9 @@ def patch_prompt(change, base_desc=None):
     A change to nude keeps nothing of the base outfit (not even shoes) and uses the mzqv v4.1 caption order (state word
     second) and its anatomy terms: "same jeans" or "keep the shoes" beside "fully nude" gave half-dressed or doll-like looks."""
     if NUDE_CHANGE.search(str(change or "")):
-        return (f"mzqv, nude, same {SUBJECT}, same face, same hair and beard, same body and proportions, exactly the same skin colour and tone, same body hair. "
-                f"Change only: {change}: every piece of clothing and footwear is removed, bare feet, his natural adult male "
-                "anatomy fully visible, uncut, flaccid. Keep the pose, background and light exactly as in the picture.")
+        return (f"mzqv, nude, same {SUBJECT}, same face, same hair, same body and proportions, exactly the same skin colour and tone. "
+                f"Change only: {change}: every piece of clothing and footwear is removed, bare feet, his "
+                "anatomy fully visible. Keep the pose, background and light exactly as in the picture.")
     same = desc_phrase(base_desc)
     return (f"mzqv, same {SUBJECT}, same face, same body and proportions, same skin" + (f", same {same}" if same else "")
             + f". Change only: {change}. Keep the pose, shoes, background and everything else exactly as in the picture.")
@@ -387,6 +387,17 @@ def looks_from_plan(plan, cast, full_views=False):
                                   cast_file=cast[ci] if 0 <= ci < len(cast) else None, views=views_for(s, full_views),
                                   files={}, sent={}, status="pending", error=None, attempts=0, interrupts=0, **_reserved_state()))
     return looks
+
+
+def look_prompts(plan, cast, full_views=False):
+    """[{name, state, view, prompt}]: the exact instruction of every picture this plan renders, for the review card."""
+    out = []
+    for lk in looks_from_plan(plan, cast, full_views):
+        st = dict(id=lk["state"], label=lk["label"], desc=lk["desc"])
+        for v in lk["views"]:
+            p = patch_prompt(lk["change"], lk["base_desc"]) if lk["kind"] == "patch" else turnaround_prompt(lk["name"], st, v, "front" if v != "front" else None)
+            out.append(dict(name=lk["name"], state=lk["label"], view=v, prompt=p))
+    return out
 
 
 def _look_have(look, view): return filmrun._have((look.get("files") or {}).get(view))
