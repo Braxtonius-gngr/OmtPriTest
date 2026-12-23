@@ -891,3 +891,9 @@ def test_priv_js_starts_from_the_cached_state():
     head = src.split("P.refresh=", 1)[0]
     assert "localStorage" in head and "omt_priv" in head and "hiding:true" in head   # default only when nothing cached
     assert 'localStorage.setItem("omt_priv"' in src.split("P.refresh=", 1)[1].split(".catch", 1)[0]
+
+
+def test_locked_prompt_panel_offers_the_unlock():
+    """The exact-prompt panel unlocks in place, through the same PIN route as the Troubleshooting card."""
+    f = _fe("final.js")
+    assert "Unlock to see the full prompt" in f and "/api/debug/unlock" in f and "Remember this device" in f

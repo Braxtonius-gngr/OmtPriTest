@@ -944,21 +944,21 @@ render.film=async()=>{await refreshLib();await loadRoutes();
       setTimeout(()=>{if($("#fm_movie")&&!$("#fm_movie").disabled)$("#fm_movie").click();},0);}}}}}};
 
 // ---- Models & Settings ----
-render.settings=()=>{const s=state.settings;
+render.settings=()=>{const s=state.settings,named=state.models.filter(m=>m.repo_id);   // FastPAN2 runs from its own folder and has no repo-id to override
  $("#view-settings").innerHTML=`
- <div class="card"><h2>Runtime</h2><div class="row">
-  <div><label>Device</label><select id="st_dev">${["cuda","cpu"].map(v=>`<option${s.device===v?" selected":""}>${v}</option>`).join("")}</select></div>
-  <div><label>Dtype</label><select id="st_dt">${["bf16","fp16","fp32"].map(v=>`<option${s.dtype===v?" selected":""}>${v}</option>`).join("")}</select></div></div></div>
  <div class="card"><h2>Prompt helpers</h2>
   <label>Auto-prefix (prepended to image prompts when on)</label><textarea id="st_pfx">${s.autoPrefix}</textarea>
   <div class="row"><div><label>Auto-prefix</label><select id="st_pfxon">${onOff(s.prefixOn)}</select></div>
    <div><label>Rules check</label><select id="st_rules">${onOff(s.rulesOn)}</select></div></div>
   <label>Required words (comma)</label><input id="st_req" value="${s.required.join(", ")}">
   <label>Banned words (comma)</label><input id="st_ban" value="${s.banned.join(", ")}"></div>
- <div class="card"><h2>Models</h2><div class="hint">Override repo-ids here. Entries still on a <code>your-user/…</code> placeholder are marked.</div>
-  ${state.models.map(m=>`<label>${m.label} <span class="hint">(${m.kind}${repoOf(m).startsWith("your-user/")?" · placeholder":""})</span></label>
-   <input data-mid="${m.id}" value="${repoOf(m)}" placeholder="${m.repo_id}">`).join("")}</div>
- <button id="st_save">Save</button> <span class="hint" id="st_ok"></span>`;
+ <div class="card"><h2>Runtime</h2><div class="row">
+  <div><label>Device</label><select id="st_dev">${["cuda","cpu"].map(v=>`<option${s.device===v?" selected":""}>${v}</option>`).join("")}</select></div>
+  <div><label>Dtype</label><select id="st_dt">${["bf16","fp16","fp32"].map(v=>`<option${s.dtype===v?" selected":""}>${v}</option>`).join("")}</select></div></div></div>
+ <div class="card"><h2>Models</h2><details><summary>Change where a model is loaded from (${named.length})</summary><div class="hint">Override repo-ids here. Entries still on a <code>your-user/…</code> placeholder are marked.</div>
+  ${named.map(m=>`<label>${m.label} <span class="hint">(${m.kind}${repoOf(m).startsWith("your-user/")?" · placeholder":""})</span></label>
+   <input data-mid="${m.id}" value="${repoOf(m)}" placeholder="${m.repo_id}">`).join("")}</details></div>
+ <div class="st-save"><button id="st_save">Save helpers, runtime and models</button> <span class="hint" id="st_ok" role="status"></span></div>`;
  $("#st_save").onclick=()=>{const list=v=>v.split(",").map(x=>x.trim()).filter(Boolean);
   Object.assign(s,{device:$("#st_dev").value,dtype:$("#st_dt").value,autoPrefix:$("#st_pfx").value,
    autoPrefixRef:OMTPriv.ref($("#st_pfx"))||null,autoPrefixRefFor:$("#st_pfx").value,   // a rewritten Auto-prefix stays on the server

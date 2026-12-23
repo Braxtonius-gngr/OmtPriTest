@@ -86,3 +86,19 @@ def test_pan2_caption_uses_the_switches_and_the_check(monkeypatch, tmp_path):
     assert len(sent) == n                      # refused before the model saw it
     reply["cap"] = "A schoolboy walks along a quiet harbour wall at dusk, camera still."
     with pytest.raises(wp.Refused): backends.pan2_caption(str(img), "he walks", 5)
+
+
+def test_every_switch_is_in_exactly_one_group():
+    """The Switches card draws from GROUPS, so a switch left out of it would vanish from the page."""
+    page = _read("frontend", "writers.js")
+    grouped = re.findall(r'"([a-z0-9_]+)"', re.search(r"(?s)const GROUPS=\[(.*?)\n function", page).group(1))
+    switches = [k for k, v in wp.SETTINGS_DEFAULTS.items() if isinstance(v, bool) and k != "hide_prompts"]
+    assert sorted(grouped) == sorted(switches)
+
+
+def test_settings_page_skips_models_without_a_repo_id():
+    """FastPAN2 has no repo_id; reading it crashed the whole Models & Settings page, which then showed nothing."""
+    from backend.models import MODELS
+    assert any(not m.get("repo_id") for m in MODELS)
+    app = _read("frontend", "app.js"); seg = app[app.index("render.settings="):app.index("render.box=")]
+    assert "state.models.filter(m=>m.repo_id)" in seg and "state.models.map" not in seg

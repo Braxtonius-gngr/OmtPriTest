@@ -51,4 +51,11 @@
 .fp-bad{margin-top:8px;color:#ff9c9c}
 .fp .fp-edit,.fp .fp-back{margin-top:8px}
 .fp .fp-sw{padding:2px 8px;font-size:.85em;margin-left:4px}
+.fp .fp-unlock,.fp .fp-setpin{margin-top:8px;min-height:44px}
+.fp .fp-pinrow{display:flex;flex-wrap:wrap;gap:8px}
+.fp .fp-pinrow .fp-pin{flex:1 1 160px;max-width:240px;min-height:44px;margin:0}
+.fp .fp-go{min-height:44px;margin:0}
+.fp .fp-rem{display:flex;gap:8px;align-items:center;min-height:44px;font-size:.9em;cursor:pointer}
+.fp .fp-rem input{flex:0 0 auto;width:20px;height:20px;margin:0}
+.fp .fp-msg:empty{display:none}
 .fp+.fp{margin-top:-4px}
