@@ -13,6 +13,7 @@ from .mediautil import trim_s as _trim_s
 from . import mediautil as _mu
 from . import again
 from . import ownwords as _own
+from . import extend as _ext
 
 app = FastAPI(title="Open Model Test")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -1332,6 +1333,57 @@ def image(r:ImgReq, request: Request = None):
         name=f"img_{int(time.time())}_{r.seed}.png"; img.save(os.path.join(OUT_DIR,name))
         sn=_to_stack(r.stack,name,request)
         return {"ok":True,"image":_b64(img),"file":name,"seed":r.seed,**({"stack_note":sn} if sn else {})}
+    except Exception as e: return _err(e)
+    finally: _gpu.release()
+
+class ExtendReq(BaseModel):
+    image: str                       # "/out/<file>" or a data URL
+    left: float = 0; right: float = 0; top: float = 0; bottom: float = 0   # how much to add, % of the picture's width / height
+    prompt: str = ""                 # what the whole scene shows (optional)
+    prompt_ref: str|None = None
+    exact: bool = False              # prompt is the whole text, edited in the "Exact prompt" panel: sent as written
+    seed: int|None = None
+    device: str = "cuda"; dtype: str = "bf16"
+    job: str|None = None
+    stack: str|None = None
+
+@app.post("/api/extend")
+@_tracked("extend")
+def extend(r: ExtendReq, request: Request = None):
+    """The picture with new space around it, filled in by the outpainting add-on (backend/extend.py)."""
+    bad = _refs_refused(request, r.image) or _stack_refused(r.stack, request)
+    if bad: return bad
+    _mt = _wp.minor_terms(r.prompt)
+    if _mt: return JSONResponse({"ok": False, "error": f"Refused: \"{_mt}\" reads as underage. Your prompt was not changed."}, status_code=400)
+    try: photo = _ext.load(_ref_bytes(r.image))
+    except Exception: return JSONResponse({"ok": False, "error": "that picture can't be read"}, status_code=400)
+    try: p = _ext.plan(photo.width, photo.height, r.left, r.right, r.top, r.bottom)
+    except ValueError as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    text = r.prompt if r.exact and r.prompt.strip() else _ext.prompt(r.prompt)
+    seed = r.seed if r.seed is not None else _random.randrange(2**31)
+    _gpu.acquire()
+    try:
+        _begin(r.job, len(_ext.SIGMAS))
+        dev, dt = _device(r.device), _dtype(r.dtype); sp = _ext.SPEC
+        pipe = _load(sp["repo_id"], None, dt, dev, None, None, "edit", spec=sp)
+        if not getattr(pipe, "_omt_extend", False):   # this pipeline is cached under the add-on's own id: no other tool sees the change
+            from diffusers import FlowMatchEulerDiscreteScheduler
+            pipe.scheduler = FlowMatchEulerDiscreteScheduler.from_config(pipe.scheduler.config, **_ext.SCHEDULER); pipe._omt_extend = True
+        photo, cv = _ext.canvas(photo, p)
+        c = dict(prompt=text, image=[cv], sigmas=list(_ext.SIGMAS), num_inference_steps=len(_ext.SIGMAS), true_cfg_scale=1.0,
+                 output_resolution=_ext.resolution(p), generator=torch.Generator(device=dev).manual_seed(seed))
+        lost = _jsent.dropped(c, _accepted(pipe, c))
+        if lost: raise RuntimeError("the installed diffusers is too old for the outpainting add-on (it does not take " + ", ".join(lost) + ")")
+        _job_sent(r.job, dict(model=sp["id"], prompt=text, seed=seed, steps=len(_ext.SIGMAS), guidance=1.0, size=f"{p['width']}x{p['height']}",
+                              loras=[f"{l['adapter']} {l['scale']:g}" for l in sp["loras"]], refs=1, ref_mode="edit",
+                              notes=[f"kept {p['kept']*100:.0f}% of the canvas; the original picture was put back over the result"]))
+        gw, gh = _ext.gen_size(p)
+        with _Watch(pipe, r.job, gh, gw): out = pipe(**c).images[0]
+        img = _ext.finish(out, photo, p)
+        _prog.update(phase="done")
+        name = f"img_{int(time.time())}_{seed}.png"; img.save(os.path.join(OUT_DIR, name))
+        sn = _to_stack(r.stack, name, request)
+        return {"ok": True, "image": _b64(img), "file": name, "seed": seed, "width": img.width, "height": img.height, **({"stack_note": sn} if sn else {})}
     except Exception as e: return _err(e)
     finally: _gpu.release()
 
