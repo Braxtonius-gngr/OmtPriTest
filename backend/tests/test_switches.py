@@ -37,8 +37,8 @@ def test_switch_round_trip(k):
 
 
 def test_floor_follows_both_switches():
-    wp.set_settings(canon_line=False, safety_line=False); assert wp.floor() == ""
-    wp.set_settings(canon_line=True, safety_line=True); assert wp.floor() == wp.CANON + wp.SAFETY
+    wp.set_settings(canon_line=False, safety_line=False, own_ages=False); assert wp.floor() == ""
+    wp.set_settings(canon_line=True, safety_line=True, own_ages=True); assert wp.floor() == wp.CANON + wp.OWN + wp.SAFETY
 
 
 def test_refuse_minor_searches_nested_text_and_has_no_switch():
@@ -72,7 +72,11 @@ def test_pan2_caption_uses_the_switches_and_the_check(monkeypatch, tmp_path):
         return {"message": {"content": '{"refined_prompt": "%s"}' % reply["cap"]}}
     monkeypatch.setattr(backends, "_post", post)
     wp.set_settings(canon_line=True, safety_line=True)
-    assert backends.pan2_caption(str(img), "he walks", 5) == reply["cap"]
+    assert backends.pan2_caption(str(img), "a man in his thirties walks", 5) == reply["cap"]
+    assert backends.pan2_caption(str(img), "he walks", 5) == "A man walks along a quiet harbour wall at dusk."   # an age nobody wrote
+    k = len(sent); wp.set_settings(pan2_rewrite=False)
+    assert backends.pan2_caption(str(img), "he walks", 5) == "he walks" and len(sent) == k   # the user's words, as written
+    wp.set_settings(pan2_rewrite=True); backends.pan2_caption(str(img), "he walks", 5)
     assert wp.CANON in sent[-1] and wp.SAFETY in sent[-1]
     wp.set_settings(canon_line=False, safety_line=False)
     backends.pan2_caption(str(img), "he walks", 5)

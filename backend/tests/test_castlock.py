@@ -198,7 +198,7 @@ def test_patch_prompt_names_the_base_outfit_and_what_stays():
     for base in (None, "jeans", "grey t-shirt removed, wearing jeans"):
         p = cl.patch_prompt("fully nude", base)
         assert p.startswith("mzqv, nude, same man, same face")
-        assert "jeans" not in p and "shoes" not in p and "bare feet" in p and "flaccid" in p
+        assert "jeans" not in p and "shoes" not in p and "bare feet" in p and "flaccid" not in p   # no body facts nobody gave
 
 
 def test_turnaround_prompt_labels_the_references_and_keeps_the_trigger_first():

@@ -130,12 +130,15 @@ function live(busy,label,jid){
  return{job,stop(){stopped=true;clearInterval(iv);box.remove();}};}   // stopped: a reply still on its way must not overwrite "done"
 // show (Task 13): the mini panel for this job, {kind, title, refs, refEls, size, from, batch, expect} (OMTShow.open, mode
 // 'mini'); false: no panel (Prompt Lab tiles and film beats show their own progress). The page's own request is its resubmit.
+const pfxText=()=>state.settings.prefixOn&&String(state.settings.autoPrefix||"").trim()?state.settings.autoPrefix+" ":"";
 async function genImage(o,busy,label="working…",show){
  const st=state.settings,body={...o},pfxRef=st.prefixOn&&st.autoPrefixRef&&st.autoPrefixRefFor===st.autoPrefix?st.autoPrefixRef:null;
  // hidden prompts: a prompt (or Auto-prefix) held on the server is joined there (OMTPriv.compose); plain text as before
- const pfx=st.prefixOn?(pfxRef?{ref:pfxRef}:String(st.autoPrefix||"")):"";
- if(pfxRef||(o.prompt_ref&&pfx.trim()))Object.assign(body,await OMTPriv.compose([pfx,o.prompt_ref?{ref:o.prompt_ref}:(o.prompt||"")]," "));
- else if(!o.prompt_ref)body.prompt=(st.prefixOn?st.autoPrefix+" ":"")+(o.prompt||"");
+ const asIs=!!body._final;delete body._final;   // the text was edited in the "Exact prompt" panel: sent as written
+ const pfx=st.prefixOn&&!asIs?(pfxRef?{ref:pfxRef}:String(st.autoPrefix||"")):"";
+ if(asIs){}
+ else if(pfxRef||(o.prompt_ref&&pfx.trim()))Object.assign(body,await OMTPriv.compose([pfx,o.prompt_ref?{ref:o.prompt_ref}:(o.prompt||"")]," "));
+ else if(!o.prompt_ref)body.prompt=pfxText()+(o.prompt||"");
  if(st.rulesOn){const c=await post("/api/check",{prompt:body.prompt,prompt_ref:body.prompt_ref||null,required:st.required,banned:st.banned});
   if(!c.ok){alert("Rule check: "+(c.issues&&c.issues.length?c.issues.join(", "):c.error||"the prompt does not pass your required / banned words"));return null;}}
  const mini=show!==false&&!!window.OMTShow,jid=mini?OMTShow.newJobId("image"):null;
@@ -329,6 +332,9 @@ render.image=()=>{$("#view-image").innerHTML=`
  applyDefaults(selModel(m),ids);refreshLib().then(()=>{drawRefs();window.redrawImgPickers?.();});
  // refs in the order the user picked them (the first pick is the dominant one)
  const pickedRefs=()=>[...refSel].map(id=>state.library.find(i=>i.id===id)).filter(Boolean).map(i=>i.b64);
+ const imFinal=OMTFinal.attach($("#im_go"),()=>{const f=OMTPriv.field($("#im_prompt"));if(!f.prompt.trim()&&!f.prompt_ref)return null;
+  const pt=String(state.settings.autoPrefix||"");
+  return{...f,prefix:$("#im_pfx").value=="1"&&pt.trim()?pt+" ":"",negative:$("#im_neg").value,model_id:m.value==="__custom__"?null:selModel(m).id||null};});
  $("#im_go").onclick=async()=>{
   state.settings.prefixOn=$("#im_pfx").value=="1";state.settings.rulesOn=$("#im_rules").value=="1";save();
   const repo=m.value==="__custom__"?$("#im_cust").value:m.value;if(!repo)return alert("pick or type a repo-id");
@@ -342,6 +348,7 @@ render.image=()=>{$("#view-image").innerHTML=`
   if(refs.length){
    if(md.ref_mode==="edit"||md.ref_mode==="ipadapter"){base.ref_mode=md.ref_mode;base.reference_images=refs;}
    else{base.init_image=refs[0];base.img2img_strength=+$("#im_i2s").value||0.55;}}
+  Object.assign(base,OMTFinal.apply(base,imFinal));if(base._final)delete base.prompt_ref;
   const btn=$("#im_go");btn.disabled=true;
   const seeds=seedsFrom($("#im_seed").value,$("#im_batch").value),bk="im-"+Date.now();
   // the mini show: one panel for the batch; the picked references fill its reference column
@@ -367,6 +374,7 @@ render.image=()=>{$("#view-image").innerHTML=`
   "three-quarter view: rotate the person about 45 degrees to their left, so one shoulder is nearer the camera and the face is seen at three-quarter angle",
   "back view: rotate the person 180 degrees so we see their back, the back of the head and the backs of the legs; the face is NOT visible",
   "T-pose: the person faces the camera with both arms raised straight out to the sides at shoulder height, palms down, feet shoulder-width apart"];
+ const TR_TEXT=(k,who,anchor)=>`Change the pose and camera angle to a ${TR_POS[k]}. This new angle is required: do not copy the pose or framing of the reference images. Photorealistic, full body of exactly ${who}: identical face and facial features, identical eye shape and color, nose, lips, jawline and ears, identical skin tone, skin texture and any marks or tattoos, identical hair color, length and style, identical height, build and body proportions. Do not beautify, idealize, age or change the person.${anchor} Plain solid white background, even soft studio light, whole body in frame head to feet, sharp focus, no text, no watermark.`;
  let trRefs=[];   // up to 3 photos of one person
  const drawTR=()=>{const imgs=state.library.filter(i=>i.kind==="image");
   $("#tr_ref").innerHTML=imgs.map(i=>`<img class="thumb${trRefs.includes(i.id)?" sel":""}" data-tid="${i.id}" src="${i.thumb||i.b64}" loading="lazy">`).join("")+uploadBtn("Upload");
@@ -375,6 +383,12 @@ render.image=()=>{$("#view-image").innerHTML=`
   wireUploads($("#tr_ref"),ids=>{for(const id of ids)if(trRefs.length<3&&!trRefs.includes(id))trRefs.push(id);drawTR();});};
  drawTR();
  {const o=[...$("#tr_model").options].find(o=>o.dataset.id==="qwen-omni-35");if(o)o.selected=true;}
+ const trPrompt=(k,n,mesh)=>{const who=n>1?`the person shown in reference images 1 to ${n} (all the same person)`:"the person in reference image 1";
+  const anchor=mesh&&k>0?` Reference image ${n+1} is a front view of this person: use it only for identity, not for pose.`:"";
+  return TR_TEXT(k,who,anchor);};
+ const trFinal=TR_POS.map((p,k)=>OMTFinal.attach($("#tr_go"),()=>{const t=trPrompt(k,Math.max(1,trRefs.length),$("#tr_mesh").value==="1");
+   return{prompt:t,fixed:[[t,"OMT\u2019s turnaround instruction for this angle"]],what:"image",model_id:selModel($("#tr_model")).id||null,prefix:pfxText()};},
+  {open:false,title:`Exact prompt: ${["front","three-quarter","back","T-pose"][k]}`}));
  $("#tr_go").onclick=async()=>{const photos=trRefs.map(id=>state.library.find(i=>i.id===id)).filter(Boolean).map(i=>i.b64);if(!photos.length)return alert("pick 1–3 photos of the person");
   const md=selModel($("#tr_model"));if(!md.id)return alert("pick a reference-capable model");
   const d=md.defaults||{},sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv;
@@ -384,10 +398,8 @@ render.image=()=>{$("#view-image").innerHTML=`
   try{for(let k=0;k<TR_POS.length;k++){
     $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_POS[k].slice(0,30)}…`;
     const refs=mesh&&shots.length?[...photos,shots[0]]:photos,n=photos.length;
-    const who=n>1?`the person shown in reference images 1 to ${n} (all the same person)`:"the person in reference image 1";
-    const anchor=refs.length>n?` Reference image ${n+1} is a front view of this person: use it only for identity, not for pose.`:"";
-    const prompt=`Change the pose and camera angle to a ${TR_POS[k]}. This new angle is required: do not copy the pose or framing of the reference images. Photorealistic, full body of exactly ${who}: identical face and facial features, identical eye shape and color, nose, lips, jawline and ears, identical skin tone, skin texture and any marks or tattoos, identical hair color, length and style, identical height, build and body proportions. Do not beautify, idealize, age or change the person.${anchor} Plain solid white background, even soft studio light, whole body in frame head to feet, sharp focus, no text, no watermark.`;
-    const r=await genImage({repo_id:$("#tr_model").value,model_id:md.id,prompt,
+    const prompt=trPrompt(k,n,refs.length>n);
+    const r=await genImage({repo_id:$("#tr_model").value,model_id:md.id,...OMTFinal.apply({prompt},trFinal[k]),
      width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed:seed+k,
      device:state.settings.device,dtype:state.settings.dtype,
      ref_mode:"edit",reference_images:refs,...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`,mini);
@@ -478,18 +490,31 @@ render.image=()=>{$("#view-image").innerHTML=`
  const SHOT_CAM={oyster:{elev:"below",frame:"ecu"},pov:{elev:"above",frame:"med"},longup:{elev:"below",frame:"full"}};
  $$("#rx_shots [data-shot]").forEach(b=>b.onclick=()=>{["orbit","elev","frame","focus","face"].forEach(k=>$("#rx_"+k).value=SHOT_CAM[b.dataset.shot][k]||"");
   $("#rx_move").value=SHOTS[b.dataset.shot];camPv();});
- const doRemix=async(cam,tag,mini)=>{
+ // the whole instruction as parts, and which of them are OMT's words
+ const RX_SAME="mzqv, same person, body, skin, lighting and setting.";
+ const rxParts=(cam,hasSrc)=>{const what=$("#rx_what").value.trim(),wref=OMTPriv.ref($("#rx_what")),wp=wref?{ref:wref}:what,keep=!cam.length&&$("#rx_keep").value=="1";
+  const task=cam.length&&(what||wref)?[...cam.slice(0,-1),cam[cam.length-1]+" ",wp]:[...cam,wp];
+  const parts=[keep?"Keep the exact composition, camera angle, framing and layout of the first image. ":"",
+   ...(hasSrc?["Using the second image, do this: ",...task," Keep everything else in the first image unchanged."]:task)];
+  const head=(cam.find(p=>typeof p==="string"&&p.startsWith("<qma>"))||"").split(" "+RX_SAME)[0];
+  const fixed=[[keep?parts[0]:"","\u201cKeep base framing exactly\u201d is on: set it to no to drop this"],[hasSrc?"Using the second image, do this: ":"","says which picture to take from: remove the source picture to drop this"],
+   [hasSrc?" Keep everything else in the first image unchanged.":"","added with a source picture"],[head,"your camera picks, in the words this camera model was trained on"],
+   [cam.length?RX_SAME:"","keeps the person and scene the same while the camera moves"]].filter(f=>f[0]);
+  return{parts,fixed};};
+ const rxFinal=OMTFinal.attach($("#rx_go"),async()=>{const cam=camParts();if(!$("#rx_what").value.trim()&&!OMTPriv.ref($("#rx_what"))&&!cam.length)return null;
+   const p=rxParts(cam,rxSrc!=null),md=(cam.length&&state.models.find(m=>m.camera==="qma"))||selModel($("#rx_model"));
+   return{...await OMTPriv.compose(p.parts),fixed:p.fixed,model_id:md.id||null,prefix:pfxText()};},
+  {empty:"Say what to do, tap a preset or set a camera view to see the exact prompt here.",note:"\u201c4 angles\u201d sends this with each of its four camera views in turn."});
+ const doRemix=async(cam,tag,mini,panel)=>{
   const b=state.library.find(i=>i.id===rxBase),s=state.library.find(i=>i.id===rxSrc);
   if(!b){alert("pick the base picture");return false;}
   cam=cam||[];const what=$("#rx_what").value.trim(),wref=OMTPriv.ref($("#rx_what"));
   if(!what&&!wref&&!cam.length){alert("say what to do, tap a preset, or set a camera view");return false;}
   const camMd=cam.length&&state.models.find(m=>m.camera==="qma"),md=camMd||selModel($("#rx_model"));if(!md.id){alert("pick a reference-capable model");return false;}
   // task = camera then what (one space between); a rewritten box goes as {ref} and the server joins it (OMTPriv.compose)
-  const d=md.defaults||{},keep=!cam.length&&$("#rx_keep").value=="1",wp=wref?{ref:wref}:what;
-  const task=cam.length&&(what||wref)?[...cam.slice(0,-1),cam[cam.length-1]+" ",wp]:[...cam,wp];
+  const d=md.defaults||{},own=panel&&panel.override();
   const task_=[cam.map(p=>OMTPriv.isRef(p)?"‹your rewritten camera move›":p).join(""),what].filter(Boolean).join(" ");   // for this device's list: the user's words only
-  const pr=await OMTPriv.compose([keep?"Keep the exact composition, camera angle, framing and layout of the first image. ":"",
-   ...(s?["Using the second image, do this: ",...task," Keep everything else in the first image unchanged."]:task)]);
+  const pr=own!=null&&own!==undefined?OMTFinal.apply({},panel):await OMTPriv.compose(rxParts(cam,!!s).parts);
   const seed=+$("#rx_seed").value||Math.floor(Math.random()*2**31);
   // ~1 MP at the base picture's shape: below that Qwen-Image 2.1 edit falls back to copying the reference (no camera move, crunchy look)
   const ar=rxC?rxC.w/rxC.h:1,MP=1024*1024,sz=Math.max(MP,rxC?Math.min(rxC.w*rxC.h,1536*1536):MP);
@@ -502,7 +527,7 @@ render.image=()=>{$("#view-image").innerHTML=`
   if(r){addRes($("#rx_res"),r.image,"image");await idbPut({kind:"image",b64:r.image,prompt:"remix: "+task_,seed:r.seed??seed});}
   return !!r;};
  $("#rx_go").onclick=async()=>{const btn=$("#rx_go");btn.disabled=true;$("#rx_busy").textContent="working…";
-  try{if(await doRemix(camParts()))$("#rx_busy").textContent="done";}catch(e){$("#rx_busy").textContent="error: "+e.message;}
+  try{if(await doRemix(camParts(),"",null,rxFinal))$("#rx_busy").textContent="done";}catch(e){$("#rx_busy").textContent="error: "+e.message;}
   finally{btn.disabled=false;refreshLib();}};
  const ANGLES=[["¾ right",{orbit:"r45"}],["side",{orbit:"r90"}],["¾ left",{orbit:"l45"}],["from below",{elev:"below"}]];
  $("#rx_angles").onclick=async()=>{const btn=$("#rx_angles");btn.disabled=true;
@@ -551,8 +576,10 @@ render.video=async()=>{await refreshLib();const imgs=state.library.filter(i=>i.k
  vidWire("vd");let src=null;
  wireUploads($("#vd_src"),()=>render.video());
  $$("#vd_src .thumb").forEach(t=>t.onclick=()=>{$$("#vd_src .thumb").forEach(x=>x.classList.remove("sel"));t.classList.add("sel");src=lid(t.dataset.id);});
+ const vdFinal=OMTFinal.attach($("#vd_go"),()=>{const f=OMTPriv.field($("#vd_prompt"));if(!f.prompt.trim()&&!f.prompt_ref)return null;
+  return{...f,what:"video",negative:$("#vd_neg").value,model_id:$("#vd_model").value==="__custom__"?null:selModel($("#vd_model")).id||null};});
  $("#vd_go").onclick=async()=>{const it=state.library.find(i=>i.id===src);if(!it)return alert("pick a source image");
-  const body=vidBody("vd",it.b64);if(!body.repo_id)return alert("pick or type a repo-id");
+  const body=OMTFinal.apply(vidBody("vd",it.b64),vdFinal);delete body._final;if(!body.repo_id)return alert("pick or type a repo-id");
   const btn=$("#vd_go");btn.disabled=true;$("#vd_busy").textContent="working… (video takes a while)";
   try{const r=await genVideo(body,$("#vd_busy"),"video",{refs:[it.thumb||it.b64],refEls:$$("#vd_src .thumb.sel"),from:btn});addRes($("#vd_res"),r.video,"video",{prompt:body.prompt,...(body.prompt_ref?{prompt_ref:body.prompt_ref}:{})});
    await idbPut({kind:"video",b64:r.video,prompt:body.prompt,seed:body.seed});$("#vd_busy").textContent="done";}
@@ -675,6 +702,7 @@ render.film=async()=>{await refreshLib();await loadRoutes();
    ${!see&&x.written&&!((blank(x,"prompt")||own(x,"prompt"))&&(blank(x,"motion")||own(x,"motion")))?`<div class="hint">Written for you: the scene and motion stay on the server (unlock Troubleshooting to read them). Edit the Story line to use your own words instead.</div>`:""}
    <div class="row"><div><label>Seconds</label><input data-i="${i}" data-f="seconds" type="number" min="1" step="0.5" value="${x.seconds||F.clip}"></div>
     <div><label>&nbsp;</label><span class="hint" id="fm_fr${i}">${filmFrames(vid,Math.min(+x.seconds||F.clip,cmax()),fps())} frames @ ${fps()}fps</span></div></div>
+   <span class="fp-at" data-k="${x._k}"></span>
    <button data-act="img" data-i="${i}">Render still</button> <button data-act="vid" data-i="${i}" ${x.image?"":"disabled"}>Animate</button>
    ${x.video?`<button class="ghost" data-act="sfx" data-i="${i}">🔊 Add sound</button>`:""}
    <button class="ghost" data-act="del" data-i="${i}">Remove</button> <span class="hint" id="fm_busy${i}"></span>
@@ -704,6 +732,9 @@ render.film=async()=>{await refreshLib();await loadRoutes();
    shotsEl.addEventListener("click",e=>{const u=e.target.closest(".rw-undo"),w=u&&u.closest(".rw-wrap"),el=w&&w.querySelector("textarea[data-f][data-k]");if(el)setTimeout(()=>fmMirrorRef(el),0);});}
   $$("[data-act]",shotsEl).forEach(b=>b.onclick=()=>runBeat(+b.dataset.i,b.dataset.act,b));
   if(F.activeRunId)$$("[data-act]",shotsEl).forEach(b=>{b.disabled=true;b.title="locked while the film runs on the server";});
+  $$(".fp-at",shotsEl).forEach(at=>{const X=()=>state.shots.find(z=>z._k===at.dataset.k)||{},scope=at.closest(".shot"),note="Change the words in the boxes above. With a cast lock, a whole-film run names that beat\u2019s own looks; every beat lists what was sent afterwards.";
+   OMTFinal.attach(at,()=>{const x=X(),f=fmPf(x);return String(f.prompt||"").trim()||f.prompt_ref?{...f,cast:cast().length,model_id:selModel(iSel).id||null,prefix:pfxText()}:null;},{open:false,edit:false,scope,title:"Exact prompt: still",note});
+   OMTFinal.attach(at,()=>{const x=X(),f=fmPf(x,true);return String(f.prompt||"").trim()||f.prompt_ref?{...f,what:"video",cast:cast().length,model_id:selModel(vSel).id||null}:null;},{open:false,edit:false,scope,title:"Exact prompt: clip",note});});
   if(window.castLock)castLock.shots(shotsEl);   // Cast Lock: each beat's state chips
   totHint();syncBtns();};
  const stk=()=>F.stack?{stack:F.stack}:{};   // beats from a Library stack: stills, clips and the movie go back into it
@@ -773,7 +804,7 @@ render.film=async()=>{await refreshLib();await loadRoutes();
    if(run.status==="queued"||run.status==="running"){showRun(run);FM_RUN.t=setTimeout(tick,2000);}else finishRun(run);};
   if(first)showRun(first);tick();};
  // the rules check over every beat's still prompt: a held one is checked on the server (with the Auto-prefix joined there)
- const fmRulesOk=async()=>{if(!state.settings.rulesOn)return true;fmSyncRefs();const pre=state.settings.prefixOn?state.settings.autoPrefix+" ":"";
+ const fmRulesOk=async()=>{if(!state.settings.rulesOn)return true;fmSyncRefs();const pre=pfxText();
   for(const [k,x] of state.shots.entries()){let b;
    try{b=x.prompt_ref?(pre.trim()?await OMTPriv.compose([pre,{ref:x.prompt_ref}],""):{prompt_ref:x.prompt_ref}):{prompt:pre+(x.prompt||"")};}
    catch(e){alert(`Rule check: beat ${k+1}: ${e.message}`);return false;}

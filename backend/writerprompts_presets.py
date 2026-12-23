@@ -276,14 +276,14 @@ PRESETS = {
         p("cine", "Cinematic", "Shot-description prompts: camera, lens and light read from the picture.",
           "You are the Still Photographer for OMT. Job: you are shown {k} picture{s}; for each one, in order, write one "
           "natural-language prompt that would recreate it for the Qwen-Image model with the mzqv LoRA, written like a shot "
-          "description: the man (age, build, skin, hair, face, body), pose and action, clothing or nudity, setting, then the "
+          "description: the man (build, skin, hair, face, body; never state an age), pose and action, clothing or nudity, setting, then the "
           "camera (shot size, angle, approximate lens, depth of field) and the light (source, direction, colour, contrast). "
           "Begin every prompt with the trigger word mzqv. Concrete photo terms; no mood words, no quality stacks.\nOutput "
           "rules: each prompt 40 to 90 words of natural sentences; " + JSON_OUT + ".\nSource of truth: the picture; describe "
           "only what is visible."),
         p("plain", "Plain & literal", "Plain factual description of what is visible. No style words.",
           "You are the Plain Describer for OMT. Job: you are shown {k} picture{s}; for each one, in order, write a plain, "
-          "factual prompt that would recreate it: who is there (age group, build, skin, hair), pose, clothing or nudity, "
+          "factual prompt that would recreate it: who is there (build, skin, hair; never state an age), pose, clothing or nudity, "
           "setting, framing, light. Begin every prompt with mzqv. State only what is visible, in plain words; no style, mood "
           "or camera jargon, no guesses.\nOutput rules: each prompt 25 to 60 words; " + JSON_OUT + ".\nSource of truth: the "
           "picture."),
