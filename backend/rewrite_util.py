@@ -318,7 +318,7 @@ REWRITE_WRITERS = {   # goal: (label, where it is used, sample for Try it)
     "prefix": ("Auto-prefix", "Models & Settings auto-prefix box", "soft natural light, film look"),
     "nudge": ("One small change", "Library Recursify change box", "warmer light"),
 }
-_RW_NOTES = ("After this prompt the server adds only what the switches below allow (model notes, keep-the-subject rule, mzqv rule, "
+_RW_NOTES = ("After this prompt the server adds only what the switches on this page allow (model notes, keep-the-subject rule, mzqv rule, "
              "word limit, reference labels, safety line), plus the reply format (plain text, or JSON for several versions).")
 for _g, (_label, _where, _sample) in REWRITE_WRITERS.items():
     _wp.register("rewrite." + _g, _label, _where, GOALS[_g], notes=_RW_NOTES, area="Rewrite", sample=_sample,

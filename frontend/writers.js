@@ -8,16 +8,17 @@
    if(!r.ok&&j.ok!==false)j={ok:false,error:j.detail?String(j.detail):`HTTP ${r.status}`};return j;})
   .catch(e=>({ok:false,error:"network: "+(e&&e.message||e)}));
  const AREAS=["Rewrite","Film","Library","Prompt Lab"];
- const LOCK=`<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
  const S={data:null,sel:null,drafts:{},samples:{},outs:{},undo:[],loading:null,trying:false};
  const W=id=>S.data&&S.data.writers.find(w=>w.id===id);
  const card=()=>document.getElementById("wp_card");
  const q=s=>{const c=card();return c?c.querySelector(s):null;};
  const msg=(t,err)=>{const m=q(".wp-msg");if(m){m.textContent=t||"";m.classList.toggle("err",!!err);}};
 
+ const HIDE=["wp_hideprompts","hide_prompts","Hide prompts from all pages (unlock in Troubleshooting to see them)",()=>"On: the prompts sent to the models, AI rewrites and each job\u2019s \u201cwhat was sent\u201d stay on the server; pages show your own words, the kind of job and the model."];
+
  // ---- Troubleshooting (hidden prompts, omt-show Task 8): set / change the PIN, unlock for 30 minutes (or a year with Remember this device), lock now ----
  function mountTB(){const v=document.getElementById("view-settings");
-  if(!v||!v.querySelector("#wp_card")||v.querySelector("#tb_card"))return;
+  if(!v||!v.querySelector("#sw_card")||v.querySelector("#tb_card"))return;
   const c=document.createElement("div");c.className="card tb";c.id="tb_card";
   const pin=(id,lab,ac)=>`<label for="${id}">${lab}</label><input id="${id}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="${ac}">`;
   c.innerHTML=`<h2>Troubleshooting</h2>
@@ -26,12 +27,13 @@
    <div class="tb-row tb-unlock" hidden>${pin("tb_pin","PIN","current-password")}<button type="button" id="tb_unlock">Unlock</button>
     <label class="tb-rem" for="tb_remember"><input id="tb_remember" type="checkbox"> Remember this device (stays unlocked for a year; changing the PIN signs every device out)</label></div>
    <div class="tb-row tb-lockrow" hidden><button type="button" class="ghost" id="tb_lock">Lock now</button></div>
+   <div class="tb-hide"><label class="wp-tog"><input type="checkbox" id="${HIDE[0]}"> <b>${HIDE[2]}</b></label><div class="hint">${esc(HIDE[3]())} <span class="tb-need"></span></div></div>
    <details class="tb-set"><summary>Set the PIN</summary><div class="tb-setf">
     <div class="tb-old">${pin("tb_old","Current PIN","current-password")}</div>
     ${pin("tb_new","New PIN (4\u201312 digits)","new-password")}${pin("tb_new2","New PIN again","new-password")}
     <button type="button" id="tb_setpin">Save PIN</button></div></details>
    <div class="tb-msg" role="status" aria-live="polite"></div>`;
-  const wp=v.querySelector("#wp_card");wp.after(c);
+  v.querySelector("#sw_card").before(c);
   const $t=s=>c.querySelector(s),say=(t,err)=>{const m=$t(".tb-msg");m.textContent=t||"";m.classList.toggle("err",!!err);};
   const call=(u,b)=>api(u,b===undefined?{}:b);
   $t("#tb_unlock").onclick=async()=>{const p=$t("#tb_pin").value.trim();if(!p)return say("Type the PIN first.",true);
@@ -46,6 +48,9 @@
    ["#tb_old","#tb_new","#tb_new2"].forEach(s=>{$t(s).value="";});
    if(!j.ok)return say(j.error||"Could not save the PIN",true);
    say(OMTPriv.hasPin?"PIN changed. Every unlocked browser is locked again.":"PIN saved. Unlock with it above.");$t(".tb-set").open=false;await OMTPriv.refresh();drawTB();};
+  const hs=$t("#"+HIDE[0]);hs.onchange=async()=>{const want=hs.checked;hs.disabled=true;const j=await call("/api/writer-settings",{[HIDE[1]]:want});
+   if(!j.ok)say("Couldn't save the switch: "+(j.error||"refused"),true);else{if(S.data)S.data.settings=j.settings;say(want?"Prompts are hidden on every page.":"Prompts show on every page and every device.");}
+   await OMTPriv.refresh();drawTB();};
   drawTB();OMTPriv.refresh();}
  function drawTB(){const c=document.getElementById("tb_card");if(!c||!window.OMTPriv)return;const P=OMTPriv,$t=s=>c.querySelector(s);
   $t(".tb-state").textContent=!P.ready?"checking…":!P.hasPin?"No Troubleshooting PIN yet. Set one below; then you can unlock."
@@ -55,7 +60,8 @@
   $t(".tb-unlock").hidden=!P.ready||!P.hasPin||P.unlocked;$t(".tb-lockrow").hidden=!P.unlocked;$t("#tb_lock").textContent=P.remembered?"Forget this device":"Lock now";
   $t(".tb-old").hidden=!P.hasPin;$t(".tb-set summary").textContent=P.hasPin?"Change the PIN":"Set the PIN";
   if(P.ready&&!P.hasPin&&!$t(".tb-set").dataset.auto){$t(".tb-set").open=true;$t(".tb-set").dataset.auto=1;}
-  const sw=document.getElementById("wp_hideprompts");if(sw&&S.data&&S.data.settings)sw.checked=!!S.data.settings.hide_prompts;}
+  const sw=$t("#"+HIDE[0]);sw.checked=P.hidePrompts;sw.disabled=!P.ready||(P.hidePrompts&&!P.unlocked);
+  $t(".tb-need").textContent=P.ready&&P.hidePrompts&&!P.unlocked?"Unlock first to turn it off.":"";}
  addEventListener("omt:priv",drawTB);
 
  function mount(){const v=document.getElementById("view-settings");
@@ -63,16 +69,24 @@
   const c=document.createElement("div");c.className="card wp";c.id="wp_card";
   c.innerHTML=`<h2>Writer prompts</h2>
    <div class="hint">The instructions the local writer follows for AI rewrite, Describe, Fable, Meld, Auto order and the Prompt Lab.
-    Pick a preset or edit the text, <b>Try it</b> on a sample, then <b>Save</b>. Nothing is added to your prompts unless a switch below is on.</div>
+    Pick a preset or edit the text, <b>Try it</b> on a sample, then <b>Save</b>. Nothing is added to your prompts unless a switch in Switches is on.</div>
    <div class="wp-grid"><nav class="wp-list" aria-label="Writers"><div class="hint">loading…</div></nav><div class="wp-detail"></div></div>`;
-  v.appendChild(c);
+  const g=document.createElement("div");g.className="card sw";g.id="sw_card";
+  g.innerHTML=`<h2>Switches</h2><div class="hint">These apply to the whole app, on every device, and save as you change them. Off means your text is sent as is.</div>
+   <div class="sw-msg" role="status" aria-live="polite"></div><div class="sw-body"><div class="hint">loading…</div></div>`;
+  const j=document.createElement("nav");j.className="st-jump";j.setAttribute("aria-label","Settings sections");
+  v.prepend(j,g);v.appendChild(c);
+  const secs=[["Troubleshooting",()=>v.querySelector("#tb_card")],["Switches",()=>g],...[...v.querySelectorAll(":scope>.card:not([id])")].map(k=>[k.querySelector("h2").textContent,()=>k]),["Writer prompts",()=>c]];
+  secs.forEach(([t,el])=>{const b=document.createElement("button");b.type="button";b.className="ghost";b.textContent=t;
+   b.onclick=()=>{const k=el();if(!k)return;k.scrollIntoView({block:"start"});const h=k.querySelector("h2");h.tabIndex=-1;h.focus({preventScroll:true});};j.append(b);});
   c.addEventListener("click",onClick);c.addEventListener("input",onInput);c.addEventListener("change",onChange);
-  if(S.data){drawList();drawDetail();}else load();}
+  if(S.data){drawSwitches();drawList();drawDetail();}else load();}
 
  function load(keepSel){if(S.loading)return S.loading;
   S.loading=api("/api/writers").then(j=>{S.loading=null;
-   if(!j.ok){const l=q(".wp-list");if(l)l.innerHTML=`<div class="wp-err">Could not load the writers: ${esc(j.error)}</div>`;return;}
-   S.data=j;if(!keepSel||!W(S.sel))S.sel=S.sel&&W(S.sel)?S.sel:(j.writers[0]||{}).id;drawList();drawDetail();});return S.loading;}
+   if(!j.ok){[q(".wp-list"),document.querySelector("#sw_card .sw-body")].forEach((l,k)=>{if(!l||S.data)return;
+     l.innerHTML=`<div class="wp-err">Could not load ${k?"the switches":"the writers"}: ${esc(j.error)}</div><button type="button" class="ghost">Try again</button>`;l.querySelector("button").onclick=()=>load();});return;}
+   S.data=j;if(!keepSel||!W(S.sel))S.sel=S.sel&&W(S.sel)?S.sel:(j.writers[0]||{}).id;drawSwitches();drawList();drawDetail();});return S.loading;}
 
  function drawList(){const l=q(".wp-list");if(!l||!S.data)return;
   const areas=[...AREAS,...new Set(S.data.writers.map(w=>w.area).filter(a=>!AREAS.includes(a)))];
@@ -87,8 +101,7 @@
  function curText(w){return S.drafts[w.id]?S.drafts[w.id].text:w.active;}
  function presetInfo(w,pid){return (w.preset_info||[]).find(p=>p.id===pid)||null;}
 
- const SW=[["wp_hideprompts","hide_prompts","Hide prompts from all pages (unlock in Troubleshooting to see them)",()=>"On: the prompts sent to the models, AI rewrites and each job\u2019s \u201cwhat was sent\u201d stay on the server; pages show your own words, the kind of job and the model. Turning it off needs Troubleshooting unlocked (below)"],
-  ["wp_safety","safety_line","Add the safety line after every writer prompt",()=>S.data.floor],
+ const SW=[["wp_safety","safety_line","Add the safety line after every writer prompt",()=>S.data.floor],
   ["wp_canon","canon_line","Keep to my story: add the canon line after every writer prompt",()=>S.data.canon],
   ["wp_ownages","own_ages","Never add an age or body detail I didn\u2019t write",()=>"The AI writers are told not to, and any age they add anyway is taken out. An age you write is kept exactly. Off: the writer may guess"],
   ["wp_pan2rw","pan2_rewrite","PAN2 video: let an AI writer expand my motion prompt",()=>"PAN2 was trained on long timed captions, so short prompts are expanded from the first frame. The job lists the text it sent. Off: your words go as written"],
@@ -118,6 +131,27 @@
   ["wp_posekp","pose_kp_conf","Pose: keypoint confidence a limb needs (0.05\u20130.95)",0.05,0.95,0.05,false],
   ["wp_posepx","pose_merge_px","Pose: pixels within which two bodies share a point (1\u201364)",1,64,1,true],
   ["wp_poseshared","pose_merge_shared","Pose: shared points that mean two bodies are merged (1\u201317)",1,17,1,true]];
+ // the switches by what they touch; test_switches.py checks that every switch is in exactly one group
+ const GROUPS=[["What OMT may add to a prompt",["auto_trigger","ref_legend","video_negative","blank_negative","pan2_rewrite"]],
+  ["AI writers",["own_ages","rw_keep_subject","canon_line","story_rules","safety_line","rw_model_notes","rw_mzqv_rule","rw_budget"]],
+  ["Edits, film and video",["edit_refs_keep_shape","edit_new_seed","rerender_before_lock","split_two_person","split_writer_may_evict","push_in"]],
+  ["Checks on film beats",["check_beats","check_face","check_pose","check_must_show","auto_retry_checks","check_writer_may_evict"]]];
+ function drawSwitches(){const box=document.querySelector("#sw_card .sw-body");if(!box||!S.data)return;const st=S.data.settings||{};
+  const say=(t,err)=>{const m=document.querySelector("#sw_card .sw-msg");m.textContent=t||"";m.classList.toggle("err",!!err);};
+  const count=()=>GROUPS.forEach(([,ks],n)=>{box.querySelectorAll(".sw-n")[n].textContent=`${ks.filter(k=>S.data.settings[k]).length} of ${ks.length} on`;});
+  if(box.querySelector("details")){[...SW,...SN].forEach(([id,k])=>{const el=document.getElementById(id);if(!el||el.disabled||el===document.activeElement)return;if(el.type==="checkbox")el.checked=!!st[k];else el.value=st[k]??"";});count();return;}   // keep open groups open
+  const why=(t,k)=>k==="canon_line"&&t?`<details class="sw-long"><summary>Read the text it adds</summary><div class="hint">${esc(t)}</div></details>`:t?`<div class="hint">${esc(t)}</div>`:"";
+  const row=k=>{const [id,,label,shows]=SW.find(x=>x[1]===k);return `<div class="sw-row"><label class="wp-tog"><input type="checkbox" id="${id}"${st[k]?" checked":""}> <b>${label}</b></label>${why(shows(),k)}</div>`;};
+  box.innerHTML=GROUPS.map(([t,ks],n)=>`<details class="sw-g"${n?"":" open"}><summary><b>${t}</b> <span class="sw-n"></span></summary>${ks.map(row).join("")}
+   ${n===GROUPS.length-1?`<details class="sw-long"><summary>Fine-tune the checks</summary>${SN.map(([id,k,label,lo,hi,step])=>`<div class="sw-num"><label for="${id}">${label}</label><input type="number" id="${id}" min="${lo}" max="${hi}" step="${step}" value="${esc(String(st[k]??""))}"></div>`).join("")}</details>`:""}</details>`).join("");
+  count();
+  const save=async(k,v)=>{const j=await api("/api/writer-settings",{[k]:v});if(!j.ok)throw new Error(j.error||"refused");S.data.settings=j.settings;count();say("Saved.");return j.settings[k];};
+  SW.forEach(([id,k])=>{const el=document.getElementById(id);el.onchange=async()=>{const want=el.checked;el.disabled=true;
+   try{el.checked=!!await save(k,want);}catch(e){el.checked=!want;say("Couldn't save the switch: "+e.message,true);}finally{el.disabled=false;}};});
+  SN.forEach(([id,k,,lo,hi,,isInt])=>{const el=document.getElementById(id);el.onchange=async()=>{const prev=(S.data.settings||{})[k];let v=parseFloat(el.value);el.disabled=true;
+   try{if(!isFinite(v))throw new Error("enter a number");v=Math.min(hi,Math.max(lo,v));if(isInt)v=Math.round(v);el.value=await save(k,v)??"";}
+   catch(e){el.value=prev;say("Couldn't save the setting: "+e.message,true);}finally{el.disabled=false;}};});}
+
  function drawDetail(){const box=q(".wp-detail"),w=W(S.sel);if(!box)return;
   if(!w){box.innerHTML=`<div class="hint">No writers registered.</div>`;return;}
   const pid=curPreset(w),pi=presetInfo(w,pid),tryable=(S.data.tryable||[]).includes(w.id);
@@ -127,10 +161,6 @@
    <div class="wp-when hint">${esc(pi?pi.when:"")}</div>
    <label for="wp_text">Prompt <span class="wp-state"></span> <span class="wp-wc"></span></label>
    <textarea id="wp_text" rows="12" spellcheck="false" maxlength="8000"></textarea>
-   <div class="wp-lock wp-switches" role="group" aria-label="Text the server adds">
-    ${SW.map(([id,k,label,shows])=>`<label class="wp-tog"><input type="checkbox" id="${id}"${(S.data.settings||{})[k]?" checked":""}> <b>${label}</b></label>${shows?`<div class="hint wp-floor">${esc(shows())}</div>`:""}`).join("")}
-    ${SN.map(([id,k,label,lo,hi,st])=>`<label class="wp-tog" for="${id}"><b>${label}</b></label><input type="number" id="${id}" min="${lo}" max="${hi}" step="${st}" value="${esc(String((S.data.settings||{})[k] ?? ""))}" class="pn-num" style="width:7em">`).join("")}
-    <div class="hint">These apply to every writer and every render. Off means your text is sent as is.</div></div>
    ${w.notes?`<div class="hint wp-notes">${esc(w.notes)}</div>`:""}
    <div class="wp-acts"><button type="button" id="wp_save">Save</button><button type="button" class="ghost" id="wp_reset">Reset to default</button>
     <button type="button" class="ghost" id="wp_undo"${S.undo.length?"":" hidden"}>Undo last save</button></div>
@@ -142,20 +172,6 @@
     <button type="button" class="ghost" id="wp_try"${tryable?"":" disabled"}>Try it</button>
     <span class="hint">${tryable?"Runs this writer once with the text above (saved or not). Nothing is rendered.":"No sample runner for this writer yet."}</span></div>`;
   q("#wp_text").value=curText(w);
-  SW.forEach(([id,k])=>{const el=q("#"+id);if(!el)return;
-   el.onchange=async()=>{const want=el.checked;el.disabled=true;
-    try{const r=await fetch("/api/writer-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[k]:want})});
-     const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||("HTTP "+r.status));S.data.settings=j.settings;el.checked=!!j.settings[k];
-     if(k==="hide_prompts"&&window.OMTPriv)OMTPriv.refresh();}
-    catch(e){el.checked=!want;const m=q(".wp-msg");if(m)m.textContent="Couldn't save the switch: "+e.message;}   // a locked browser turning hiding off: the server's 403 text
-    finally{el.disabled=false;}};});
-  SN.forEach(([id,k,,lo,hi,,isInt])=>{const el=q("#"+id);if(!el)return;
-   el.onchange=async()=>{const prev=(S.data.settings||{})[k];let v=parseFloat(el.value);el.disabled=true;
-    try{if(!isFinite(v))throw new Error("enter a number");v=Math.min(hi,Math.max(lo,v));if(isInt)v=Math.round(v);
-     const r=await fetch("/api/writer-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[k]:v})});
-     const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||("HTTP "+r.status));S.data.settings=j.settings;el.value=j.settings[k] ?? "";}
-    catch(e){el.value=prev;const m=q(".wp-msg");if(m)m.textContent="Couldn't save the setting: "+e.message;}
-    finally{el.disabled=false;}};});
   q("#wp_sample").value=S.samples[w.id]!==undefined?S.samples[w.id]:(w.sample||"");
   const o=S.outs[w.id];if(o){const el=q(".wp-out");el.textContent=o.text;el.classList.toggle("err",!!o.err);}
   sync();}
