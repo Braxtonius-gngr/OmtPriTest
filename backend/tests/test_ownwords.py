@@ -1,4 +1,6 @@
 """OMT adds no words the user cannot see, and no age or body trait the user did not give."""
+import json
+
 import pytest
 
 from backend import castlock, ownwords as own, writerprompts as wp
@@ -129,3 +131,28 @@ def test_cast_lock_shows_the_prompt_of_every_picture():
     ps = castlock.look_prompts(plan, ["a.png"])
     assert ps[-1]["view"] == "patch" and ps[-1]["prompt"] == castlock.patch_prompt("fully nude", "blue jeans")
     assert {p["view"] for p in ps} >= {"front", "back", "patch"} and all("mzqv" in p["prompt"] for p in ps)
+
+
+def test_job_words_name_a_person_too():
+    assert own.keep_ages("a surfer", "A young surfer waits by a young tree.") == "A surfer waits by a young tree."
+    assert own.keep_ages("a mechanic", "a middle-aged bearded mechanic") == "a bearded mechanic"
+    assert own.keep_ages("a desk", "an older computer on an old desk") == "an older computer on an old desk"
+
+
+def test_two_given_ages_may_be_told_apart():
+    src = "a 24 year old man teaches a 60 year old man to surf"
+    assert own.keep_ages(src, "The older man falls; the younger man laughs.") == "The older man falls; the younger man laughs."
+    assert own.keep_ages("a 24 year old man reads", "A young man reads") == "A man reads"
+
+
+def test_the_film_summary_is_checked_too():
+    fn = next(ast.unparse(n) for n in ast.parse(SRC).body if getattr(n, "name", "") == "direct")
+    assert "_own.keep_ages(user, str(obj.get('logline'" in fn and "_own.keep_ages(user, str(obj.get('title'" in fn
+
+
+def test_a_story_without_its_last_bracket_is_still_read():
+    node = next(n for n in ast.parse(SRC).body if getattr(n, "name", "") == "_shot_list"); ns = {"json": json}
+    exec(ast.unparse(node), ns); f = ns["_shot_list"]
+    assert [x["line"] for x in f('[ {"line": "a", "prompt": "x,\n y"}, {"line": "b [close]"}')] == ["a", "b [close]"]
+    assert f('ok: [{"line": "a"}]') == [{"line": "a"}] and f('{"shots": [{"line": "a"}]}') == [{"line": "a"}]
+    with pytest.raises(ValueError): f("sorry, no")

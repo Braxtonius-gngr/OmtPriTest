@@ -676,6 +676,24 @@ class WriteReq(BaseModel):
     idea: str
     shots: int = 6
 
+def _shot_list(txt):
+    """The shots in the writer's answer. The writer often leaves off the closing ] or breaks a line inside a text, so each
+    {...} is read on its own when the whole list does not parse."""
+    s, e = txt.find("["), txt.rfind("]")
+    if 0 <= s < e:
+        try:
+            arr = json.loads(txt[s:e+1], strict=False)
+            if isinstance(arr, list) and any(isinstance(x, dict) for x in arr): return arr
+        except ValueError: pass
+    dec = json.JSONDecoder(strict=False); out = []; at = txt.find("{")
+    while at >= 0:
+        try: x, end = dec.raw_decode(txt, at)
+        except ValueError: end = at + 1
+        else: out += x["shots"] if isinstance(x.get("shots"), list) else [x]
+        at = txt.find("{", end)
+    if not out: raise ValueError("no JSON array in the model's answer")
+    return out
+
 @app.post("/api/write")
 @_tracked("write")
 def write(r: WriteReq, request: Request = None):
@@ -698,9 +716,7 @@ def write(r: WriteReq, request: Request = None):
             headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=WRITER_TIMEOUT) as f: data = json.load(f)
         txt = data["choices"][0]["message"]["content"]
-        s, e = txt.find("["), txt.rfind("]")
-        if s < 0 or e <= s: raise ValueError("no JSON array in the model's answer")
-        arr = json.loads(txt[s:e+1])
+        arr = _shot_list(txt)
         shots = [dict(prompt=str(x.get("prompt", "")).strip(), motion=str(x.get("motion", "")).strip(), title=str(x.get("title") or "").strip(),
                       line=str(x.get("line") or "").strip() or str(x.get("title") or "").strip() or f"Shot {i + 1}")
                  for i, x in enumerate(a for a in arr if isinstance(a, dict))][:n]
@@ -910,7 +926,7 @@ def direct(r: DirectReq, request: Request = None):
                 if abs(gap) < 0.05 or not room: break
                 for b in room: b["seconds"] = cl(b["seconds"] + gap / len(room))
         for b in beats: b["seconds"] = round(b["seconds"], 1)
-        return {"ok": True, "title": str(obj.get("title", "")).strip(), "logline": str(obj.get("logline", "")).strip(),
+        return {"ok": True, "title": _own.keep_ages(user, str(obj.get("title", "")).strip()), "logline": _own.keep_ages(user, str(obj.get("logline", "")).strip()),
                 "beats": promptrefs.hold_beats(beats, request is not None and privacy.hiding(request), "scene"),
                 "route": rkey, "image_model_id": img_id, "video_model_id": vid_id,
                 "clip_max": cmax, "total": round(sum(b["seconds"] for b in beats), 1)}

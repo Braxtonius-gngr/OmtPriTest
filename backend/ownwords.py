@@ -16,6 +16,8 @@ _WORDN = rf"(?:(?:{_TENS})(?:[- ](?:{_ONES}))?|eighteen|nineteen)"
 _NUM = rf"(?:(?:1[89]|[2-9]\d)(?:\s?(?:-|–|to)\s?(?:1[89]|[2-9]\d))?|{_WORDN})"
 _DEC = r"(?:[2-9]0'?s|twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties)"
 _PERSON = r"(?:man|men|woman|women|male|males|female|females|guy|guys|person|people|adult|adults|lady|ladies|couple|gentleman|gentlemen|dude|dudes|model|models|stud|studs|hunk|hunks)"
+# job and hobby words name a person too ("a young surfer"); only for words that say little about things ("older computer" stays)
+_DOER = r"(?:\w{2,}(?:ers?|ors?|ists?|cians?|anics?|[a-z]men|[a-z]man)|chefs?|cooks?|athletes?|cowboys?|students?|soldiers?|guards?|nurses?|pilots?)"
 _SOFT = r"(?:young(?:er)?(?:[- ]looking)?|youthful|older|elderly|middle[- ]aged|mature)"
 _Q = r"(?:about |around |roughly |approximately |maybe |probably )?"
 # each alternative is a whole mention, so cutting it out leaves a sentence
@@ -24,7 +26,8 @@ AGE = re.compile(
     rf"|(?P<aged>\b(?:aged|age of|age:?) {_Q}(?P<n3>{_NUM})\b(?! ?(?:%|percent|mm|degrees)))"
     rf"|(?P<dec>\b(?:(?:apparently |probably )?in (?:his|her|their) )(?:early|mid|late)?(?:[- ]?to[- ]?(?:mid|late))?[- ]?{_DEC}\b)"
     rf"|(?P<dec2>\b(?:early|mid|late)[- ]{_DEC}\b(?= {_PERSON}\b| \w+ {_PERSON}\b))"
-    rf"|(?P<soft>\b{_SOFT}\b(?=(?:(?:, [\w-]+){{0,3}},?(?: [\w-]+)?)? {_PERSON}\b)|\bold\b(?= {_PERSON}\b))", re.I)
+    rf"|(?P<soft>\b{_SOFT}\b(?=(?:(?:, [\w-]+){{0,3}},?(?: [\w-]+)?)? {_PERSON}\b)|\bold\b(?= {_PERSON}\b)"
+    rf"|\b(?:young|youthful|elderly|middle[- ]aged)\b(?=(?: [\w-]+)? {_DOER}\b(?! (?:tree|plant|animal)s?)))", re.I)
 
 
 def _n(m): return (m.group("n1") or m.group("n2") or m.group("n3") or "").lower()
@@ -59,6 +62,7 @@ def keep_ages(source, out):
         if t.lower().strip() in mine or (m.group("soft") and m.group("soft").lower() in softs): return t
         n = _n(m)
         if n and n in nums: return t
+        if len(nums) > 1 and (m.group("soft") or "").lower() in ("older", "younger"): return t   # two given ages: this tells the people apart
         if n and one:
             a = next(g for g in ("n1", "n2", "n3") if m.group(g)); s = m.start(a) - m.start(0)
             return t[:s] + one + t[s + len(m.group(a)):]
