@@ -161,7 +161,7 @@ function omtRun(r){if(!isObj(r))return emptyModel();const idx=stageIndex(r),cast
  return{title:String(r.title||(isLock(r)?"Cast lock":"Untitled film")),stage:{index:idx,label:stageLabel(r,idx),pct:pctOf(r)},cast,
   beats:beatsOf(r).map((b,i)=>beatOf(r,b,i,names)),preview:previewOf(r),changes:changesOf(r)};}
 // one generation (Image, Remix, Library makers, Image->Video): Queued -> Loading model -> Rendering -> Checks -> Done
-const JOB_TITLE={image:"Image",remix:"Remix",video:"Image→Video",edit:"Edit"};
+const JOB_TITLE={image:"Image",remix:"Remix",extend:"Extend picture",video:"Image→Video",edit:"Edit"};
 const MSTAGES=["Queued","Loading model","Rendering","Checks","Done"];
 // where a running job is, from its live phase / step (a job still waiting for the GPU says "queued: …")
 function jobStage(j){const ph=String(j.phase||"").toLowerCase(),step=+j.step||0,total=+j.total||0;

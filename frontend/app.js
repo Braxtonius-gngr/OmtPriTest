@@ -310,6 +310,7 @@ render.image=()=>{$("#view-image").innerHTML=`
   <button id="rx_go">Remix</button> <span class="hint" id="rx_busy"></span>
   <div id="rx_res" class="grid"></div>
  </div>
+ <div class="card" id="ex_card"></div>
  <div class="card"><h2>Results, newest first</h2><div id="im_res" class="grid"></div></div>`;
  const m=$("#im_model"),ids={width:"#im_w",height:"#im_h",steps:"#im_steps",guidance:"#im_cfg"};
  const refSel=new Set();
@@ -428,7 +429,8 @@ render.image=()=>{$("#view-image").innerHTML=`
    else{rxSrc=rxSrc===lid(t.dataset.rid)?null:lid(t.dataset.rid);drawRX("s");drawRX("b");}});
   wireUploads(el,ids=>{if(ids.length){if(which==="b"&&!rxBase)rxBase=ids[0];if(which==="s"&&!rxSrc)rxSrc=ids[0];}drawRX("b");drawRX("s");});};
  drawRX("b");drawRX("s");
- window.redrawImgPickers=()=>{drawTR();drawRX("b");drawRX("s");};   // pickers drawn before the library finished loading
+ OMTExtend.mount($("#ex_card"));
+ window.redrawImgPickers=()=>{drawTR();drawRX("b");drawRX("s");OMTExtend.draw();};   // pickers drawn before the library finished loading
  // arrivals from Prompt Lab (📤 Winners-Send) and the saved-presets dropdown under the prompt
  {const ta=$("#im_prompt"),ps=JSON.parse(localStorage.getItem("omt_presets")||"[]");
   if(ta&&ps.length){const sel=document.createElement("select");sel.style.marginTop="4px";
@@ -443,6 +445,7 @@ render.image=()=>{$("#view-image").innerHTML=`
     .catch(e=>{const b=$("#im_busy");if(b)b.textContent="Could not take the Library item's prompt: "+e.message;});}
    else ta.value=snd.prompt||"";
    setTimeout(()=>ta.scrollIntoView({block:"center"}),300);}
+  if(snd&&snd.to==="extend"&&snd.id)OMTExtend.pick(snd.id,snd.src);
   if(snd&&snd.to==="remix"&&snd.id){rxBase=snd.id;imgDims(snd.src).then(d=>{rxC=d;drawRX("b");drawRX("s");$("#rx_base").scrollIntoView({block:"center"});});}}
  // one-click edit presets (fill the instruction box; they combine)
  const RX_PRESETS={nude:"make the person in the first picture completely nude, no clothing, same body and pose",

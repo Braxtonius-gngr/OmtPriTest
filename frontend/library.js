@@ -21,7 +21,7 @@ function norm(it){it=it||{};const src=it.src||it.b64||"",file=it.file||fileOf(sr
 
 // ================= viewer =================
 const V={el:null,list:[],i:0,chrome:true,zoom:1,px:0,py:0,slides:new Map(),info:false,stacks:null};
-const BTN=[["tag","🏷","Tag",1],["stack","＋","Add to stack",0],["remix","✎","Remix",1],["recursify","↻","Recursify",1],
+const BTN=[["tag","🏷","Tag",1],["stack","＋","Add to stack",0],["remix","✎","Remix",1],["extend","⇔","Extend",1],["recursify","↻","Recursify",1],
  ["fester","◐","Fester",1],["describe","✍","Describe",1],["send-image","→","To Image",1],["send-film","🎬","To Film",1],
  ["download","⬇","Download",1],["delete","🗑","Delete",1]];
 const wc=on=>{if(V.track)V.track.style.willChange=on?"transform":"";};   // will-change only while the track is moving
@@ -53,6 +53,7 @@ function updateUI(){const it=V.list[V.i],n=V.list.length,q=s=>V.el.querySelector
  V.el.classList.toggle("single",n<2);q(".vw-prev").disabled=V.i===0;q(".vw-next").disabled=V.i===n-1;
  const en=(a,on,why)=>{const b=q(`[data-act="${a}"]`);b.disabled=!on;b.title=on?"":why;};
  en("remix",it.kind==="image"&&it.id!=null,"Only pictures saved in the library can be remixed");
+ en("extend",it.kind==="image"&&it.id!=null,"Only pictures saved in the library can be extended");
  en("send-image",!!it.prompt||(OMTPriv.hiding&&isSrv(it)),"This item has no prompt");   // hidden: the server hands the Image page a reference
  en("delete",it.id!=null,"Not saved in the library");
  const srvItem=isSrv(it);
@@ -181,6 +182,8 @@ async function act(a){const it=V.list[V.i];showChrome();
  const store=(k,v)=>{try{sessionStorage.setItem(k,JSON.stringify(v));return true;}catch(e){toast("Could not send: browser storage is full ("+e.name+").");return false;}};
  if(a==="remix"){if(it.kind!=="image"||it.id==null)return toast("Only pictures saved in the library can be remixed.");
   if(store("omt_send",{to:"remix",id:it.id,src:it.src})){closeViewer();goTo("image");}return;}
+ if(a==="extend"){if(it.kind!=="image"||it.id==null)return toast("Only pictures saved in the library can be extended.");
+  if(store("omt_send",{to:"extend",id:it.id,src:it.src})){closeViewer();goTo("image");}return;}
  // hidden prompts: a server item's prompt goes over as the item (the Image page asks the server for a reference), never as text
  if(a==="send-image"){const held=OMTPriv.hiding&&isSrv(it);if(!it.prompt&&!held)return toast("This item has no prompt to send.");
   if(store("omt_send",held?{to:"image",item:it.file,from:"a Library item"}:{to:"image",prompt:it.prompt})){closeViewer();goTo("image");}return;}

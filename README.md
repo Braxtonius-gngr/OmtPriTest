@@ -12,6 +12,7 @@ This repository is the code as it runs on the live box. `CLAUDE.md` holds the wo
 | `backend/models.py` | The model list: ids, repos, loader extras, defaults, guidance text. |
 | `backend/filmrun.py` | The film run store and planner (which step comes next, retries, splits). No torch, so it tests fast. |
 | `backend/castlock.py`, `checks.py`, `detectors.py`, `splitter.py` | Cast Lock looks, the face / pose / must-show checks, and beat splitting. |
+| `backend/extend.py` | Extend a picture past its edges: sizes, the gray canvas, and putting the original back. |
 | `backend/comfy_h3.py` | Client for the local ComfyUI (the MiniMax H3 family, LTX-2.5, Wan graphs). |
 | `backend/pan2/` | FastPAN2 image-to-video through ComfyUI, with its caption rewriter prompt. |
 | `backend/writerprompts*.py`, `writers_api.py`, `rewrite_util.py` | The film writer's prompts, presets and API. |
@@ -71,3 +72,5 @@ Start the second ComfyUI with `--cuda-device 0 --port 8189` and its own `--outpu
 ## Licences of the models
 
 Model licences differ and some forbid commercial use or use in some countries (the MiniMax H3 family excludes the United States). Check each model's licence before using its output for anything but private testing.
+
+The picture extender (`PrunaAI/P-Q-Image-2.1-Outpaint` on Qwen-Image 2.1) is under a research licence: non-commercial use only.
