@@ -536,9 +536,9 @@ def _lib(script):
     """run app.js's own library list (between its two comments) against a pretend server: db is what it has, hid what it keeps from this page"""
     js = read("app.js"); block = js[js.index("/* library */"):js.index("/* end library */")]
     return _run("""const state={library:[],castIds:[],counts:null},UI={tabs(){}},lid=v=>/^\\d+$/.test(String(v))?+v:v,asked=[],document={dispatchEvent(){}};class CustomEvent{};
-let db=[],hid=new Set(),off=false,own=async()=>[],gates=[];const stacksFetch=async()=>{},idbAll=()=>own();
+let db=[],hid=new Set(),off=false,own=async()=>[],gates=[],rev="r1";const stacksFetch=async()=>{},idbAll=()=>own();
 const fetch=async u=>{asked.push(u);if(off)throw new TypeError("offline");const q=new URL(u,"http://x").searchParams,w=q.get("files"),o=+q.get("offset")||0,l=db.filter(e=>!hid.has(e.file)&&(!w||w.split("|").includes(e.file)));
- const items=l.slice(o,o+(+q.get("limit")||300)),total=l.length;if(gates.length)await gates.shift();return{ok:true,json:async()=>({total,items,counts:{look:0}})};};
+ const items=l.slice(o,o+(+q.get("limit")||300)),total=l.length;if(gates.length)await gates.shift();const lib=rev;return{ok:true,json:async()=>({total,items,counts:{look:0},lib})};};
 const pics=n=>Array.from({length:n},(_,i)=>({file:`p${i}.png`,kind:"image",t:9000-i,w:832,h:1216,prompt:"words"})),ids=()=>state.library.map(i=>i.id);
 """ + block + ";(async()=>{const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()")
 
@@ -654,6 +654,83 @@ def test_a_film_still_is_named_after_its_scene():
 
 
 # ---- marks, beats and other devices ----
+def test_undo_before_the_answer_is_the_last_word():
+    """In the review Undo can be tapped before the server has answered Bad: it goes out right after, so the clip does not stay bad."""
+    s = "const it={file:'a.mp4',server:true,mark:null},other={file:'b.mp4',server:true,mark:null};let go;gate=new Promise(r=>go=r);const wait=()=>new Promise(r=>setTimeout(r,5)),l=()=>sent.map(x=>[x[1].files[0],x[1].mark]);"
+    first, after, m = _marks(s + "const a=setMarks([it],'bad'),b=setMarks([it],null),c=setMarks([other],'good');await wait();const first=l();go();await Promise.all([a,b,c]);return[first,l(),it.mark]")
+    assert first == [["a.mp4", "bad"], ["b.mp4", "good"]] and after == first + [["a.mp4", None]] and m is None      # another clip does not wait for it
+    assert _marks(s + "const a=[setMarks([it],'bad'),setMarks([it],null),setMarks([it],'bad')];await wait();go();await Promise.all(a);return[l().map(x=>x[1]),it.mark]") == [["bad", None, "bad"], "bad"]
+    assert _marks(s + "reply=new TypeError('x');const a=setMarks([it],'bad');await wait();const b=setMarks([it],null);go();await a;reply={ok:true};const r=await b;return[r.ok,l().length,it.mark]") == [True, 2, None]      # it goes out also when the first one did not arrive
+    undo = _fn(read("library.js"), "undo"); assert "r.error" in undo or "r.ok" in undo      # an Undo that was not saved says so
+
+
+def _wall(script):
+    """run the open Library's own upkeep (between its two comments in library.js): state.library is what the server just sent, named() what it knows by name"""
+    js = read("library.js"); block = js[js.index("/* wall */"):js.index("/* end wall */")]
+    return _run("""const drawn=[],asked=[];let have=()=>[],page="library",top=0;const state={library:[],libFrom:-Infinity,libOff:false,counts:{}},TG={on:false},LB={filter:"all",gen:1,items:[],ids:new Set(),local:[],off:0,total:0,done:true,loading:false,err:"",tiles:new Map()};
+const FITS={all:()=>true,good:i=>i.mark==="good"},lbq=()=>({}),curRoute=()=>page,draw=()=>drawn.push(LB.items.map(i=>i.id).join("")),early=()=>state.library.filter(FITS[LB.filter]),libNamed=async f=>{asked.push(f);return have(f);};
+const scrollY=0,it=(id,ts,mark=null)=>({id,file:id,ts,mark,faults:null,w:1,h:1,s:null,server:true}),wall=(l,total)=>{LB.items=l;LB.ids=new Set(l.map(i=>i.id));LB.off=l.length;LB.total=total??l.length;l.forEach(i=>LB.tiles.set(i.id,{}));},now=(l,from)=>{state.library=l;state.libFrom=from??-Infinity;};
+""" + block + ";(async()=>{const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()")
+
+
+def test_a_picture_deleted_elsewhere_leaves_the_open_wall():
+    abc = "wall([it('a',9),it('b',8),it('c',7)]);"; show = "return[LB.items.map(i=>i.id).join(''),LB.off,LB.total,LB.tiles.size,asked.length,drawn.length]"
+    assert _wall(abc + "now([it('a',9),it('c',7)]);state.counts={all:2};await wallSync();" + show) == ["ac", 2, 2, 2, 0, 1]
+    assert _wall(abc + "now([it('d',10),it('a',9),it('c',7)]);state.counts={all:3};await wallSync();" + show) == ["dac", 3, 3, 2, 0, 1]      # and what was made meanwhile goes on top
+    assert _wall(abc + "now([it('a',9),it('b',8),it('c',7)]);state.counts={all:3};await wallSync();" + show) == ["abc", 3, 3, 3, 0, 0]      # nothing changed: nothing is drawn again
+    assert _wall(abc + "now([it('a',9)]);state.libOff=true;await wallSync();" + show)[0] == "abc"      # no answer is no news
+    assert _wall(abc + "now([it('a',9)]);TG.on=true;await wallSync();const picking=LB.items.length;TG.on=false;state.counts={all:1};await wallSync();return[picking,LB.items.length]") == [3, 1]      # tiles do not jump away while you pick
+
+
+def test_older_pictures_are_asked_for_by_name():
+    """The list a page gets holds the newest 400. When the counts say that something older is gone, the wall asks for what it shows of those."""
+    s = "wall([it('a',9),it('b',8),it('c',7),it('d',6)],6);now([it('a',9),it('b',8)],8);have=f=>[it('d',6,'good')];state.counts={all:%d};await wallSync();return[LB.items.map(i=>i.id).join(''),LB.items.at(-1).mark,LB.off,LB.total,asked]"
+    assert _wall(s % 5) == ["abd", "good", 3, 5, [["c", "d"]]]
+    assert _wall(s % 6) == ["abcd", None, 4, 6, []]      # the counts add up: nothing is asked
+
+
+def test_the_page_asks_again_when_the_library_changed():
+    """The number that comes with /api/jobs is another one than the list was read at: one answer is waited out (what this page did itself is read again at once), then the list is asked for."""
+    s = "state.libRev='a';const t=[];for(const [v,at] of %s)t.push(libNews(v,at));return t"
+    assert _lib(s % json.dumps([["a", 10000], ["b", 16000], ["b", 22000]])) == [False, False, True]
+    assert _lib(s % json.dumps([["b", 10000], ["a", 16000], ["c", 22000], ["d", 23000]])) == [False, False, False, True]      # this page's own change, then somebody else's
+    assert _lib(s % json.dumps([["b", 10000], ["c", 11000], ["d", 12000], ["e", 18000], ["f", 19500]])) == [False, True, False, False, True]      # a batch is being made: not more often than every 8 seconds
+    assert _lib("return[libNews('b',1),libNews('b',9e9)]") == [False, False]      # no list yet
+    s = "db=pics(2);rev='r7';await refreshLib();const a=[state.libRev,state.libFrom];db=pics(500);rev='r8';await refreshLib();const b=[state.libRev,state.libFrom];off=true;rev='r9';await refreshLib();return[a,b,state.libRev]"
+    assert _lib(s) == [["r7", None], ["r8", (9000 - 399) * 1000], "r8"]      # (null: -Infinity, the list is complete)
+
+
+# ---- stacks ----
+def _stack(script):
+    """run the stack page's own list (between its two comments in library.js)"""
+    js = read("library.js"); block = js[js.index("/* stack items */"):js.index("/* end stack items */")]
+    return _run("""const drawn=[],asked=[];let have=f=>f.map(n=>row(n)),stack={id:"s1",items:[]};const row=(file,o={})=>({id:"s:"+file,file,kind:/mp4$/.test(file)?"video":"image",b64:"/out/"+file,ts:5000,mark:"good",s:4.2,server:true,...o});
+const state={library:[],notes:{}},noteItem=f=>String(f).startsWith("note:"),SEEN=new Map(),ST={open:"s1",items:[]},curStack=()=>ST.open===stack.id?stack:null,draw=()=>drawn.push(ST.items.map(i=>i.mark||"-").join("")),libMap=e=>({...e,id:"s:"+e.file,ts:0,mark:null,server:true}),libNamed=async f=>{asked.push(f);return have(f);};
+""" + block + ";(async()=>{const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()")
+
+
+def test_old_items_in_a_stack_show_their_marks():
+    """A stack's items are only file names. What is older than the newest 400 is asked for by name, so it has its mark, its flag and its length too."""
+    s = "stack.items=['new.png','old.mp4','note:1','gone.png'];state.library=[row('new.png',{mark:'bad'})];have=f=>f.filter(n=>n!=='gone.png').map(n=>row(n));ST.items=stackItems(stack);const before=ST.items.map(i=>i.mark||null);await fillStack(true);"
+    assert _stack(s + "return[before,ST.items.map(i=>i.mark||null),ST.items[1].s,asked,drawn.length]") == [["bad", None, None, None], ["bad", "good", None, None], 4.2, [["old.mp4", "gone.png"]], 1]
+    assert _stack(s + "ST.items=stackItems(stack);await fillStack();return[ST.items[1].mark,asked.length]") == ["good", 1]      # the stack is read again: known by now, and the missing one is not asked for each time
+    assert _stack(s + "have=f=>f.map(n=>row(n,{mark:'bad'}));await fillStack(true);return[ST.items[1].mark,asked.length]") == ["bad", 2]      # opened again: marks may have changed on another device
+    assert _stack("stack.items=['old.mp4'];ST.items=stackItems(stack);const p=fillStack(true);ST.open=null;ST.items=[];await p;return[ST.items.length,drawn.length]") == [0, 0]      # left before the answer
+    assert _stack("stack.items=['old.mp4'];ST.items=stackItems(stack);have=()=>{throw new TypeError('offline');};await fillStack(true);return[ST.items.length,drawn.length]") == [1, 0]
+
+
+def test_a_mark_made_elsewhere_moves_it_off_a_filtered_wall():
+    assert _wall("LB.filter='good';wall([it('a',9,'good'),it('b',8,'good')]);now([it('a',9,'bad'),it('b',8,'good')]);state.counts={good:1};await wallSync();return[LB.items.map(i=>i.id),LB.total]") == [["b"], 1]
+
+
+def test_marking_several_when_one_is_gone():
+    """One of them was deleted on another device: the others are marked, and the line says how many are not there, not which file."""
+    three = "const its=['a.mp4','b.mp4','c.png'].map(f=>({file:f,server:true,mark:null}));"
+    assert _marks(three + "reply={ok:true,files:['a.mp4','c.png'],mark:'good',gone:1};const r=await setMarks(its,'good');return[r.ok,r.gone,its.map(i=>i.mark)]") == [True, 1, ["good", None, "good"]]
+    line = lambda *a: _marks(f"return markedLine({','.join(json.dumps(x) for x in a)})")
+    assert line(3, "good") == "3 marked good." and line(2, "bad", 1) == "2 marked bad. 1 is not there any more." and line(1, "good", 2) == "1 marked good. 2 are not there any more."
+
+
 def test_undo_gives_every_mark_back():
     """Undo after marking several: each one gets the mark it had, not none."""
     s = "const its=['a.png','b.png','c.png','d.png'].map((f,i)=>({file:f,server:true,mark:['good','bad',null,'good'][i]})),was=its.map(i=>i.mark);await setMarks(its,'bad');sent.length=0;const ok=await marksBack(its,was,setMarks);"

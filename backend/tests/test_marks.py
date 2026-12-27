@@ -61,6 +61,26 @@ def test_the_library_shows_and_finds_marks(omt):
     assert a not in json.loads((omt.folder / "data" / "marks.json").read_text())
 
 
+def test_several_are_marked_when_one_of_them_is_gone(omt):
+    """What was deleted since (or hidden: the same answer) is counted, never named, and the others get their mark all the same."""
+    a, b, c = (omt.image(seed=n)[1]["file"] for n in (11, 12, 13)); omt.post("/api/library/delete", {"file": b})
+    s, r = omt.post("/api/marks", {"files": [a, b, c], "mark": "good"}); assert s == 200 and r == {"ok": True, "files": [a, c], "mark": "good", "gone": 1}
+    st = omt.post("/api/stacks", {"name": "p", "type": "model", "items": [c]})[1]["stack"]; assert omt.post(f"/api/stacks/{st['id']}/pin", {"pin": "2468"})[1]["ok"]
+    assert omt.post("/api/marks", {"files": [a, b, c], "mark": "bad"})[1] == {"ok": True, "files": [a], "mark": "bad", "gone": 2}
+    s, r = omt.post("/api/marks", {"files": [b, c], "mark": "bad"}); assert s == 404 and r["ok"] is False and b not in r["error"] and c not in r["error"]
+
+
+def test_an_open_page_can_tell_that_the_library_changed(omt):
+    """/api/jobs, which every open page asks for anyway, carries a number that changes with every item, mark and stack; the list carries the one it was read at."""
+    num = lambda: omt.get("/api/jobs?preview=0")[1]["lib"]
+    f, g = (omt.image(seed=n)[1]["file"] for n in (21, 22)); a = num(); assert a and num() == a == omt.get("/api/library?limit=5")[1]["lib"]
+    seen = [a]
+    for path, body in (("/api/marks", {"files": [f], "mark": "good"}), ("/api/library/delete", {"file": f}), ("/api/stacks", {"name": "t", "type": "model", "items": [g]})):
+        assert omt.post(path, body)[1]["ok"]; seen.append(num())
+    (omt.out / g).rename(omt.out / "trash" / g); seen.append(num())      # also when a file goes by hand
+    assert len(set(seen)) == 5, seen
+
+
 def test_refusals(omt):
     f = omt.image()[1]["file"]
     for body in ({"files": ["nope.png"], "mark": "good"}, {"files": [f], "mark": "great"}, {"files": [], "mark": "good"}, {"files": ["../data/marks.json"], "mark": "good"}):

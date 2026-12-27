@@ -272,9 +272,14 @@ async function refreshLib(){
  let got=null;try{got=new Map((await libNamed(ask.filter(id=>String(id).startsWith("s:")).map(id=>id.slice(2)))).map(i=>[i.id,i]));}catch(e){}
  if(n<libShown)return;libShown=n;   // a newer answer is in: this one may still hold what has been hidden or deleted since
  if(got)for(const id of ask){if(got.has(id))LIB_KEPT.set(id,got.get(id));else LIB_KEPT.delete(id);}
- state.libOff=!j;if(j)state.counts=j.counts||null;state.libCapped=srv.length>=400;state.library=srv.concat(loc).sort((a,b)=>b.ts-a.ts);
+ state.libOff=!j;if(j){state.counts=j.counts||null;state.libRev=j.lib||null;state.libFrom=srv.length>=400?srv[srv.length-1].ts:-Infinity;}state.libCapped=srv.length>=400;state.library=srv.concat(loc).sort((a,b)=>b.ts-a.ts);
  if(state.counts)UI.tabs({look:state.counts.look||0});document.dispatchEvent(new CustomEvent("omt:library"));}
+// /api/jobs carries the library's number. Another one than this list was read at: something was made, deleted, marked or hidden, here or on another
+// device. What this page did itself is read again at once, so one answer is waited out; and it is not asked for more often than every 8 s
+let libNew="",libNewAt=0;
+const libNews=(v,now=Date.now())=>{if(!v||!state.libRev||v===state.libRev){libNew="";return false;}const was=libNew;libNew=v;if(!was||now-libNewAt<8000)return false;libNew="";libNewAt=now;return true;};
 /* end library */
+addEventListener("omt:jobs",e=>{const p=document.body.dataset.page;if(p!=="library"&&(p!=="make"||OMTMake.running()))return;if(libNews(e.detail.lib))refreshLib();else if(libNew)omtJobsKick(1500);});
 window.libAct=async(id0,a)=>{const id=lid(id0),it=state.library.find(x=>x.id===id);
  if(a==="del"){if(String(id).startsWith("s:")){if(!await UI.ask({title:"Move it to the trash?",text:"It disappears from every device. The file stays on the box, in out/trash.",yes:"Move it"}))return{ok:false,cancelled:true};
    const r=await post("/api/library/delete",{file:String(id).slice(2)});if(!r.ok)return{ok:false,error:r.error||"delete failed"};}

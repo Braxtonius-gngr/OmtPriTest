@@ -1801,6 +1801,14 @@ def _lib_add(**e):
     e.setdefault("t", time.time())
     with _LIB_LOCK, open(_LIB_FILE, "a") as f: f.write(json.dumps(e) + "\n")
     _CHECKS.poke()
+def _lib_rev():
+    """A number that is another one after every change to a library item, a mark or a stack. An open page gets it with /api/jobs, and
+    asks for its list again when it is not the one its list was read at: made, deleted, marked or hidden on another device."""
+    t = 0
+    for p in (_LIB_FILE, OUT_DIR, _MARKS.path, stacks.STORE.path):
+        try: st = os.stat(p); t += st.st_mtime_ns + st.st_size
+        except OSError: pass
+    return format(t, "x")
 def _lib_items():
     idx = {}
     try:
@@ -1850,6 +1858,7 @@ def _lib_shapes(page):
 @app.get("/api/library")
 def library(request: Request, limit: int = 300, offset: int = 0, kind: str = "", mark: str = "", files: str = ""):   # files: only these, "a.png|b.mp4"
     un = stacks.unlocked(request); more = {}; full = "_MARKS" in globals()   # (older test stubs exec library without the marks)
+    if full: more["lib"] = _lib_rev()   # read before the list: a change in between is asked for once more, not missed
     items = [e for e in _lib_items() if not stacks.is_hidden(e["file"], un)]
     if full: more["counts"], items = _lib_marked(items, mark)
     items = [e for e in items if (not kind or e["kind"] == kind) and (not files or e["file"] in files.split("|"))]
@@ -1862,13 +1871,16 @@ class MarkReq(BaseModel):
     files: list = []; mark: str|None = None
 @app.post("/api/marks")
 def marks_set(r: MarkReq, request: Request):
-    """Good, bad, or neither (mark: null) on library files. A hidden file gets the same answer as a missing one."""
-    try: files = _visible_files(r.files, request)
-    except _FileErr as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=404)
-    if not files: return JSONResponse({"ok": False, "error": "no files given"}, status_code=400)
+    """Good, bad, or neither (mark: null) on library files. One that is gone does not stop the others: it is counted, never named,
+    and a hidden file gets the same answer as a missing one."""
+    files, gone = [], 0
+    for f in r.files:
+        try: files += _visible_files([f], request)
+        except _FileErr: gone += 1
+    if not files: return JSONResponse({"ok": False, "error": ("It is" if gone == 1 else "They are") + " not on the server any more." if gone else "no files given"}, status_code=404 if gone else 400)
     try: _MARKS.set(files, r.mark)
     except ValueError as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
-    return {"ok": True, "files": files, "mark": r.mark}
+    return {"ok": True, "files": files, "mark": r.mark, **({"gone": gone} if gone else {})}
 
 @app.get("/api/thumb/{fn}")
 def thumb(fn: str, request: Request, big: int = 0):   # big=1: up to 1280 px, for the viewfinder
@@ -2792,7 +2804,7 @@ def jobs(request: Request, preview: int = 1):
         for j in running + recent:   # a failure's text can quote the prompt (writer exceptions, refusals): neutral unless known-neutral
             if j.get("error") and not _neutral_error(j["error"]) and j["error"] != filmrun.HIDDEN: j["error"] = privacy.HIDDEN_ERROR
     return {"now": now, "boot": _BOOT, "gpu_busy": _gpu.locked(), "sys": _sys(), "autohib": _hib_state(),
-            "running": running, "recent": recent}
+            "running": running, "recent": recent, **({"lib": _lib_rev()} if "_lib_rev" in globals() else {})}
 
 @app.get("/api/timings")
 def timings(): return {"ok": True, **_TIMES.table()}
