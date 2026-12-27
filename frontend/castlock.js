@@ -92,7 +92,7 @@ async function lockEnded(){const lk=L();if(!lk)return;
    const a=A();if(a&&a.followRun)a.followRun(lk.thenRun,lk.thenN);openShow(lk.thenRun,{follow:true,lockRun:lk.id});return;}   // the show already followed it: never pops a minimised show back up
   if(lk.pro){lk.pro=false;save();draw();const sk=lk.thenSkipped||"";   // a stale chain already says to re-lock first
    say(/re-lock/i.test(sk)?sk+".":(sk||"The cast is locked, but the movie did not start")+". Press Make the movie to start it.",true);return;}
-  say("The cast is locked: every beat now has its own looks.");}
+  say("");UI.toast("The cast is locked: every beat now has its own looks.");}
  else{const was=lk.pro;lk.pro=false;save();
   if(was)say((lk.thenSkipped||`The movie did not start: the cast lock ${lk.status==="cancelled"?"was cancelled":"stopped"}`)+". Try the lock again under Cast and the movie follows, or press Make the movie to go without it.",true);
   else say("");}

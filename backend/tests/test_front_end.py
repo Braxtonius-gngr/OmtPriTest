@@ -417,3 +417,33 @@ def test_no_message_names_a_page_that_is_gone():
     line = next(l for l in read("show.js").splitlines() if 'const note=Q(".sh-note")' in l); assert '.replace("the Running tab","Activity")' in line
     left = [p.name + ": " + m.group(0) for p in PAGES if p.name != "show.js" for m in re.finditer(r"[^`'\"\n]{0,30}\b(?:Running|Box|Image|Image→Video) (?:tab|page)\b", _shown(p))]; assert not left, left
     assert 'location.hash="#/settings/pin"' in read("final.js")
+
+
+def test_a_phone_does_not_zoom_in_on_a_field():
+    """iPhones zoom in on a field with type under 16 px and stay there."""
+    small = []
+    for f in sorted(p.name for p in FRONT.glob("*.css") if p.name != "production.css"):
+        css = re.sub(r"/\*.*?\*/", "", read(f), flags=re.S)
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            if not re.search(r"\b(?:input|textarea|select)\b(?!\[type=(?:checkbox|radio|range|file))|#wp_text", sel): continue
+            small += [f"{f}: {sel.strip()[-70:]} {m.group(1)}px" for m in re.finditer(r"font(?:-size)?:[^;}]*?(\d+(?:\.\d+)?)px", body) if float(m.group(1)) < 16]
+    assert not small, small
+
+
+def test_the_bar_does_not_cover_what_has_the_focus():
+    """Tab, and every jump to a part of a page, stop above the bar at the bottom, and above the bar of Film and Prompt Lab too."""
+    css = re.sub(r"/\*.*?\*/", "", read("omt.css"), flags=re.S)
+    assert re.search(r"(?:^|\})\s*html\{[^}]*scroll-padding:[^;}]*var\(--tabs\)", css) and re.search(r"html:has\(body:is\(\[data-page=film\],\[data-page=optimize\]\)\)\{scroll-padding-bottom:", css)
+
+
+def test_a_finished_lock_is_said_once_and_goes():
+    """"The cast is locked" is news, not a state: left on the bar it stood next to "The film changed since"."""
+    line = next(l for l in read("castlock.js").splitlines() if "The cast is locked: every beat now has its own looks." in l); assert "UI.toast(" in line and 'say("")' in line
+
+
+def test_stop_says_what_happened():
+    """Between the look and the tap a picture may be done: that is no error."""
+    say = lambda answers: _node("(globalThis.UI={plain:e=>e?e[0].toUpperCase()+e.slice(1):''},stopLine(" + json.dumps(answers) + "))")
+    ok, over = {"ok": True}, {"ok": False, "error": "that job is not running"}
+    assert say([ok, ok]) == "Stopped." and say([over, ok]) == "Stopped." and say([over]) == "It had just finished." and say([ok, {"ok": False, "error": "no disk"}]) == "No disk" and say([{"ok": False}]) == "Could not stop it."
+    assert "OMTMake.stopLine([r])" in read("app.js")

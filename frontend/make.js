@@ -36,7 +36,9 @@
   return[best[1],best[2]];};
  // n pictures of one shape inside W×H: the number of columns that makes each of them largest
  const columns=(n,ar,W,H)=>{let best=[0,1];for(let c=1;c<=n;c++){const r=Math.ceil(n/c),h=Math.min(H/r,W/c/ar);if(h>best[0]+.01)best=[h,c];}return best[1];};
- /* end sums */
+ // what Stop answers: one answer of the server per job; a job that ended just before the tap is no error
+const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));return bad?UI.plain(bad.error)||"Could not stop it.":l.length&&l.every(r=>!r.ok)?"It had just finished.":"Stopped.";};
+/* end sums */
 
  // short names for the models this box can have: [name, what it is good for, shown first]. Anything else keeps its own label.
  const NAMES={"qwen-mzqv-v41-t8":["Qwen 2.1 Turbo","Fast, knows mzqv",1],"qwen-mzqv-v41":["Qwen 2.1","Closest likeness, finest detail",1],"zimage-turbo":["Z-Image Turbo","Fastest, no pictures to follow",1],
@@ -212,7 +214,7 @@
   choose:async()=>{const b=base(),r=await UI.pick({title:"Choose a picture",chosen:b?[b.id]:[]});if(r&&r.length)use(r[0]);},
   prev:()=>step(-1),next:()=>step(1),from:()=>{const b=base();if(b)show(b.id);},upload:()=>$("#mk_up").click(),again:async()=>{await refreshLib();},
   stop:async()=>{const g=S.g;if(!g)return;const ids=g.cells.filter(c=>c.id&&(c.state==="run"||c.state==="wait")).map(c=>c.id).reverse();UI.toast("Stopping…");   // the waiting ones first, so the next does not start
-   let bad="";for(const id of ids){try{const r=await post(`/api/jobs/${encodeURIComponent(id)}/cancel`,{});if(!r.ok)bad=r.error||"Could not stop it.";}catch(e){bad="Can't reach the server.";}}UI.toast(bad||"Stopped.");if(window.omtJobsKick)omtJobsKick(100);},
+   const said=[];for(const id of ids){try{said.push(await post(`/api/jobs/${encodeURIComponent(id)}/cancel`,{}));}catch(e){said.push({ok:false,error:"Can\u2019t reach the server."});}}UI.toast(stopLine(said));if(window.omtJobsKick)omtJobsKick(100);},
   mark:async b=>{const it=item(lid(b.dataset.id)),k=b.dataset.k||null;if(it&&await OMTMark([it],k)){it.mark=k;cap();}}};
 
  // ---- choices ----
@@ -245,6 +247,6 @@
  document.addEventListener("omt:stacks",()=>{if(on()&&S.up)reel("auto");});
  addEventListener("omt:priv",()=>{if(on()){cap();deck();}});
 
- window.OMTMake={visit,follows,mode,use,base:id=>id===undefined?base():(show(id),base()),running:()=>S.g,watching:()=>on()&&!!S.g,panel,panelHTML,say,batch,add,swap,drop,sent,chooseModel,chooseNum,flip,openTo,firstModel,nameOf,short,seeds,clipSize,
+ window.OMTMake={visit,follows,stopLine,mode,use,base:id=>id===undefined?base():(show(id),base()),running:()=>S.g,watching:()=>on()&&!!S.g,panel,panelHTML,say,batch,add,swap,drop,sent,chooseModel,chooseNum,flip,openTo,firstModel,nameOf,short,seeds,clipSize,
   secs:(o,n=1)=>secs(S.t&&{...S.t,warm:o.model},o,n),timed:times,left:j=>S.t?left(S.t,j,nowS()):null,words,prefs:P,save:saveP,redraw:()=>{if(on()){S.key="";reel("auto");}},see};
 })();

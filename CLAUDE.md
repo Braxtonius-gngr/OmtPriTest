@@ -38,7 +38,7 @@ Run tmux sessions as a plain shell and `send-keys` the command into them. If uvi
 
 Browser access is over Tailscale (VM hostname `omt-gpu`): `http://omt-gpu.tail34760a.ts.net:8000`, or `http://100.114.250.70:8000`. The server has no auth and binds 0.0.0.0, so don't open port 8000 publicly. The fallback is an SSH tunnel: `ssh -L 8000:localhost:8000 ubuntu@<vm-public-ip>`.
 
-There are no unit tests or linters. The end-to-end check is `.venv/bin/python scripts/smoke_test.py [model_id ...]`, run against the live server. It sends each model one small request and writes `logs/smoke_results.json`. HTTP 200 doesn't prove the output is valid (FP8 or LoRA bugs can return noise), so look at the images in `out/` too.
+Unit tests: `.venv/bin/python -m pytest -q backend/tests --ignore=backend/tests/test_strip_old.py`. They need no graphics card; the page tests run parts of the scripts in `node`. There is no linter. The end-to-end check is `.venv/bin/python scripts/smoke_test.py [model_id ...]`, run against the live server. It sends each model one small request and writes `logs/smoke_results.json`. HTTP 200 doesn't prove the output is valid (FP8 or LoRA bugs can return noise), so look at the images in `out/` too.
 
 Installed beyond the spec's list, all needed at runtime:
 - `torchvision`: the Qwen-Image-2.1 processor.
@@ -70,8 +70,23 @@ They're in `requirements.txt` and `bootstrap.sh`.
   - **Negative prompt:** `negative_prompt` is sent only when non-empty. The MOSS pipeline crashes on `None`.
   - **Live progress:** `_Watch` temporarily wraps `pipe.scheduler.step`, the one hook every pipeline shares (MOSS has no `callback_on_step_end`). It publishes the step count, plus a small preview at most once a second, to `_prog`; the frontend polls `GET /api/progress` and matches the request's `job` id. The preview decodes the predicted clean image (x₀ = xₜ − σ·v, or a multistep scheduler's own `model_outputs[-1]`), not the noisy xₜ, which decodes as static. Downscaled latents go through the VAE with per-family unpacking in `_decode_preview`. Video previews show the last latent frame. Any preview error only disables previews for that run. The 4-step Rapid model's mid-run previews are genuinely noisy.
   - **Image resizing:** `_pil()` centre-crops inputs to the requested size (`ImageOps.fit`). The spec's original plain resize stretched them.
-- **`frontend/`**: vanilla JS, a hash-router SPA served from `/static`. Settings live in `localStorage`, and generated outputs in the browser's IndexedDB, not on the server.
-  Uploads (library card, the Image page reference picker, the Video source picker) are downscaled in the browser to ≤1536 px JPEG and stored in the same IndexedDB library. There is no server-side upload endpoint. To syntax-check `app.js` (no node on the VM): `/mnt/models/.tools/bin/python -c "import quickjs,json;quickjs.Context().eval('new Function('+json.dumps(open('frontend/app.js').read())+')')"`.
+- **Jobs outlive the page.** `/api/image|video|extend|audio` take `background: true` and answer with a job id at once; without it they answer as before, when the render is done. `backend/turns.py` hands out the card in order. The page follows everything in `/api/jobs` (one poller, `activity.js`) and finds its own batches again after a reload.
+- **What the Library knows about a file:** `libmeta.py` (size, length, small pictures at `/api/thumb/<file>`), `marks.py` (Good/Bad in `data/marks.json`), `clipcheck.py` (faults of a finished clip, no AI). In `/api/library` a missing `faults` means never checked; an empty list means checked and nothing found. A file in a hidden stack is never named.
+- **`frontend/`**: vanilla JS and CSS, no build step, a hash router, served from `/static`. Load order matters and is in `index.html`; raise a file's `?v=` when you change it.
+  - `omt.css` is the look (loaded last), `pages.css` the pages behind the tabs, `library.css` the Library and the viewer, `show.css` the big progress panel.
+  - `ui.js` (`window.UI`): sheets, questions, messages, icons. `make.js` (`window.OMTMake`): the Make screen. `app.js`: the forms, what is sent, and Film, Activity, Prompt Lab, Captions, Settings. `library.js`: wall, viewer, review, stacks. `more.js`: the search and the switches. `priv.js`, `final.js`: hidden prompts, and the exact text before it is sent.
+  - `/old` serves `frontend_old/` when that folder exists (README, "the way back").
+  - The browser keeps settings, the film and chosen seeds in `localStorage`; pictures and clips live on the server (`out/`), uploads too (`/api/upload`).
+
+## Rules for the pages
+
+`backend/tests/test_front_end.py` and `test_privacy.py` hold most of these.
+- Every control id stays. The forms were laid out again; what is sent is read from the same fields.
+- A prompt is shown only where `OMTPriv.unlocked||!OMTPriv.hiding` is tested on the same line of code.
+- Nothing is added to a prompt that "What gets sent" does not show, and nobody's age is guessed or written into it. The underage check has no switch.
+- No `alert`, `confirm` or `prompt`: use `UI.ask`, `UI.askText`, `UI.toast`. No emoji as icons: use `UI.ic`.
+- Things to tap are 44 px, fields have 16 px type (an iPhone zooms in on less), nothing is under 13 px, everything works by keyboard, nothing moves when motion is switched off.
+- Gold marks what is live: the button that makes something, a render, what is chosen. Nothing else is gold.
 
 ## Conventions from BUILD.md
 

@@ -1243,7 +1243,7 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
    if(put($(".more",c),(stuck?`<p class="sub bad">Nothing has moved for ${Math.floor(quiet/60)} minutes. It may be stuck: the log shows the last thing it did.</p>`:"")
      +(j.prompt&&(OMTPriv.unlocked||!OMTPriv.hiding)?`<p class="sub">${esc(j.prompt.slice(0,180))}</p>`:"")+sentHtml(j)))wireSent("#rn_now");});};
  $("#rn_now").onclick=async e=>{const c=e.target.closest("[data-cancel]"),o=e.target.closest("[data-open]");
-  if(c){c.disabled=true;c.textContent="Stopping…";let r;try{r=await post("/api/jobs/"+encodeURIComponent(c.dataset.cancel)+"/cancel",{});}catch(x){r={ok:false,error:"can\u2019t reach the server"};}if(!r.ok){c.disabled=false;c.textContent="Cancel";tell("Not cancelled: "+(r.error||"the server refused it"));}return;}
+  if(c){c.disabled=true;c.textContent="Stopping…";let r;try{r=await post("/api/jobs/"+encodeURIComponent(c.dataset.cancel)+"/cancel",{});}catch(x){r={ok:false,error:"can\u2019t reach the server"};}if(!r.ok){c.disabled=false;c.textContent="Cancel";tell(OMTMake.stopLine([r]));}return;}
   if(!o)return;const m=/^film-(\w+)/.exec(o.dataset.open);if(m&&window.OMTShow)return OMTShow.open({mode:"film",runId:m[1]});const im=$("img",o);if(im)UI.peek(im.src);};
  // ---- the box ----
  const drawBox=d=>{const y=d.sys||{},g=y.gpu,ah=d.autohib||{},on=$("#ah_on");put($("#rn_srv"),`<b>On</b> for ${upFor(y.up??d.now-d.boot)}`);
@@ -1260,7 +1260,7 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
   const h=shown.map(j=>{const it=j.file&&state.library.find(i=>i.file===j.file),look=it&&(it.faults||[]).length&&!it.mark,name=jobWords(j)[1],took=j.finished?long(j.finished-(j.began||j.started)):"";
     const words=(OMTPriv.unlocked||!OMTPriv.hiding)&&!j.hidden&&j.prompt?OMTMake.words({prompt:j.prompt,model:j.model}):"";
     return`<div class="did${bad(j)?" bad":""}">${j.file?`<button type="button" class="pic" data-file="${esc(j.file)}" aria-label="Open this ${esc(name.toLowerCase())}"><img src="${small(j.file)}" alt="" loading="lazy"></button>`:`<span class="pic">${ic(j.status==="error"?"flag":bad(j)?"x":"ok")}</span>`}
-     <details data-fin="${esc(j.id)}"${ACT.open.has(j.id)?" open":""}><summary><span><b>${esc(words||name)}</b><small>${esc([ENDED[j.status]||"",words?name:"",j.hidden?"":jobModel(j.model)].filter(Boolean).join(", "))}</small></span>${look?`<i class="why">${ic("flag")}<span class="sr">Needs a look</span></i>`:""}</summary>
+     <details data-fin="${esc(j.id)}"${ACT.open.has(j.id)?" open":""}><summary><span><b data-cut>${esc(words||name)}</b><small>${esc([ENDED[j.status]||"",words?name:"",j.hidden?"":jobModel(j.model)].filter(Boolean).join(", "))}</small></span>${look?`<i class="why">${ic("flag")}<span class="sr">Needs a look</span></i>`:""}</summary>
       <p class="sub">${esc([`${UI.day(j.started*1000)}, ${tm(j.started)}`,took?`took ${took}`:"",sizeOf(j),j.seed!=null?`seed ${j.seed}${j.seed_asked!=null?` (you asked for ${j.seed_asked})`:""}`:""].filter(Boolean).join(". "))}</p>${j.error?`<p class="sub bad">${esc(UI.plain(j.error).slice(0,400))}</p>`:""}${sentHtml(j)}</details></div>`;}).join("")
    +(l.length>SOME?`<button type="button" class="chip" data-all>${ACT.all?"Show fewer":`Show all ${l.length}`}</button>`:"");
   if(put(box,h||`<p class="sub">Nothing yet.</p>`)){wireSent("#rn_recent");$$("details[data-fin]",box).forEach(e=>e.addEventListener("toggle",x=>{if(x.target===e)e.open?ACT.open.add(e.dataset.fin):ACT.open.delete(e.dataset.fin);}));}};

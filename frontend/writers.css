@@ -33,7 +33,7 @@
 .wp-head h3{margin:0 0 4px;font-size:20px}
 .wp-head code{font-size:14px}
 .wp-when{margin-top:8px}
-.wp #wp_text{min-height:260px;font:400 15px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.wp #wp_text{min-height:260px;font:400 16px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .wp-wc,.wp-state{color:var(--mut)}.wp-state.wp-dirty{color:var(--gold)}
 .wp-notes{margin-top:8px}
 .wp-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.wp-acts button{margin:0}

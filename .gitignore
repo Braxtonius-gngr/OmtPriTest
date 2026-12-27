@@ -1,6 +1,7 @@
 .venv/
 data/
 out/
+frontend_old/
 jax_train/
 jax_lora/
 photos/
