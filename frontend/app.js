@@ -61,9 +61,13 @@ const idbPut=it=>(it.kind==="image"||it.kind==="video")&&!it.local?Promise.resol
 const idbDel=id=>idbTx("readwrite",s=>s.delete(id));
 
 // ---- routing ----
-function route(){let r=location.hash.replace(/^#\/?/,"")||"image";if(!render[r])r="image";
- $$(".view").forEach(v=>v.classList.remove("on"));$("#view-"+r).classList.add("on");
- $$("nav a").forEach(a=>a.classList.toggle("active",a.dataset.r===r));render[r]();}
+// Five places. Every address a page ever had still opens the right one; a place can hold more than one old page (HOLDS).
+const PAGE={make:"make",image:"make",video:"make",library:"library",film:"film",activity:"activity",running:"activity",box:"activity",
+ more:"more",optimize:"optimize",captions:"captions",settings:"settings"};
+const HOLDS={make:["image","video"],activity:["running","box"]},UNDER={optimize:"more",captions:"more",settings:"more"};
+function route(){const r=location.hash.replace(/^#\/?/,"")||"make",p=PAGE[r]||"make",holds=p==="make"&&r!=="make"?[r==="video"?"video":"image"]:HOLDS[p]||[p];
+ $$(".page").forEach(x=>x.classList.toggle("on",x.id==="p-"+p));$$(".view").forEach(v=>v.classList.toggle("on",holds.includes(v.id.slice(5))));
+ document.body.dataset.page=p;UI.tabs({on:UNDER[p]||p});holds.forEach(k=>render[k]());}
 addEventListener("hashchange",route);
 
 const repoOf=m=>state.settings.repoOverrides[m.id]||m.repo_id;
@@ -162,11 +166,11 @@ function readImg(file){return new Promise((ok,no)=>{const u=URL.createObjectURL(
   URL.revokeObjectURL(u);ok(c.toDataURL("image/jpeg",0.92));};
  im.onerror=()=>{URL.revokeObjectURL(u);no(new Error("can't read "+file.name));};im.src=u;});}
 function uploadBtn(label="Upload images"){return `<label class="upl">${label}<input type="file" accept="image/*" multiple hidden></label>`;}
-function wireUploads(root,after){$$(".upl input",root).forEach(inp=>inp.onchange=async()=>{
- const ids=[];for(const f of inp.files){try{const b64=await readImg(f);const r=await post("/api/upload",{b64,name:f.name});
+async function uploadFiles(files){const ids=[];for(const f of files){try{const b64=await readImg(f);const r=await post("/api/upload",{b64,name:f.name});
   ids.push(r.ok?"s:"+r.file:await idbPut({kind:"image",b64,prompt:"(uploaded) "+f.name,seed:null,local:true}));}
   catch(e){alert(e.message);}}
- inp.value="";await refreshLib();after&&after(ids);});}
+ await refreshLib();return ids;}
+function wireUploads(root,after){$$(".upl input",root).forEach(inp=>inp.onchange=async()=>{const ids=await uploadFiles([...inp.files]);inp.value="";after&&after(ids);});}
 
 // ---- shared stacks: the cast lives in the server cast stack; state.castIds is its "s:<file>" view; smoked files come from the smoked stacks ----
 function applyStacks(list,notes){state.stacks=list;if(notes)state.notes=notes;
@@ -192,7 +196,7 @@ window.castToggle=async id=>{
  let r;try{r=await post(`/api/stacks/${encodeURIComponent(e.st.id)}/${has?"remove":"add"}`,{files:[f]});}catch(x){return{ok:false,error:"Lost connection ("+x.message+")"};}
  if(!r.ok)return{ok:false,error:r.error||"refused"};
  applyStacks(state.stacks.map(s=>s.id===r.stack.id?r.stack:s));return{ok:true,on:!has};};
-const castItem=id=>state.library.find(i=>i.id===id)||(state.libCapped&&String(id).startsWith("s:")?{id,kind:"image",b64:"/out/"+id.slice(2),thumb:"/api/thumb/"+encodeURIComponent(id.slice(2)),file:id.slice(2),server:true}:null);
+const castItem=id=>state.library.find(i=>i.id===id)||(state.libCapped?libItem(id):null);
 // first load after the upgrade: cast entries saved in this browser that are server files move into the cast stack (up to 4), then leave localStorage
 async function castMigrate(){await stacksFetch();
  const leg=state.legacyCast.filter(x=>String(x).startsWith("s:"));if(!leg.length||state.castHidden)return;
@@ -202,19 +206,21 @@ async function castMigrate(){await stacksFetch();
  const done=new Set([...have,...take].map(f=>"s:"+f));
  state.legacyCast=state.legacyCast.filter(x=>!done.has(x));save();}
 
-// footer: a "Recent" strip of the last 12 items; the full grid is the Library tab (library.js)
+// the newest 400 items (the reel, the pickers); older ones come with libMore(), and one picked elsewhere through libItem()
+const libRow=e=>({id:"s:"+e.file,kind:e.kind,b64:"/out/"+e.file,thumb:"/api/thumb/"+encodeURIComponent(e.file),prompt:e.prompt||"",model:e.model||null,seed:e.seed,ts:(e.t||0)*1000,file:e.file,server:true,
+ w:e.w,h:e.h,s:e.s,mark:e.mark||null,faults:e.faults||null});
+const LIB_OLD=new Map();   // items outside the newest 400 that a page is working with
+function libItem(id){id=lid(id);const it=state.library.find(i=>i.id===id)||LIB_OLD.get(id);if(it)return it;
+ if(!String(id).startsWith("s:"))return null;const f=String(id).slice(2),x={id,kind:/\.(mp4|webm|mov)$/i.test(f)?"video":"image",b64:"/out/"+f,thumb:"/api/thumb/"+encodeURIComponent(f),prompt:"",model:null,seed:null,ts:0,file:f,server:true};
+ LIB_OLD.set(id,x);return x;}
+async function libMore(){const n=state.library.filter(i=>i.server).length,r=await(await fetch(`/api/library?limit=400&offset=${n}`,{cache:"no-store"})).json();
+ const have=new Set(state.library.map(i=>i.id)),add=(r.items||[]).map(libRow).filter(i=>!have.has(i.id));state.library=state.library.concat(add).sort((a,b)=>b.ts-a.ts);state.libCapped=n+add.length<(r.total||0)&&add.length>0;return add.length;}
 async function refreshLib(){
  const sp=stacksFetch();
- let srv=[];try{srv=(await(await fetch("/api/library?limit=400",{cache:"no-store"})).json()).items.map(e=>({id:"s:"+e.file,kind:e.kind,b64:"/out/"+e.file,
-  thumb:e.kind==="image"?"/api/thumb/"+encodeURIComponent(e.file):null,prompt:e.prompt||"",model:e.model||null,seed:e.seed,ts:(e.t||0)*1000,file:e.file,server:true}));}catch(e){}
+ let srv=[];try{const j=await(await fetch("/api/library?limit=400",{cache:"no-store"})).json();srv=j.items.map(libRow);state.counts=j.counts||null;state.libOff=false;}catch(e){state.libOff=true;srv=state.library.filter(i=>i.server);}
  const loc=(await idbAll()).map(x=>({...x,local:true}));
  await sp;state.libCapped=srv.length>=400;state.library=srv.concat(loc).sort((a,b)=>b.ts-a.ts);
- const rec=state.library.slice(0,12);
- $("#library").innerHTML=`<div class="rc"><div class="rc-head"><span class="rc-t">Recent</span><a class="rc-all" href="#/library">Open library →</a></div>
-  <div class="rc-row">${rec.map((it,i)=>`<button type="button" class="rc-i${state.smoked.has(it.file)?" smk":""}" data-rc="${i}" aria-label="Open recent ${it.kind==="video"?"clip":"picture"} ${i+1}">${it.kind==="video"
-   ?`<video src="${it.b64}#t=0.1" muted preload="metadata" playsinline></video><span class="rc-v" aria-hidden="true">▶</span>`
-   :`<img src="${it.thumb||it.b64}" loading="lazy" alt="">`}</button>`).join("")||'<span class="hint">Nothing yet.</span>'}</div></div>`;
- $$("#library [data-rc]").forEach(b=>b.onclick=()=>window.openViewer&&openViewer(state.library,+b.dataset.rc,{from:b}));}
+ if(state.counts)UI.tabs({look:state.counts.look||0});document.dispatchEvent(new CustomEvent("omt:library"));}
 window.libAct=async(id0,a)=>{const id=lid(id0),it=state.library.find(x=>x.id===id);
  if(a==="del"){if(String(id).startsWith("s:")){if(!confirm("Move this to the server trash (out/trash)? It disappears from every device."))return{ok:false,cancelled:true};
    const r=await post("/api/library/delete",{file:String(id).slice(2)});if(!r.ok)return{ok:false,error:r.error||"delete failed"};}
@@ -1281,10 +1287,10 @@ render.running=()=>{
  _runL=e=>tick(e.detail);_runE=e=>{if(e.detail.fails>=1)tick(null);};addEventListener("omt:jobs",_runL);addEventListener("omt:jobs-error",_runE);
  if(window.omtJobs&&window.omtJobs.running&&window.omtJobs.sys)tick(window.omtJobs);if(window.omtJobsKick)omtJobsKick(0);
 };
-// nav dot: green while a job runs, red if the server stops answering (light poll every 5s)
-addEventListener("omt:jobs",e=>{const el=$("#run_dot");if(!el)return;const n=e.detail.running.length;
-  el.textContent=n?" ●":"";el.style.color="#4ade80";el.title=n?`${n} job(s) running`:"";});
-addEventListener("omt:jobs-error",()=>{const el=$("#run_dot");if(!el)return;el.textContent=" ●";el.style.color="#f87171";el.title="server not reachable";});
+// the Activity tab: the ring turns with the job on the card, the badge counts what waits behind it
+const waitingJob=j=>/^queued/i.test(j.phase||"");
+addEventListener("omt:jobs",e=>{const run=e.detail.running.filter(j=>!/^(direct|write|rewrite|evolve|order|describe|fable|meld-write)$/.test(j.kind));UI.tabs({job:run.find(j=>!waitingJob(j))||null,waiting:run.filter(waitingJob).length});});
+addEventListener("omt:jobs-error",()=>UI.tabs({job:null,waiting:0}));
 
 // ---- boot ----
 (async()=>{load();try{state.models=await(await fetch("/api/models",{cache:"no-store"})).json();}catch(e){state.models=[];}
