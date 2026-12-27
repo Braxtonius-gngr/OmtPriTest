@@ -49,7 +49,7 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
  // or null when its list no longer goes back to that moment. now: this phone's clock, which may differ from the server's
  const arrived=(b,d,lib,now)=>{const l=d.recent||[],on=new Set([...(d.running||[]),...l].map(j=>j.id)),at=b.t/1000+d.now-now/1000;
   return l.length<40||l.some(j=>j.started<at)?b.jobs.filter(id=>on.has(id)||lib.some(i=>i.job===id)):null;};
- const cutLine=(n,of,clip)=>n<of?`${n} of ${of} pictures did not reach the server.`:`Your ${of>1?of+" pictures":clip?"clip":"picture"} did not reach the server. Try again.`;
+ const cutLine=(n,of,clip,old)=>n<of?`${n} of ${old?"your earlier ":""}${of} pictures did not reach the server.`:`Your ${old?"earlier ":""}${of>1?of+" pictures":clip?"clip":"picture"} did not reach the server.${old?"":" Try again."}`;   // old: you made another since
 /* end sums */
 
  // short names for the models this box can have: [name, what it is good for, shown first]. Anything else keeps its own label.
@@ -226,7 +226,7 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
  // ---- handing a batch in: batch() before the first job, add() for each, sent() when the last one is in ----
  // going: until the server has answered. A page that is closed before that finds out later what arrived (check)
  const handing=new Set();
- function batch(id,m,o){SENT.forEach(b=>{delete b.going;});SENT.push({id,mode:m,jobs:[],t:Date.now(),going:1,...o});saveS();handing.add(id);S.hold=id;S.jump=null;
+ function batch(id,m,o){SENT.push({id,mode:m,jobs:[],t:Date.now(),going:1,...o});saveS();handing.add(id);S.hold=id;S.jump=null;
   if(S.g||jobsOn().length){S.jump=S.g?null:id;S.queued=id;}else{S.g={id,mode:m,kind:m==="clip"?"video":"image",lead:null,ar:o.w/o.h,cells:Array.from({length:o.n||1},()=>({id:null,state:"wait",file:null}))};S.cur="dev";S.key="";reel("smooth");}
   return id;}
  const add=(id,job)=>{const b=SENT.find(b=>b.id===id);if(b&&!b.jobs.includes(job)){b.jobs.push(job);saveS();}};
@@ -234,8 +234,8 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
  function sent(id,lost){handing.delete(id);const b=SENT.find(b=>b.id===id);if(!b||lost)return;delete b.going;b.n=b.jobs.length;if(!b.n)SENT=SENT.filter(x=>x!==b);saveS();
   if(!b.n){if(S.hold===id)S.hold=null;if(S.g&&S.g.id===id){S.g=null;S.key="";reel("auto");}return;}   // nothing was accepted
   if(S.queued===id){S.queued=null;const n=jobsOn().length;UI.toast(`Queued${n?` after ${plural(n,"job")}`:""}.`,{action:"See",run:()=>{location.hash="#/activity";}});}}
- function check(){if(!S.d||!S.up)return;for(const b of SENT.filter(b=>b.going&&!handing.has(b.id)&&S.at-b.t>8000)){const got=arrived(b,S.d,state.library,S.at),of=b.n;if(got)b.jobs=got;sent(b.id);
-  if(got&&got.length<of){const t=cutLine(of-got.length,of,b.mode==="clip");say(b.mode,t,1);UI.toast(t,{ms:9000});}}}
+ function check(){if(!S.d||!S.up)return;for(const b of SENT.filter(b=>b.going&&!handing.has(b.id)&&S.at-b.t>8000)){const got=arrived(b,S.d,state.library,S.at),of=b.n,old=b!==SENT[SENT.length-1];if(got)b.jobs=got;sent(b.id);
+  if(got&&got.length<of){const t=cutLine(of-got.length,of,b.mode==="clip",old);say(b.mode,t,1);UI.toast(t,{ms:9000});}}}
 
  // ---- what a tap does ----
  const ACT={

@@ -259,8 +259,11 @@ const libItem=id=>{id=lid(id);return state.library.find(i=>i.id===id)||LIB_KEPT.
 const libKeep=it=>{if(it&&it.id!=null)LIB_KEPT.set(it.id,{...it,b64:it.b64||it.src});return it;};
 // an item from its name alone, until the server has said more
 const libGuess=f=>({id:"s:"+f,kind:/\.(mp4|webm|mov)$/i.test(f)?"video":"image",b64:"/out/"+f,thumb:"/api/thumb/"+encodeURIComponent(f),prompt:"",model:null,seed:null,ts:0,file:f,server:true});
-async function libNamed(files){const out=[];for(let i=0;i<files.length;i+=50)
- out.push(...(await(await fetch("/api/library?limit=50&files="+encodeURIComponent(files.slice(i,i+50).join("|")),{cache:"no-store"})).json()).items.map(libRow));return out;}
+// a mark made after the question went out is newer than the answer (a slow line), so it stays
+const markedAt=new Map();let markNo=0;document.addEventListener("omt:marked",e=>{for(const f of e.detail.files)markedAt.set(f,[++markNo,e.detail.mark||null]);});
+async function libNamed(files){const out=[],asked=markNo;for(let i=0;i<files.length;i+=50)
+ out.push(...(await(await fetch("/api/library?limit=50&files="+encodeURIComponent(files.slice(i,i+50).join("|")),{cache:"no-store"})).json()).items.map(libRow));
+ for(const i of out){const m=markedAt.get(i.file);if(m&&m[0]>asked)i.mark=m[1];}return out;}
 async function libMore(){const n=state.library.filter(i=>i.server).length,r=await(await fetch(`/api/library?limit=400&offset=${n}`,{cache:"no-store"})).json();
  const have=new Set(state.library.map(i=>i.id)),add=(r.items||[]).map(libRow).filter(i=>!have.has(i.id));state.library=state.library.concat(add).sort((a,b)=>b.ts-a.ts);state.libCapped=n+add.length<(r.total||0)&&add.length>0;return add.length;}
 let libAsked=0,libShown=0;
@@ -362,9 +365,10 @@ function wirePicture(){
   bad("");btn.disabled=true;OMTMake.batch(bk,"picture",{w:base.width,h:base.height,n:list.length,sec:OMTMake.secs({model:d.id,w:base.width,h:base.height,steps:base.steps})});
   await sendBatch("picture",()=>list.map(seed=>({...base,seed})),mini);btn.disabled=false;safeShow(()=>OMTShow.endBatch(bk));};}
 // presets saved in the Prompt Lab: their words are lent to the box, so while prompts are hidden they go in unread. The dialog there offers the first
-// words as the name: such a preset goes by its day then, and a name of your own stays
+// words as the name: a name that starts like the prompt, or has three or more of its words in a row, is the day then, and one of your own stays
 function savedPresets(){const sel=$("#im_saved"),ta=$("#im_prompt");let ps=[];try{ps=JSON.parse(localStorage.getItem("omt_presets")||"[]");}catch(e){}
- const name=(p,i)=>!OMTPriv.hiding||!p.prompt||p.name!==p.prompt.slice(0,40).trim()?String(p.name):p.t?`${UI.day(p.t)}, ${new Date(p.t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}`:`Preset ${i+1}`;
+ const bare=t=>String(t||"").trim().replace(/\s+/g," ").toLowerCase(),tells=(n,w)=>w.startsWith(n)||n.split(" ").length>2&&w.includes(n);
+ const name=(p,i)=>!OMTPriv.hiding||!p.prompt||!tells(bare(p.name),bare(p.prompt))?String(p.name):p.t?`${UI.day(p.t)}, ${new Date(p.t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}`:`Preset ${i+1}`;
  sel.hidden=!ps.length;sel.innerHTML=`<option value="">Saved presets</option>`+ps.map((p,i)=>`<option value="${i}">${UI.esc(name(p,i))}</option>`).join("");
  sel.onchange=()=>{const i=+sel.value,p=sel.value!==""&&ps[i],said="Preset from the Prompt Lab, sent as it was made";sel.value="";if(!p)return;OMTPriv.clearRef(ta);
   if(p.prompt_ref){ta.value="";OMTPriv.setRef(ta,p.prompt_ref,said,"Preset: "+name(p,i));}else{ta.value=p.prompt||"";OMTPriv.lend(ta,said,"Preset: "+name(p,i));}ta.dispatchEvent(new Event("input",{bubbles:true}));};}
@@ -610,6 +614,8 @@ const GOING=new Map();   // beat key -> {line, on}
 const goOn=root=>GOING.forEach((g,k)=>{const s=root.querySelector(`.shot[data-b="${k}"]`),to=s&&s.querySelector(".fb");if(!to)return;
  if(to!==g.line){const box=g.line.nextElementSibling;g.line.id=to.id;to.replaceWith(g.line);if(box&&box.classList.contains("live"))g.line.after(box);}
  if(g.on)s.querySelectorAll("[data-act]").forEach(b=>{if(b.dataset.act!=="del")b.disabled=true;});});
+// what a beat's line says; a fault is read out
+const lineSay=(e,t,bad)=>{e.textContent=t||"";e.classList.toggle("bad",!!bad);if(bad)e.setAttribute("role","alert");else e.removeAttribute("role");};
 /* end beats */
 let ROUTES=null;
 async function loadRoutes(){if(!ROUTES){try{ROUTES=await(await fetch("/api/routes")).json();}catch(e){ROUTES={routes:{},clip_max:{},frame_rule:{},has_sound:[]};}}return ROUTES;}
@@ -704,7 +710,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
  const bar=()=>{const b=$(".fbar"),n=state.shots.length,k=state.shots.filter(x=>x.video).length;$(".fnew",b).hidden=!!n||!!F.activeRunId;$(".frow",b).hidden=!n||!!F.activeRunId;if(!n)return;
    $("#fm_movie .lens").innerHTML=UI.small(n,k);$("#fm_line").textContent=movieLine(state.shots,...times());$("#fm_first").hidden=!state.shots.some(x=>!x.image&&!x.video);};
  const beatHead=(x,i)=>`Beat ${i+1}${x.title?`: ${esc(x.title)}`:""}${+x.trim>0?` <small>Uses the first ${+x.trim} s of the clip</small>`:""}`;
- const beatSay=(i,t,bad)=>{const e=$("#fm_busy"+i);if(!e)return;e.textContent=t||"";e.classList.toggle("bad",!!bad);if(bad)e.setAttribute("role","alert");else e.removeAttribute("role");};
+ const beatSay=(i,t,bad)=>{const e=$("#fm_busy"+i);if(e)lineSay(e,t,bad);};
  const srvRef=v=>v&&String(v).includes("/out/")?"/out/"+String(v).split("/out/")[1]:null;   // stills saved only on this device are rendered again
  const small=(v,big)=>{const f=srvRef(v);return f?`/api/thumb/${encodeURIComponent(f.slice(5))}${big?"?big=1":""}`:v||"";},smk=v=>{const f=srvRef(v);return f&&state.smoked.has(f.slice(5))?" smk":"";};
  const clipOf=x=>{const f=srvRef(x.video);return f&&state.library.find(i=>i.file===f.slice(5))||null;};
@@ -883,7 +889,8 @@ render.film=async part=>{await refreshLib();await loadRoutes();
      const r=await genVideo(vb,busy,"Making the clip",false);x.video=r.video;x.sent={...(x.sent||{})};if(vb.prompt_ref)delete x.sent.vid;else x.sent.vid=vb.prompt;await idbPut({kind:"video",b64:r.video,prompt:x.motion,seed:r.seed});}
    GOING.delete(x._k);over().fresh();return true;}
   catch(e){const mine=e.message==="stopped";   // you cancelled it: said once, and not as a fault
-   if(mine)GOING.delete(x._k);else GOING.set(x._k,{line:busy,on:false});over();beatSay(state.shots.indexOf(x),mine?"Cancelled":e.message,!mine);return false;}};
+   if(mine)GOING.delete(x._k);else{lineSay(busy,e.message,true);GOING.set(x._k,{line:busy,on:false});}   // (its own line says so: the beat may have been removed meanwhile, and come back with Undo)
+   over();if(mine)beatSay(state.shots.indexOf(x),"Cancelled");return false;}};
  const runAll=async act=>{const list=state.shots.map((x,i)=>i).filter(i=>act==="img"?!state.shots[i].image:(state.shots[i].image&&!state.shots[i].video));let force=false;
   if(!list.length){const w=act==="img"?"still":"clip";
    if(!await UI.ask({title:`Every beat has a ${w}`,text:`Make all of them again? The ${w}s you have stay in the Library.`,yes:"Make them again",no:"Keep them"}))return;force=true;}

@@ -74,6 +74,21 @@ def test_the_first_picture_refused_ends_the_batch(omt):
     assert r["ok"] is False and r["jobs"][0]["ok"] is False and r["jobs"][0]["error"].startswith("seed: ") and omt.job("ref-4") is None
 
 
+def test_expired_words_in_a_batch_are_answered_like_in_one_picture(omt):
+    """410 is what tells the page to take the reference out of the box; one picture alone gets it too."""
+    gone = {**PIC, "prompt": "", "prompt_ref": "pr_0123456789abcdef"}; assert omt.post("/api/image", {**gone, "background": True})[0] == 410
+    status, r = omt.post("/api/batch", {"shared": gone, "each": [{"job": "exp-1"}, {"job": "exp-2"}]})
+    assert status == 410 and r["ok"] is False and [j["ok"] for j in r["jobs"]] == [False] and "expired" in r["jobs"][0]["error"] and omt.job("exp-1") is None
+
+
+def test_a_batch_never_breaks_half_way(omt):
+    """Something in the request nobody can make sense of: what was accepted before it is still told."""
+    for n, odd in enumerate(({"sheet": [{}]}, {"sheet": [["a"]]})):
+        status, r = omt.post("/api/batch", {"shared": PIC, "each": [{"job": f"odd-{n}"}, {"job": f"odd-{n}b", **odd}, {"job": f"odd-{n}c"}]})
+        assert status == 200 and r["ok"] is False and [j["ok"] for j in r["jobs"]] == [True, False] and r["jobs"][1]["error"], (odd, status, r)
+        assert omt.done(f"odd-{n}")["status"] == "done" and omt.job(f"odd-{n}c") is None
+
+
 def test_a_batch_can_follow_its_own_first_picture(omt):
     """Angles: a later picture follows the first one of the same batch, and the last one lays the sheet, also when an id was taken already."""
     omt.image(job="taken-1", background=True); omt.done("taken-1")

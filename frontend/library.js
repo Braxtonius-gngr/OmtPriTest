@@ -378,7 +378,7 @@ window.libItems=async()=>{const out=[],seen=new Set();let off=0,total=1;
  return out.concat(await localItems()).sort((a,b)=>b.ts-a.ts);};
 
 // ================= Library tab =================
-const LB={filter:"all",q:"",gen:0,items:[],ids:new Set(),local:[],off:0,total:null,done:false,loading:false,err:"",tiles:new Map(),view:[]};
+const LB={filter:"all",q:"",gen:0,items:[],ids:new Set(),local:[],off:0,total:null,done:false,loading:false,err:"",doubt:false,tiles:new Map(),view:[]};
 const pageSize=()=>window.LIB_PAGE||100;   // LIB_PAGE only exists to test paging on a small library
 const FILTERS=[["all","All"],["image","Pictures"],["video","Clips"],["look","Needs a look"],["good","Good"],["bad","Bad"],["stacks","Stacks"]];
 const FITS={all:()=>true,image:i=>i.kind==="image",video:i=>i.kind==="video",look:i=>!!(i.faults&&i.faults.length&&!i.mark),good:i=>i.mark==="good",bad:i=>i.mark==="bad",stacks:()=>false};
@@ -422,15 +422,18 @@ function draw(){const g=lbq(".lb-grid"),note=lbq(".lb-stacks"),empty=lbq(".lb-em
  empty.hidden=cards||LB.view.length>0||!(page||LB.done)||!!LB.err;empty.textContent=q?`Nothing matches "${LB.q.trim()}".${open?" Try one word from the prompt.":" Prompts are hidden, so only files, models and stacks are searched."}`:page?"This stack is empty. Stack actions has a way to add things from the library.":NOTHING[LB.filter]||"";
  const n=LB.filter==="look"&&!q?LB.total??LB.view.length:0;begin.hidden=!n||TG.on;if(n)begin.innerHTML=`<p>The check found a fault in ${plural(n,"clip")}. Your marks also show how often it is right.</p><button type="button" class="big" data-lb="review">Go through ${n===1?"it":"them"}</button>`;
  if(cards)drawStacks();drawPage();paintLook();foot();paintTags();paintSmoke();if(V.el&&V.wall)grow();}
+// the list may change while you scroll (another device, a PIN): fewer items than before means that it moved up, so the page before is read again too,
+// and that what left may still be on the wall. Its total agrees with the counts by now, so it is kept in mind for wallSync (doubt)
 async function more(){if(LB.loading||LB.done||LB.filter==="stacks")return;const gen=LB.gen;LB.loading=true;if(!LB.off)draw();else foot();
- try{const p=await libPage(LB.off,pageSize(),WANT[LB.filter]||"");if(gen!==LB.gen)return;
+ try{const page=()=>libPage(LB.off,pageSize(),WANT[LB.filter]||"");let p=await page();if(gen!==LB.gen)return;const less=LB.total==null?0:LB.total-p.total;
+  if(less>0){LB.doubt=true;LB.off=Math.max(0,LB.off-less);p=await page();if(gen!==LB.gen)return;}
   LB.total=p.total;LB.off+=p.items.length;LB.err="";
   for(const it of p.items)if(!LB.ids.has(it.id)){LB.ids.add(it.id);LB.items.push(it);}
   if(!p.items.length||LB.off>=p.total)LB.done=true;}
  catch(e){if(gen===LB.gen){LB.err=e.message;LB.done=true;}}
  finally{if(gen===LB.gen)LB.loading=false;}
  if(gen!==LB.gen)return;draw();if(LB.late&&!TG.on){LB.late=false;refreshLib();}if(!LB.done&&near())setTimeout(more,0);}
-const fresh0=()=>{LB.gen++;Object.assign(LB,{items:[],ids:new Set(),off:0,total:null,done:false,loading:false,err:""});};   // start the list again; the tiles are kept
+const fresh0=()=>{LB.gen++;Object.assign(LB,{items:[],ids:new Set(),off:0,total:null,done:false,loading:false,err:"",doubt:false});};   // start the list again; the tiles are kept
 function removeItem(id){const had=LB.items.some(x=>x.id===id)||LB.local.some(x=>x.id===id);if(!had)return;
  if(LB.items.some(x=>x.id===id))LB.off=Math.max(0,LB.off-1);   // the server list shifted up by one
  LB.items=LB.items.filter(x=>x.id!==id);LB.local=LB.local.filter(x=>x.id!==id);LB.tiles.delete(id);
@@ -453,8 +456,8 @@ async function wallSync(){if(!lbq(".lb-grid")||curRoute()!=="library"||!LB.off&&
  if(add.length&&!TG.on&&scrollY<300&&(LB.done||LB.off)){add.forEach(i=>LB.ids.add(i.id));LB.items.unshift(...add);LB.off+=add.length;if(LB.total!=null)LB.total+=add.length;apart=0;redo=true;}
  if(!state.libOff&&!TG.on){redo=takeOff(i=>i.ts>state.libFrom&&!by.has(i.id)||!FITS[LB.filter](i))||redo;
   const all=(state.counts||{})[LB.filter],old=LB.items.filter(i=>i.ts<=state.libFrom&&!by.has(i.id));
-  if(old.length&&all!=null&&LB.total!=null&&LB.total+apart!==all){const gen=LB.gen;let l=null;try{l=await libNamed(old.map(i=>i.file));}catch(e){}
-   if(gen!==LB.gen)return;if(l){const has=new Map(l.map(i=>[i.id,i]));old.forEach(i=>same(i,has.get(i.id)));redo=takeOff(i=>old.includes(i)&&(!has.has(i.id)||!FITS[LB.filter](i)))||redo;LB.total=all-apart;}}}
+  if(old.length&&all!=null&&LB.total!=null&&(LB.doubt||LB.total+apart!==all)){const gen=LB.gen;let l=null;try{l=await libNamed(old.map(i=>i.file));}catch(e){}
+   if(gen!==LB.gen)return;if(l){const has=new Map(l.map(i=>[i.id,i]));old.forEach(i=>same(i,has.get(i.id)));redo=takeOff(i=>old.includes(i)&&(!has.has(i.id)||!FITS[LB.filter](i)))||redo;LB.total=all-apart;LB.doubt=false;}}}
  if(redo)draw();}
 /* end wall */
 document.addEventListener("omt:library",wallSync);
@@ -826,7 +829,8 @@ function stackItems(st){return(st.items||[]).map(f=>{
 // opened, where marks may have changed since; otherwise only what has not been asked for yet
 const wanted=new Set();
 async function fillStack(all){const id=ST.open;if(all)wanted.clear();const ask=ST.items.filter(i=>i.file&&!wanted.has(i.file)&&(all||!SEEN.has(i.file))&&!state.library.some(x=>x.file===i.file)).map(i=>i.file);if(!ask.length)return;
- ask.forEach(f=>wanted.add(f));let l;try{l=await libNamed(ask);}catch(e){return;}
+ ask.forEach(f=>wanted.add(f));let l;try{l=await libNamed(ask);}
+ catch(e){ask.forEach(f=>wanted.delete(f));setTimeout(()=>ST.open===id&&lbq(".lb-grid")&&fillStack(all),4000);return;}   // no answer: once more in a moment
  l.forEach(i=>SEEN.set(i.file,{...i,src:i.b64,t:i.ts/1000}));const st=curStack();if(!st||ST.open!==id)return;ST.items=stackItems(st);draw();}
 /* end stack items */
 // the blank-tile colour: the stack's own, or one derived from its id
@@ -1190,14 +1194,15 @@ function card(){const d=RV.d,it=RV.list[RV.i],n=RV.list.length;if(!d)return;if(R
  st.onpointerup=st.onpointercancel=e=>{if(x0===null)return;x0=null;v.style.transform="";hot("");if(e.type==="pointercancel")return;if(Math.abs(dx)>70)decide(dx>0?"good":"bad");else if(Math.abs(dx)<8)press(v,"play");};
  d.querySelector(".judge .bad").focus({preventScroll:true});}
 // the next clip comes at once, the mark goes out beside it; a second tap within a moment was meant for the clip before
-function decide(k){const it=RV.list[RV.i];if(!it||Date.now()-RV.at<350)return;it.mark=k;RV.i++;card();
- setMarks([it],k).then(r=>{if(!r.ok){it.mark=null;UI.toast(r.error||"That mark was not saved.");}document.dispatchEvent(new CustomEvent("omt:marked",{detail:{files:[it.file],mark:it.mark}}));refreshLib();});}
-function undo(){if(!RV.i)return;const it=RV.list[--RV.i],was=it.mark;it.mark=null;card();
- setMarks([it],null).then(r=>{if(!r.ok&&r.error){it.mark=was;UI.toast(r.error);}document.dispatchEvent(new CustomEvent("omt:marked",{detail:{files:[it.file],mark:it.mark}}));refreshLib();});}
+function decide(k){const it=RV.list[RV.i];if(!it||Date.now()-RV.at<350)return;it.mark=k;RV.i++;card();judge(it,k);}
+function undo(){if(!RV.i)return;const it=RV.list[--RV.i];it.mark=null;card();judge(it,null);}
+// it.kept: the mark the server has. When the last tap on a clip is answered, that is its mark, whatever was tapped and did not arrive
+function judge(it,k){setMarks([it],k).then(r=>{if(r.ok)it.kept=k;else if(r.error)UI.toast(r.error);if(!marking.has(it.file))it.mark=it.kept||null;
+ document.dispatchEvent(new CustomEvent("omt:marked",{detail:{files:[it.file],mark:it.mark||null}}));refreshLib();});}
 
 const seekWord=()=>(OMTPriv.unlocked||!OMTPriv.hiding)?"Search your library":"Search models, stacks";
 render.library=async part=>{const v=$("#view-library"),gen=++LB.gen;
- Object.assign(LB,{items:[],ids:new Set(),local:[],off:0,total:null,done:false,loading:false,err:"",tiles:new Map(),view:[]});
+ Object.assign(LB,{items:[],ids:new Set(),local:[],off:0,total:null,done:false,loading:false,err:"",doubt:false,tiles:new Map(),view:[]});
  const pend=ST.pending;ST.pending=null;ST.open=null;ST.pick=false;ST.items=[];if(pend)LB.filter="stacks";else if(FILTERS.some(([k])=>k===part))LB.filter=part;else if(tagged.size)LB.filter="all";   // arriving with something picked in the viewer: show the wall
  v.innerHTML=`<header class="top lb-top"><h1 class="sr">Library</h1><label class="find">${ic("search")}<input class="lb-search" type="search" placeholder="${seekWord()}" aria-label="${seekWord()}" value="${esc(LB.q)}" enterkeyhint="search"></label>
    <label class="upl rnd" title="Upload pictures">${ic("up")}<span class="sr">Upload pictures</span><input type="file" accept="image/*" multiple></label><button type="button" class="txt lb-tagit" data-act="tagit" aria-pressed="false">Select</button></header>

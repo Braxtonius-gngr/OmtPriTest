@@ -387,7 +387,8 @@ function build(){if(V.root)return;
   if(V.moreOn&&!t.closest(".sh-slot,.sh-more,.sh-pop"))setMore(false);
   if(V.flagsOn&&!t.closest(".sh-flags,.sh-pill")){V.flagsOn=false;drawFlags();}
   if(bp.classList.contains("open")&&!t.closest(".sh-bp")&&!bp.classList.contains("pin")){bp.classList.remove("open");wide();}},true);
- let rz=null;addEventListener("resize",()=>{if(!V.open)return;hidePop();if(V.moreOn)setMore(false);clearTimeout(rz);rz=setTimeout(()=>{V.sigs={};if(V.model)render(V.model,V.ui);},120);});
+ let rz=null,across=innerWidth;addEventListener("resize",()=>{if(innerWidth!==across){across=innerWidth;V.seen=null;}   // turned, minimised or not: the list looks for the chosen row again
+  if(!V.open)return;hidePop();if(V.moreOn)setMore(false);clearTimeout(rz);rz=setTimeout(()=>{V.sigs={};if(V.model)render(V.model,V.ui);},120);});
  document.addEventListener("focusin",e=>{const t0=e.target;
   if(V.open&&!V.root.contains(t0)&&!(t0&&t0.closest&&t0.closest('[aria-modal="true"]'))){const t=Q(".sh-ttl");if(t)t.focus({preventScroll:true});}});}
 

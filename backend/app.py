@@ -1430,19 +1430,24 @@ class BatchReq(BaseModel):
 @app.post("/api/batch")
 def image_batch(r: BatchReq, request: Request):
     """A whole batch of pictures in one request, so a page that closes right after the tap can't cut it short. Each gets its place
-    in line, in this order; the first one refused ends it, and its answer says why. A picture may name an earlier one of the batch
-    by the id the page gave it ("job:<id>", sheet), also when that id was taken and the job got another."""
-    out, real = [], {}
+    in line, in this order; the first one refused ends it, and its answer says why (410, as for one picture: its words have expired on the
+    server). A picture may name an earlier one of the batch by the id the page gave it ("job:<id>", sheet), also when that id was taken and
+    the job got another."""
+    out, real, code = [], {}, 200
     for e in r.each:
         try: q = ImgReq(**{**r.shared, **e, "background": True})
         except ValueError as x: out.append({"ok": False, "error": "; ".join(f"{'.'.join(map(str, f['loc']))}: {f['msg']}" for f in x.errors())}); break
-        mine = q.job; q.sheet = [real.get(i, i) for i in q.sheet]
-        q.reference_images = ["job:" + real.get(s[4:], s[4:]) if isinstance(s, str) and s.startswith("job:") else s for s in q.reference_images]
-        a = image(q, Request({**request.scope}))   # (its own copy: a render notes in it which stack it may go into)
-        out.append(a if isinstance(a, dict) else json.loads(a.body))
+        mine = q.job
+        try:
+            q.sheet = [real.get(i, i) for i in q.sheet]
+            q.reference_images = ["job:" + real.get(s[4:], s[4:]) if isinstance(s, str) and s.startswith("job:") else s for s in q.reference_images]
+            a = image(q, Request({**request.scope}))   # (its own copy: a render notes in it which stack it may go into)
+        except Exception as x: a = _err(x, prog=False)   # nobody can make sense of it: those before it are in line, so their ids are told
+        out.append(a if isinstance(a, dict) else json.loads(a.body)); code = getattr(a, "status_code", 200)
         if not out[-1].get("ok"): break
         real[mine] = out[-1]["job"]
-    return {"ok": len(out) == len(r.each) and all(a.get("ok") for a in out), "jobs": out}
+    said = {"ok": len(out) == len(r.each) and all(a.get("ok") for a in out), "jobs": out}
+    return JSONResponse(said, status_code=410) if code == 410 else said
 
 class ExtendReq(BaseModel):
     image: str                       # "/out/<file>" or a data URL

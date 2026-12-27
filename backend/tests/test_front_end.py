@@ -209,6 +209,24 @@ def test_what_never_reached_the_server():
     assert line(1, 1, True) == "Your clip did not reach the server. Try again." and line(1, 4, False) == "1 of 4 pictures did not reach the server." and line(3, 4, False) == "3 of 4 pictures did not reach the server."
 
 
+def _batches(script):
+    """Make's own list of what was handed in (batch, sent, check). S.d: what the server's list of jobs says"""
+    js = read("make.js"); sums = js[js.index("/* sums */"):js.index("/* end sums */")]
+    return _run(sums + """;let SENT=[],clock=1e6;const Date={now:()=>clock},saveS=()=>{},handing=new Set(),S={up:true,d:{now:1000,running:[],recent:[{id:'old',started:1}]},at:0},told=[],say=(m,t)=>told.push([m,t]),state={library:[]},UI={toast(){}},jobsOn=()=>S.d.running,reel=()=>{},plural=(n,w)=>n+' '+w;
+const hand=(id,m,...jobs)=>{batch(id,m,{w:1,h:1,n:jobs.length});SENT.find(b=>b.id===id).jobs.push(...jobs);},on=ms=>{clock+=ms;S.d.now+=ms/1000;S.at=clock;check();},there=(...l)=>S.d.running.push(...l.map(id=>({id})));
+""" + "".join(_fn(js, n) + ";" for n in ("batch", "sent", "check")) + "(async()=>{const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()")
+
+
+def test_a_lost_batch_is_told_even_when_another_was_made_since():
+    """The page was closed, or the line went, before the server had the batch. You open it again and tap Make at once: you are still told about the first one."""
+    old = "SENT=[{id:'b1',mode:'picture',jobs:['a','b','c','d'],n:4,t:clock-9000,going:1}];"
+    assert _batches(old + "hand('b2','picture','e');there('e');sent('b2');on(9000);return[told,SENT.map(b=>b.id)]") == [[["picture", "Your earlier 4 pictures did not reach the server."]], ["b2"]]
+    assert _batches(old + "hand('b2','picture','e');there('a','e');sent('b2');on(9000);return[told,SENT.map(b=>b.jobs)]") == [[["picture", "3 of your earlier 4 pictures did not reach the server."]], [["a"], ["e"]]]
+    assert _batches("hand('b1','clip','a');sent('b1',true);clock+=3000;hand('b2','clip','b');there('b');sent('b2');on(9000);return told") == [["clip", "Your earlier clip did not reach the server."]]
+    assert _batches(old + "on(0);on(9000);return told") == [["picture", "Your 4 pictures did not reach the server. Try again."]]      # none since: said once, and what to do
+    assert _batches("hand('b1','picture','a');there('a');sent('b1');hand('b2','picture','b');there('b');sent('b2');on(9000);return told") == []
+
+
 def test_clip_sizes():
     """A clip in the shape of its picture, at the model's own number of pixels; sizes every model's own sums divide by."""
     z = lambda ar, how, w=1024, h=576: _node(f"clipSize({{width:{w},height:{h}}},{ar},{json.dumps(how)})")
@@ -336,6 +354,18 @@ def test_what_is_being_made_stays_when_the_beats_are_drawn_again():
     assert run("GOING.delete('b');p=page('a','b');goOn(p);return[line(p,'b'),off(p,'b')]") == [["fm_busy1", "", ""], ""]
 
 
+def test_a_still_that_failed_says_so_when_its_beat_comes_back():
+    """Removed while its still was being made, brought back with Undo after that failed: the line says what went wrong, not "Making the still"."""
+    if not shutil.which("node"): pytest.skip("needs node")
+    js = read("app.js"); block = js[js.index("/* beats */"):js.index("/* end beats */")]; run = js[js.index("const runBeat=async("):js.index(" const runAll=async")]; say = next(l for l in js.splitlines() if l.startswith(" const beatSay="))
+    got = _run(DOM + block + """;E.prototype.setAttribute=E.prototype.removeAttribute=()=>{};const nop=()=>{},tick=()=>new Promise(r=>setTimeout(r,5));let p,fail,undo;const state={shots:[{_k:'a',prompt:'x'},{_k:'b',prompt:'y'}],settings:{}},F={},window={},all=e=>[e,...e.kids.flatMap(all)];
+const drawShots=()=>{p=page(...state.shots.map(x=>x._k));all(p).forEach(e=>{if(e.classList)e.classList.toggle=nop;e.setAttribute=e.removeAttribute=nop;});goOn(p);},shotsEl={querySelector:q=>p.querySelector(q)},$=q=>all(p).find(e=>e.id&&'#'+e.id===q)||null;
+window.FILM_API={drawShots,fresh:nop};const fmSyncRefs=nop,save=nop,titled=nop,UI={toast:(t,o)=>{undo=o.run}},iSel=0,selModel=()=>({id:'m'}),stillBody=()=>({prompt:'x',model_id:'m'}),stk=()=>({}),refLabel=async()=>({}),fmPf=()=>({}),cast=()=>[],genImage=(b,l)=>{l.textContent='Making the still';return new Promise((_,no)=>fail=no);};
+""" + say + ";" + run + """;(async()=>{const say=async e=>{drawShots();const r=runBeat(0,'img');await tick();await runBeat(0,'del');fail(new Error(e));await r;undo();return[line(p,'a').slice(0,2),off(p,'a')];};
+console.log(JSON.stringify([await say('The card ran out of memory.'),await say('stopped')]));})()""")
+    assert got == [[["fm_busy0", "The card ran out of memory."], ""], [["fm_busy0", ""], ""]]      # cancelled: nothing to say
+
+
 def test_each_beat_says_what_it_is():
     s = lambda x, it=None: _film(f"beatState({json.dumps(x)},{json.dumps(it)})")
     assert s({}) == ["none", "Not started"] and s({"image": "/out/a.png"}) == ["still", "Still ready"] and s({"image": "a", "video": "/out/a.mp4"}) == ["clip", "Clip ready"]
@@ -427,6 +457,10 @@ def test_the_chosen_beat_is_in_view():
     s = "const box=(t,h)=>({getBoundingClientRect:()=>({top:t,bottom:t+h})}),list=(at,h=200)=>({...box(100,h),clientHeight:h,scrollTop:at});const t=(l,r)=>{const ok=keepSeen(l,r);return[ok,l.scrollTop];};"
     assert _run(fn + s + "console.log(JSON.stringify([t(list(0),box(150,44)),t(list(0),box(400,44)),t(list(300),box(20,44)),t(list(0,0),box(0,0)),t(list(10),undefined)]))") == [[True, 0], [True, 144], [True, 220], [False, 0], [False, 10]]
     assert "keepSeen(list,list.children[V.sel])" in js
+    # the phone is turned: the rows lie elsewhere now, so it looks for the chosen one again. A bar of the browser that comes or goes only changes the height
+    a = js.index('let rz=null,'); line = js[a:js.index("},120);});", a) + 10]; assert "V.open" in line
+    got = _run("let innerWidth=390,on;const drawn=[],V={open:true,model:1,ui:0,sel:8,seen:8,sigs:{},moreOn:false},hidePop=()=>{},clearTimeout=()=>{},setTimeout=f=>f(),render=()=>{drawn.push(V.seen);V.seen=V.sel;},addEventListener=(k,f)=>{on=f;};" + line + ";on();innerWidth=844;on();on();innerWidth=390;on();V.open=false;innerWidth=844;on();console.log(JSON.stringify([drawn,V.seen]))")
+    assert got == [[8, None, 8, None], None]      # also while it is minimised
 
 
 # ---- Activity ----
@@ -484,9 +518,9 @@ def test_how_long_the_machine_is_on():
 
 
 # ---- presets saved in the Prompt Lab ----
-def _presets(script):
+def _presets(script, ps=None):
     """the page's own savedPresets() and priv.js, with three presets: one saved with its words under the name the dialog offers, one with a name of your own, one held on the server"""
-    ps = [{"name": "a man on the pier at dawn with his old d", "prompt": "a man on the pier at dawn with his old dog, mist", "t": 7}, {"name": "My fox", "prompt": "a fox in the snow"}, {"name": "Prompt Lab", "prompt": "", "prompt_ref": "pr_1111111111111111"}]
+    ps = ps or [{"name": "a man on the pier at dawn with his old d", "prompt": "a man on the pier at dawn with his old dog, mist", "t": 7}, {"name": "My fox", "prompt": "a fox in the snow"}, {"name": "Prompt Lab", "prompt": "", "prompt_ref": "pr_1111111111111111"}]
     return _priv(_fn(read("app.js"), "savedPresets") + ";const ps=" + json.dumps(ps) + """,ta=box(''),sel={value:'',names(){return[...this.innerHTML.matchAll(/>([^<]+)</g)].map(m=>m[1]).slice(1)}},$=q=>q==='#im_saved'?sel:ta;
 globalThis.localStorage.getItem=k=>k==='omt_presets'?JSON.stringify(ps):null;globalThis.Event=globalThis.Event||class{};globalThis.UI={esc:t=>t,day:t=>'Day '+t};const choose=async i=>{sel.value=String(i);sel.onchange();await tick();};
 const lock=async()=>{P.unlocked=false;P.minutes_left=0;await OMTPriv.refresh();await tick();};savedPresets();""" + script)
@@ -506,6 +540,20 @@ def test_the_name_of_a_preset_does_not_give_its_words_away():
     assert names[0] == ["a man on the pier at dawn with his old d", "My fox", "Prompt Lab"] and names[1][1:] == names[0][1:] and names[1][0].startswith("Day 7") and "pier" not in names[1][0]
     assert _presets("await lock();savedPresets();await choose(0);return ta._a.placeholder").startswith("Preset: Day 7")
     assert re.search(r'addEventListener\("omt:priv",\(\)=>\{if\(\$\("#im_saved"\)\)savedPresets\(\);', read("app.js"))      # the list is made again when you lock or unlock
+    # an earlier build kept the space at the end; the cut-off last word is often deleted by hand; a few words from the middle say as much. One word is a name of your own
+    p = "A fisherman waits on the quay at dawn, by the old boats, blue light"; own = lambda *l: [{"name": n, "prompt": p, "t": 7} for n in l]
+    names = _presets("await lock();savedPresets();return sel.names()", own("A fisherman waits on the quay at dawn, by ", "A fisherman waits on the quay", "a Fisherman  waits", "waits on the quay at dawn", "boats", "My quay"))
+    assert [n.startswith("Day 7") for n in names] == [True, True, True, True, False, False], names
+
+
+def test_the_preset_chosen_last_is_the_one_in_the_box():
+    """Prompts are hidden and the line is slow: the words of one preset are still on their way to the server when another is chosen, Clear is pressed, or something is typed."""
+    slow = "await lock();let go;gate=new Promise(r=>go=r);sel.value='1';sel.onchange();const end=async()=>{gate=null;go();await tick();return[ta.value,OMTPriv.field(ta).prompt_ref||null,ta._a.placeholder]};"
+    assert _presets(slow + "sel.value='2';sel.onchange();return end()") == ["", "pr_1111111111111111", "Preset: Prompt Lab"]
+    assert _presets(slow + "gate=null;await choose(0);return end()")[2].startswith("Preset: Day 7")
+    assert _presets(slow + "OMTPriv.clearRef(ta);return end()") == ["", None, "What do you want to see?"]
+    assert _presets(slow + "ta.value='my own words';return end()") == ["my own words", None, "What do you want to see?"]
+    assert _presets(slow + "return end()") == ["", "pr_0123456789abcdef", "Preset: My fox"]      # nothing in between: it arrives
 
 
 def test_text_you_can_read_everywhere():
@@ -626,7 +674,7 @@ def _run(code):
 def _lib(script):
     """run app.js's own library list (between its two comments) against a pretend server: db is what it has, hid what it keeps from this page"""
     js = read("app.js"); block = js[js.index("/* library */"):js.index("/* end library */")]
-    return _run("""const state={library:[],castIds:[],counts:null},UI={tabs(){}},lid=v=>/^\\d+$/.test(String(v))?+v:v,asked=[],document={dispatchEvent(){}};class CustomEvent{};
+    return _run("""const state={library:[],castIds:[],counts:null},UI={tabs(){}},lid=v=>/^\\d+$/.test(String(v))?+v:v,asked=[],heard={},document={dispatchEvent(){},addEventListener(k,f){heard[k]=f}},marked=(files,mark)=>heard["omt:marked"]&&heard["omt:marked"]({detail:{files,mark}});class CustomEvent{};
 let db=[],hid=new Set(),off=false,own=async()=>[],gates=[],rev="r1";const stacksFetch=async()=>{},idbAll=()=>own();
 const fetch=async u=>{asked.push(u);if(off)throw new TypeError("offline");const q=new URL(u,"http://x").searchParams,w=q.get("files"),o=+q.get("offset")||0,l=db.filter(e=>!hid.has(e.file)&&(!w||w.split("|").includes(e.file)));
  const items=l.slice(o,o+(+q.get("limit")||300)),total=l.length;if(gates.length)await gates.shift();const lib=rev;return{ok:true,json:async()=>({total,items,counts:{look:0},lib})};};
@@ -672,8 +720,8 @@ def test_a_lost_store_is_opened_again():
 def _priv(script):
     """the page's own priv.js with a pretend server: P is what /api/debug/state answers"""
     return _run("""const bus=new EventTarget();globalThis.window=globalThis;globalThis.localStorage={getItem:()=>null,setItem(){}};globalThis.addEventListener=bus.addEventListener.bind(bus);globalThis.dispatchEvent=bus.dispatchEvent.bind(bus);
-const tagEl=()=>({setAttribute(){},remove(){}}),sent=[],P={ok:true,has_pin:true,unlocked:true,hide_prompts:true,minutes_left:20};globalThis.document={addEventListener(){},visibilityState:"hidden",createElement:tagEl};
-globalThis.fetch=async(u,o)=>{if(!u.includes("debug/state"))sent.push([u,JSON.parse(o.body)]);return{status:200,ok:true,json:async()=>u.includes("debug/state")?P:{ok:true,prompt_ref:"pr_0123456789abcdef"}};};
+let gate=null;const tagEl=()=>({setAttribute(){},remove(){}}),sent=[],P={ok:true,has_pin:true,unlocked:true,hide_prompts:true,minutes_left:20};globalThis.document={addEventListener(){},visibilityState:"hidden",createElement:tagEl};
+globalThis.fetch=async(u,o)=>{if(!u.includes("debug/state")){sent.push([u,JSON.parse(o.body)]);if(gate)await gate;}return{status:200,ok:true,json:async()=>u.includes("debug/state")?P:{ok:true,prompt_ref:"pr_0123456789abcdef"}};};
 const box=v=>({value:v,dataset:{},isConnected:true,_a:{placeholder:"What do you want to see?"},getAttribute(k){return this._a[k]},setAttribute(k,x){this._a[k]=x},closest:()=>null,after(){},dispatchEvent(){}}),tick=()=>new Promise(r=>setTimeout(r,5));
 """ + read("priv.js") + ";(async()=>{await OMTPriv.refresh();const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()")
 
@@ -752,7 +800,25 @@ def test_undo_before_the_answer_is_the_last_word():
     assert first == [["a.mp4", "bad"], ["b.mp4", "good"]] and after == first + [["a.mp4", None]] and m is None      # another clip does not wait for it
     assert _marks(s + "const a=[setMarks([it],'bad'),setMarks([it],null),setMarks([it],'bad')];await wait();go();await Promise.all(a);return[l().map(x=>x[1]),it.mark]") == [["bad", None, "bad"], "bad"]
     assert _marks(s + "reply=new TypeError('x');const a=setMarks([it],'bad');await wait();const b=setMarks([it],null);go();await a;reply={ok:true};const r=await b;return[r.ok,l().length,it.mark]") == [True, 2, None]      # it goes out also when the first one did not arrive
-    undo = _fn(read("library.js"), "undo"); assert "r.error" in undo or "r.ok" in undo      # an Undo that was not saved says so
+
+
+def _review(script):
+    """the review's own Bad, Good and Undo, with the page's mark-making and a pretend server. heard: what every list is told"""
+    js = read("library.js"); block = js[js.index("/* marks */"):js.index("/* end marks */")] + "".join(_fn(js, n) for n in ("judge", "decide", "undo") if f"function {n}(" in js)
+    return _run("""const sent=[],told=[],heard=[];let replies=[],gate=null;const post=async(u,b)=>{sent.push(b.mark);const r=replies.shift()||{ok:true};if(gate)await gate;if(r==='lost')throw new TypeError('x');return r;};
+const it={file:'a.mp4',server:true,mark:null},RV={i:0,list:[it],at:0},card=()=>{RV.at=0},UI={toast:t=>told.push(t)},refreshLib=()=>{},document={dispatchEvent:e=>heard.push(e.detail.mark)};class CustomEvent{constructor(k,o){this.detail=o.detail}}const wait=()=>new Promise(r=>setTimeout(r,5));
+""" + block + ";(async()=>{const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()")
+
+
+def test_a_mark_that_was_never_saved_is_not_remembered_by_undo():
+    """Bad and Undo while the line is gone: neither arrived, so the clip still needs a look. What the server has counts, not what was tapped."""
+    go = "let go;gate=new Promise(r=>go=r);const end=async()=>{go();await wait();await wait();return[it.mark||null,heard.includes('bad'),heard.at(-1)||null,told.length>0]};"
+    assert _review(go + "replies=['lost','lost'];decide('bad');undo();return end()") == [None, False, None, True]
+    assert _review(go + "replies=[{ok:true},'lost'];decide('bad');undo();return end()") == ["bad", True, "bad", True]      # Bad was saved and Undo was not: the clip is bad, and that is said
+    assert _review(go + "decide('bad');undo();return end()")[::2] == [None, None]
+    assert _review(go + "replies=['lost','lost','lost'];decide('bad');undo();decide('good');return end()")[::2] == [None, None]
+    assert _review(go + "decide('bad');undo();decide('good');return end()")[::2] == ["good", "good"]
+    assert _review("replies=['lost'];decide('bad');await wait();return[it.mark||null,told.length]") == [None, 1]
 
 
 def _wall(script):
@@ -780,6 +846,26 @@ def test_older_pictures_are_asked_for_by_name():
     assert _wall(s % 6) == ["abcd", None, 4, 6, []]      # the counts add up: nothing is asked
 
 
+def test_what_was_deleted_while_you_scroll_leaves_too():
+    """Then the next page of the wall comes from a list that has changed already: its total agrees with the counts, and it has moved up, so one picture would never show."""
+    js = read("library.js"); more = js[js.index("async function more()"):js.index("const fresh0=")]
+    s = """let srv='abcdefghi'.split('').map((c,n)=>it(c,90-n));const WANT={},pageSize=()=>3,foot=()=>{},near=()=>false,refreshLib=()=>{},libPage=async(off,n)=>({items:srv.slice(off,off+n),total:srv.length});
+""" + more + """;Object.assign(LB,{total:null,done:false});await more();await more();const see=()=>LB.items.map(i=>i.id).sort().join('');have=f=>srv.filter(i=>f.includes(i.file));
+const elsewhere=async(...gone)=>{srv=srv.filter(i=>!gone.includes(i.id));await more();const before=see();now([],1e9);state.counts={all:srv.length};await wallSync();return[before,see(),LB.total,asked.length]};"""
+    assert _wall(s + "return elsewhere('b')") == ["abcdefghi", "acdefghi", 8, 1]
+    assert _wall(s + "return elsewhere('b','c','d')") == ["abcdefghi", "aefghi", 6, 1]
+    assert _wall(s + "const l=await elsewhere('b');now([],1e9);await wallSync();return[l[1],asked.length]") == ["acdefghi", 1]      # settled: it is not asked again and again
+    assert _wall(s + "return elsewhere()") == ["abcdefghi", "abcdefghi", 9, 0]
+    assert _wall(s + "have=()=>{throw new TypeError('offline')};await elsewhere('b');have=f=>srv.filter(i=>f.includes(i.file));await wallSync();return[see(),asked.length]") == ["acdefghi", 2]      # no answer is no news
+
+
+def test_a_mark_is_newer_than_an_answer_that_was_asked_for_before_it():
+    """Items are asked for by name when a stack opens. On a slow line you mark one before the answer is here: the older answer must not take the mark away."""
+    s = "db=pics(3);let go;gates.push(new Promise(r=>go=r));const q=libNamed(['p0.png','p1.png','p2.png']);marked(['p1.png'],'good');go();const l=await q;"
+    assert _lib(s + "return l.map(i=>i.mark)") == [None, "good", None]
+    assert _lib(s + "db[1].mark='bad';return(await libNamed(['p1.png'])).map(i=>i.mark)") == ["bad"]      # asked for after it: the server knows best
+
+
 def test_the_page_asks_again_when_the_library_changed():
     """The number that comes with /api/jobs is another one than the list was read at: one answer is waited out (what this page did itself is read again at once), then the list is asked for."""
     s = "state.libRev='a';const t=[];for(const [v,at] of %s)t.push(libNews(v,at));return t"
@@ -796,7 +882,7 @@ def _stack(script):
     """run the stack page's own list (between its two comments in library.js)"""
     js = read("library.js"); block = js[js.index("/* stack items */"):js.index("/* end stack items */")]
     return _run("""const drawn=[],asked=[];let have=f=>f.map(n=>row(n)),stack={id:"s1",items:[]};const row=(file,o={})=>({id:"s:"+file,file,kind:/mp4$/.test(file)?"video":"image",b64:"/out/"+file,ts:5000,mark:"good",s:4.2,server:true,...o});
-const state={library:[],notes:{}},noteItem=f=>String(f).startsWith("note:"),SEEN=new Map(),ST={open:"s1",items:[]},curStack=()=>ST.open===stack.id?stack:null,draw=()=>drawn.push(ST.items.map(i=>i.mark||"-").join("")),libMap=e=>({...e,id:"s:"+e.file,ts:0,mark:null,server:true}),libNamed=async f=>{asked.push(f);return have(f);};
+const later=[],setTimeout=(f,ms)=>later.push(f),lbq=()=>({}),state={library:[],notes:{}},noteItem=f=>String(f).startsWith("note:"),SEEN=new Map(),ST={open:"s1",items:[]},curStack=()=>ST.open===stack.id?stack:null,draw=()=>drawn.push(ST.items.map(i=>i.mark||"-").join("")),libMap=e=>({...e,id:"s:"+e.file,ts:0,mark:null,server:true}),libNamed=async f=>{asked.push(f);return have(f);};
 """ + block + ";(async()=>{const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()")
 
 
@@ -808,6 +894,10 @@ def test_old_items_in_a_stack_show_their_marks():
     assert _stack(s + "have=f=>f.map(n=>row(n,{mark:'bad'}));await fillStack(true);return[ST.items[1].mark,asked.length]") == ["bad", 2]      # opened again: marks may have changed on another device
     assert _stack("stack.items=['old.mp4'];ST.items=stackItems(stack);const p=fillStack(true);ST.open=null;ST.items=[];await p;return[ST.items.length,drawn.length]") == [0, 0]      # left before the answer
     assert _stack("stack.items=['old.mp4'];ST.items=stackItems(stack);have=()=>{throw new TypeError('offline');};await fillStack(true);return[ST.items.length,drawn.length]") == [1, 0]
+    # no answer: they are asked for again a little later, as long as the stack is open
+    lost = "stack.items=['old.mp4'];ST.items=stackItems(stack);have=()=>{throw new TypeError('offline');};await fillStack(true);have=f=>f.map(n=>row(n));const again=async()=>{for(const f of later.splice(0))await f();};"
+    assert _stack(lost + "await again();return[ST.items[0].mark||null,asked.length,later.length]") == ["good", 2, 0]
+    assert _stack(lost + "ST.open=null;ST.items=[];await again();return asked.length") == 1
 
 
 def test_a_mark_made_elsewhere_moves_it_off_a_filtered_wall():
