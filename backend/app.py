@@ -11,7 +11,7 @@ from .models import resolve_video_lora, video_lora_saves, video_lora_default, VL
 from . import comfy_h3, stacks, filmrun, castlock, checks, splitter
 from .mediautil import trim_s as _trim_s
 from . import mediautil as _mu
-from . import again
+from . import again, turns
 from . import ownwords as _own
 from . import extend as _ext
 
@@ -26,7 +26,12 @@ OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "out"); os.makedirs(OUT_
 FRONT_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend")
 MODEL_BY_ID = {m["id"]: m for m in MODELS}
 _cache = {}; _ip_done = set(); _cn_done = set()
-_gpu = threading.Lock()  # one GPU job at a time: one model + one generation on the single 48 GB card
+# One GPU job at a time, first come first served (turns.py). While a job waits, the line asks whether it is still wanted:
+# a cancelled one leaves at once. again.LAST.id is the job this thread opened last, so every endpoint that waits is covered.
+def _here(): return getattr(again.LAST, "id", None)
+def _still_wanted():
+    if _is_cancelled(_here()): raise _Cancelled("cancelled by you before it started")
+_gpu = turns.Turns(still=_still_wanted)
 
 def _dtype(s): return {"fp16":torch.float16,"bf16":torch.bfloat16,"fp32":torch.float32}[s]
 def _device(s): return torch.device(s) if (torch.cuda.is_available() or s!="cuda") else "cpu"
@@ -562,6 +567,7 @@ def _tracked(kind):
                 except Exception: pass
             try:
                 res = fn(*a, **k)
+            except _Cancelled as e: res = _err(e, prog=False)   # it left the line for the card; the job on the card keeps its own progress
             except Exception as e:
                 _job_close(jid, False, f"{type(e).__name__}: {e}"); raise
             body = res
@@ -1506,7 +1512,7 @@ def _pan2_slot():
     while True:
         for lk, url, card in ((_GPU1, "http://127.0.0.1:8188", "1"), (_gpu, "http://127.0.0.1:8189", "0")):
             if lk.acquire(blocking=False): return lk, url, card
-        time.sleep(0.5)
+        time.sleep(0.5); _still_wanted()
 _VID_STAMP = [0, threading.Lock()]
 def _vid_stamp():
     """The second a clip's file name carries, never the same twice: two clips started together must not share a file."""
