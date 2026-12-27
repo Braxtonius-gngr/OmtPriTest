@@ -68,7 +68,7 @@ def test_omt_css_is_last():
 
 
 def test_no_small_type():
-    css = re.sub(r"/\*.*?\*/", "", read("omt.css"), flags=re.S)
+    css = re.sub(r"/\*.*?\*/", "", read("omt.css") + read("library.css"), flags=re.S)
     small = [m.group(0) for m in re.finditer(r"font(?:-size)?:[^;}]*?(\d+(?:\.\d+)?)px", css) if float(m.group(1)) < 13]
     assert not small, small
 
@@ -150,3 +150,39 @@ def test_fault_words():
     js = read("library.js"); m = re.search(r"const FAULTS=\{(.*?)\};", js, re.S); assert m, "library.js has one table of fault words"
     words = dict(re.findall(r'(\w+):"([^"]+)"', m.group(1))); assert set(words) == set(clipcheck.KINDS)
     assert all(len(w) > 9 and w[0].isupper() for w in words.values())
+
+
+# ---- Library ----
+def _marks(script):
+    """run the page's own mark-making (between its two comments in library.js) against a pretend server"""
+    if not shutil.which("node"): pytest.skip("needs node")
+    js = read("library.js"); block = js[js.index("/* marks */"):js.index("/* end marks */")]
+    r = subprocess.run(["node", "-e", "const sent=[];let reply={ok:true},gate=null;const post=async(u,b)=>{sent.push([u,b]);if(gate)await gate;if(reply instanceof Error)throw reply;return reply;};"
+                        + block + ";(async()=>{const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()"], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_marks_are_posted_once_per_tap():
+    """One tap, one request, however many are picked; a second tap while the first is on its way sends nothing."""
+    three = "const its=['a.mp4','b.mp4','c.png'].map(f=>({file:f,server:true,mark:null}));"
+    assert _marks(three + "const r=await setMarks(its,'good');return[r.ok,sent,its.map(i=>i.mark)]") == [True, [["/api/marks", {"files": ["a.mp4", "b.mp4", "c.png"], "mark": "good"}]], ["good"] * 3]
+    assert _marks(three + "let go;gate=new Promise(r=>go=r);const a=setMarks([its[0]],'bad'),b=setMarks([its[0]],'bad');go();return[(await a).ok,(await b).ok,sent.length]") == [True, False, 1]
+    # what the server refuses, or never hears, is not shown as marked; an item saved only on this device is not sent
+    assert _marks(three + "reply={ok:false,error:'no such file'};const r=await setMarks(its,'good');return[r.ok,r.error,its.map(i=>i.mark)]") == [False, "no such file", [None] * 3]
+    assert _marks(three + "reply=new TypeError('x');const r=await setMarks(its,'good');return[r.ok,!!r.error,its[0].mark]") == [False, True, None]
+    assert _marks("const l=[{file:'a.mp4',server:true},{id:7,b64:'data:'}];const r=await setMarks(l,'bad');return[r.ok,sent.map(x=>x[1].files)]") == [True, [["a.mp4"]]]
+    for name in ("make.js", "library.js"): assert read(name).count("/api/marks") == (name == "library.js"), "one place sends marks"
+
+
+def test_the_wall_shows_clips_as_small_pictures():
+    """64 clips on a page meant 64 video players: a wall of small pictures instead, the clip itself only where it is opened."""
+    js = read("library.js"); i = js.index("function tileFor("); tile = js[i:js.index("\nfunction ", i + 10)]
+    assert "<video" not in tile and "thumb" in tile
+
+
+def test_every_library_action_is_still_there():
+    """what the viewer, the select bar and a stack could do before"""
+    js = read("library.js")
+    for a in ("tag", "remix", "extend", "recursify", "fester", "describe", "send-image", "send-film", "delete", "prev", "next", "info", "close"): assert f'a==="{a}"' in js, "viewer: " + a
+    for a in ("join", "delete", "stack", "cast", "describe", "fable", "meld", "frankenstein", "stir", "recursify", "fester", "unstack", "cover"): assert re.search(rf'act:"{a}"|"{a}"', js), "select: " + a
+    for a in ("back", "rename", "cover", "nocover", "adjust", "lock", "hide", "smoke", "color", "rip", "lockall", "drop", "arrange", "addnote", "create"): assert re.search(rf'data-sa="{a}"|\["{a}",', js), "stack: " + a

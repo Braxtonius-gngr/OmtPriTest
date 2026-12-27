@@ -1,7 +1,7 @@
 // OMT library: the full-screen viewer (window.openViewer / closeViewer) and the Library tab (render.library).
 // Loaded after app.js and uses its globals: $, $$, state, render, route, post, save, lid, libAct, idbAll, uploadBtn, wireUploads.
 (()=>{
-const esc=t=>String(t??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+const {esc,ic,plural}=UI,PRE="/api/thumb/";
 const RM=matchMedia("(prefers-reduced-motion: reduce)");
 const SNAP=250,EASE="cubic-bezier(.22,1,.36,1)",GAP=24;   // swipe snap: 250 ms, soft curve, no overshoot
 const fileOf=src=>{const s=String(src||""),k=s.indexOf("/out/");if(k<0)return null;const f=s.slice(k+5).split(/[?#]/)[0];
@@ -12,30 +12,47 @@ const stackNames=it=>it&&it.file?(state.stacks||[]).filter(s=>!s.locked_out&&(s.
 // what the quick check (backend/clipcheck.py) finds in a clip, in words. OMTFault(["cut",2.08]) -> "Jumps to another scene at 2.1 s"
 const FAULTS={cut:"Jumps to another scene",freeze:"The picture freezes",flash:"A flash of light",black:"Goes black for a moment",pop:"Something pops in or out",unreadable:"The file can't be played"};
 window.OMTFault=([k,t]=[])=>(FAULTS[k]||"Something looks wrong")+(k==="unreadable"||t==null?"":` at ${(+t).toFixed(1)} s`);
+/* marks */
+// good, bad, or neither (null) for items on the server: one request for all of them, and none for one that is on its way already
+const marking=new Set();
+async function setMarks(items,mark){const l=items.filter(i=>i&&i.file&&i.server&&!marking.has(i.file)),files=l.map(i=>i.file);if(!files.length)return{ok:false,error:""};
+ files.forEach(f=>marking.add(f));let r;
+ try{r=await post("/api/marks",{files,mark:mark||null});}catch(e){r={ok:false,error:"Can't reach the server. The mark was not saved."};}finally{files.forEach(f=>marking.delete(f));}
+ if(r&&r.ok)l.forEach(i=>{i.mark=mark||null;});return r||{ok:false,error:"The mark was not saved."};}
+/* end marks */
+// every list that holds these files hears about it (the wall, the reel, the count on the Library tab)
+async function mark(items,k){const r=await setMarks(items,k),f=new Set(items.map(i=>i&&i.file));
+ if(r.ok){for(const i of state.library)if(f.has(i.file))i.mark=k||null;document.dispatchEvent(new CustomEvent("omt:marked",{detail:{files:[...f],mark:k||null}}));refreshLib();}
+ else if(r.error)UI.toast(r.error);return r.ok;}
+window.OMTMark=mark;
+// what the check found in a clip and the two ways to answer it, or the answer with a way back. jump: the finding is a button that goes there
+window.OMTVerdict=(it,{fresh,jump}={})=>{if(!it||!it.server)return"";const id=esc(it.id),f=it.faults||[],b=(k,i,t)=>`<button type="button" class="gb ${k}" data-do="mark" data-id="${id}" data-k="${k}">${ic(i)}${t}</button>`;
+ if(it.mark)return`<span class="t">Marked ${it.mark==="good"?"good":"bad"}</span><button type="button" class="txt" data-do="mark" data-id="${id}" data-k="">Undo</button>`;
+ const t=f.length?ic("flag")+esc(OMTFault(f[0]))+(f.length>1?`, and ${f.length-1} more`:""):it.faults?"No cuts, freezes or flashes found":fresh?"Checking it for faults…":"Not checked for faults";
+ return(jump&&f.length?`<button type="button" class="why" data-act="fault">${t}</button>`:`<span class="why">${t}</span>`)+`<span class="judges">${b("bad","x","Bad")}${b("good","ok","Good")}</span>`;};
 function goTo(name){const cur=curRoute();if(cur===name||(name==="image"&&!render[cur]))route();else location.hash=name==="image"?"#/":"#/"+name;}
 
 // one list item -> what the viewer needs. Accepts {src} or library items ({b64,thumb,prompt,seed,ts,file,kind,id}).
 function norm(it){it=it||{};const src=it.src||it.b64||"",file=it.file||fileOf(src);
  const id=it.id!=null?it.id:(file?"s:"+file:null);
  const lib=id!=null&&state.library.find(x=>String(x.id)===String(id))||{};
- const kind=it.kind||lib.kind||(/\.(mp4|webm|mov)([?#]|$)/i.test(src)?"video":"image");
+ const kind=it.kind||lib.kind||(/\.(mp4|webm|mov)([?#]|$)/i.test(src)?"video":"image"),from=k=>it[k]??lib[k];
  const when=it.ts||(it.t?it.t*1000:0)||lib.ts||null;
- return{...it,src,kind,file,id,prompt:it.prompt||lib.prompt||"",model:it.model||lib.model||null,seed:it.seed??lib.seed??null,when};}
+ return{...it,src,kind,file,id,prompt:it.prompt||lib.prompt||"",model:it.model||lib.model||null,seed:it.seed??lib.seed??null,when,
+  w:from("w"),h:from("h"),s:from("s"),mark:lib.id!=null?lib.mark||null:it.mark||null,faults:from("faults")??null,server:!!(it.server||lib.server)};}
 
 // ================= viewer =================
-const V={el:null,list:[],i:0,chrome:true,zoom:1,px:0,py:0,slides:new Map(),info:false,stacks:null};
-const BTN=[["tag","🏷","Tag",1],["stack","＋","Add to stack",0],["remix","✎","Remix",1],["extend","⇔","Extend",1],["recursify","↻","Recursify",1],
- ["fester","◐","Fester",1],["describe","✍","Describe",1],["send-image","→","To Image",1],["send-film","🎬","To Film",1],
- ["download","⬇","Download",1],["delete","🗑","Delete",1]];
+const V={el:null,list:[],i:0,chrome:true,zoom:1,px:0,py:0,slides:new Map(),sound:false,line:null};
 const wc=on=>{if(V.track)V.track.style.willChange=on?"transform":"";};   // will-change only while the track is moving
+const curVideo=()=>curSlide()?.querySelector("video")||null;
 const curSlide=()=>V.slides.get(V.i),curMedia=()=>curSlide()?.querySelector(".vw-media");
 const pauseIn=root=>root&&root.querySelectorAll("video").forEach(v=>{try{v.pause();}catch(e){}});
 
-function mkSlide(k){const it=V.list[k],s=document.createElement("div");s.className="vw-slide"+(it.kind==="video"?" vw-vid":"");
- if(it.kind==="video"){const v=document.createElement("video");v.className="vw-media";v.src=it.src;v.controls=true;v.loop=true;
-  v.muted=true;v.playsInline=true;v.preload="metadata";s.append(v);}
+function mkSlide(k){const it=V.list[k],s=document.createElement("div");s.className="vw-slide"+(it.kind==="video"?" vw-vid":"");if(it.w&&it.h)s.style.setProperty("--ar",(it.w/it.h).toFixed(4));
+ if(it.kind==="video"){const v=document.createElement("video");v.className="vw-media";v.src=it.src;v.loop=true;
+  v.muted=!V.sound;v.playsInline=true;v.preload="metadata";if(it.file)v.poster=PRE+encodeURIComponent(it.file);v.addEventListener("loadedmetadata",()=>{if(v.videoHeight)s.style.setProperty("--ar",(v.videoWidth/v.videoHeight).toFixed(4));});["play","pause"].forEach(k=>v.addEventListener(k,()=>{s.classList.toggle("paused",k==="pause");V.el&&V.line&&V.line.paint();}));s.append(v);}
  else{const im=document.createElement("img");im.className="vw-media";im.alt=(OMTPriv.unlocked||!OMTPriv.hiding)?(it.prompt||"").slice(0,140):"";im.draggable=false;s.append(im);
-  im.addEventListener("load",()=>{if(!im.style.width&&im.naturalHeight)im.style.width=`min(100%, ${(im.naturalWidth/im.naturalHeight*100).toFixed(3)}vh)`;});   // fit to screen, also small pictures
+  im.addEventListener("load",()=>{if(im.naturalHeight)s.style.setProperty("--ar",(im.naturalWidth/im.naturalHeight).toFixed(4));});   // fills the screen, also a small picture
   if(it.thumb&&it.thumb!==it.src){im.src=it.thumb;const full=new Image();full.onload=()=>{im.src=it.src;};full.src=it.src;}   // thumbnail until the full picture arrives
   else im.src=it.src;}
  return s;}
@@ -47,42 +64,60 @@ function layout(){const want=new Set([V.i-1,V.i,V.i+1].filter(k=>k>=0&&k<V.list.
   s.classList.toggle("cur",k===V.i);s.setAttribute("aria-hidden",k===V.i?"false":"true");
   if(k!==V.i){pauseIn(s);const m=s.querySelector(".vw-media");if(m)m.style.transform="";}}
  V.zoom=1;V.px=V.py=0;V.el.classList.remove("zoomed");
- const v=curSlide()?.querySelector("video");if(v){const p=v.play();if(p&&p.catch)p.catch(()=>{});}
+ const v=curVideo();if(v){v.muted=!V.sound;v.play().catch(()=>{});}
  updateUI();}
+// opened from the wall, the viewer runs on: what the wall has loaded since goes behind the last one
+function grow(){const n=V.list.length,had=new Set(V.list.map(x=>x.id)),last=V.list[n-1].when||0,add=LB.view.filter(x=>!x.note&&x.ts<=last&&!had.has(x.id)).map(norm).filter(x=>x.src);
+ if(!add.length)return;V.list.push(...add);if(V.i===n-1&&!V.busy)layout();else updateUI();}
 function rebuild(){for(const s of V.slides.values()){pauseIn(s);s.remove();}V.slides.clear();layout();}
 
-function updateUI(){const it=V.list[V.i],n=V.list.length,q=s=>V.el.querySelector(s);
- q(".vw-pos").textContent=`${V.i+1} / ${n}`;
+// the line under a clip: play or pause, where it is now, a mark where the check found something, sound
+const clipLine=it=>`<div class="tl"><button type="button" data-act="play" aria-label="Pause">${ic("pause")}</button><span class="tl-r"><input type="range" min="0" max="1000" value="0" aria-label="Move through the clip">${it.s?(it.faults||[]).filter(f=>f[1]!=null).map(f=>`<i style="--at:${Math.min(1,f[1]/it.s).toFixed(4)}"></i>`).join(""):""}</span><button type="button" data-act="mute" aria-label="Sound">${ic("mute")}</button></div>`;
+// keeps it right while the clip runs. get() gives the <video>; the buttons are pressed through press()
+function follow(root,get){const r=root.querySelector(".tl input"),[a,b]=root.querySelectorAll(".tl>button");let raf=0,hold=false;
+ const paint=()=>{const v=get();if(!v)return;const p=v.paused;if(a.dataset.on!==String(p)){a.dataset.on=p;a.innerHTML=ic(p?"play":"pause");a.setAttribute("aria-label",p?"Play":"Pause");}
+  if(b.dataset.on!==String(v.muted)){b.dataset.on=v.muted;b.innerHTML=ic(v.muted?"mute":"sound");b.setAttribute("aria-pressed",String(!v.muted));}};
+ const run=()=>{if(!r.isConnected)return;const v=get();if(v&&v.duration&&!hold)r.value=Math.round(v.currentTime/v.duration*1000);raf=requestAnimationFrame(run);};
+ r.addEventListener("input",()=>{const v=get();hold=true;if(v&&v.duration)v.currentTime=r.value/1000*v.duration;});r.addEventListener("change",()=>{hold=false;});
+ paint();run();return{paint,stop:()=>cancelAnimationFrame(raf)};}
+const press=(v,a,it)=>{if(!v)return;if(a==="play")v.paused?v.play().catch(()=>{}):v.pause();if(a==="mute"){V.sound=v.muted;v.muted=!v.muted;V.line&&V.line.paint();RV.line&&RV.line.paint();}
+ if(a==="fault"&&it&&it.faults&&it.faults[0]){v.currentTime=Math.max(0,(it.faults[0][1]||0)-.6);v.play().catch(()=>{});}};
+const says=it=>[it.model?OMTMake.short(it.model):it.source==="upload"||/^up_/.test(it.file||"")?"Your own picture":"",it.kind==="video"&&it.s?plural(Math.round(it.s),"second"):"",it.w&&it.h?`${it.w} by ${it.h}`:"",it.when?UI.day(it.when).replace(/^(Today|Yesterday)$/,d=>d.toLowerCase()):""].filter(Boolean).join(", ");
+const canUse=it=>it.kind==="image"&&it.id!=null;
+
+function updateUI(){const it=V.list[V.i],n=V.list.length,q=s=>V.el.querySelector(s),clip=it.kind==="video";
+ const all=V.wall&&!LB.done&&!LB.q&&LB.total?Math.max(n,LB.total):n;q(".vw-pos").textContent=all>1?`${V.i+1} of ${all}`:"";if(V.wall&&!LB.done&&V.i>n-9)more();
  V.el.classList.toggle("single",n<2);q(".vw-prev").disabled=V.i===0;q(".vw-next").disabled=V.i===n-1;
- const en=(a,on,why)=>{const b=q(`[data-act="${a}"]`);b.disabled=!on;b.title=on?"":why;};
- en("remix",it.kind==="image"&&it.id!=null,"Only pictures saved in the library can be remixed");
- en("extend",it.kind==="image"&&it.id!=null,"Only pictures saved in the library can be extended");
- en("send-image",!!it.prompt||(OMTPriv.hiding&&isSrv(it)),"This item has no prompt");   // hidden: the server hands the Image page a reference
- en("delete",it.id!=null,"Not saved in the library");
- const srvItem=isSrv(it);
- en("recursify",srvItem&&it.kind==="image","Only pictures saved on the server");en("fester",srvItem&&it.kind==="image","Only pictures saved on the server");
- en("describe",srvItem,"Only items saved on the server");
- en("tag",it.id!=null,"Not saved in the library");q('[data-act="tag"]').setAttribute("aria-pressed",String(it.id!=null&&tagged.has(it.id)));
  const dl=q('[data-act="download"]');dl.href=it.src;
- dl.setAttribute("download",it.file||("omt-"+Date.now()+(it.kind==="video"?".mp4":String(it.src).startsWith("data:image/jpeg")?".jpg":".png")));
- if(V.info)drawInfo();}
+ dl.setAttribute("download",it.file||("omt-"+Date.now()+(clip?".mp4":String(it.src).startsWith("data:image/jpeg")?".jpg":".png")));
+ const ways=clip?[["send-film","film","To Film"],["stack","stack","Stack",!isSrv(it)]]:[["clip","clip","Clip"],["remix","edit","Edit"],["extend","extend","Extend"],["angles","angles","Angles"]].map(x=>[...x,!canUse(it)]);
+ const v=clip||it.mark?OMTVerdict(it,{jump:1}):"",key=JSON.stringify([it.id,it.src,it.mark,it.faults,OMTPriv.unlocked,OMTPriv.hiding,clip]);if(V.key===key)return;
+ const at=document.activeElement,back=at&&V.el.contains(at)&&at.closest(".vw-bot")&&(at.dataset.act||at.dataset.k);V.key=key;if(V.line)V.line.stop();V.line=null;
+ q(".vw-bot").innerHTML=(clip?clipLine(it):"")+(v?`<div class="cap">${v}</div>`:"")
+  +((OMTPriv.unlocked||!OMTPriv.hiding)&&it.prompt&&!/^\(uploaded\)/.test(it.prompt)?`<button type="button" class="words" data-act="info" aria-label="Read all of it">${esc(it.prompt)}</button>`:"")
+  +`<p class="sub">${esc(says(it))}</p><div class="acts">${ways.map(([a,i,t,off])=>`<button type="button" data-act="${a}"${off?" disabled":""}>${ic(i)}<span>${t}</span></button>`).join("")}<button type="button" data-act="tools">${ic("more")}<span>All tools</span></button></div>`;
+ if(clip)V.line=follow(V.el,curVideo);
+ if(back){const b=q(`.vw-bot [data-act="${back}"],.vw-bot [data-k="${back}"]`)||q(".vw-bot .txt");if(b)b.focus({preventScroll:true});}}
 
-function stacksFor(file){V.stacks=V.stacks||fetch("/api/stacks",{cache:"no-store"}).then(r=>r.json()).then(j=>j.stacks||[]).catch(()=>[]);
- return V.stacks.then(ss=>ss.filter(s=>!s.locked_out&&(s.items||[]).includes(file)).map(s=>s.name||"(unnamed)"));}
-function drawInfo(){const it=V.list[V.i],box=V.el.querySelector(".vw-info");
- box.innerHTML=`<dl>${(OMTPriv.unlocked||!OMTPriv.hiding)?`<dt>Prompt</dt><dd class="vw-pr">${esc(it.prompt)||"—"}</dd>`:""}<dt>Model</dt><dd>${esc(it.model)||"—"}</dd>
-  <dt>Seed</dt><dd>${esc(it.seed??"—")}</dd><dt>Date</dt><dd>${it.when?esc(new Date(it.when).toLocaleString()):"—"}</dd>
-  <dt>Stacks</dt><dd class="vw-st">${it.file?"…":"—"}</dd>${it.file?`<dt>File</dt><dd>${esc(it.file)}</dd>`:""}</dl>`;
- if(it.file)stacksFor(it.file).then(names=>{const el=box.querySelector(".vw-st");if(el&&V.list[V.i]===it)el.textContent=names.length?names.join(", "):"none";});}
-function toggleInfo(on=!V.info){V.info=on;const box=V.el.querySelector(".vw-info");box.hidden=!on;
- V.el.querySelector('[data-act="info"]').setAttribute("aria-pressed",String(on));if(on){drawInfo();showChrome();}}
+const stacksFor=async file=>{try{return((await(await fetch("/api/stacks",{cache:"no-store"})).json()).stacks||[]).filter(s=>!s.locked_out&&(s.items||[]).includes(file)).map(s=>s.name||"(unnamed)");}catch(e){return[];}};
+// everything that is known about one item
+function details(it){const row=(k,v)=>v?`<dt>${k}</dt><dd>${v}</dd>`:"",open=(OMTPriv.unlocked||!OMTPriv.hiding);
+ const d=UI.sheet({title:"Details",body:`<dl class="facts">${(OMTPriv.unlocked||!OMTPriv.hiding)&&it.prompt?`<dt>Prompt</dt><dd class="ptxt">${esc(it.prompt)}</dd>`:!open&&isSrv(it)?row("Prompt","Hidden. Unlock it in Models and settings, under Troubleshooting."):""}
+  ${row("Model",esc(it.model?OMTMake.short(it.model):""))}${row("Seed",esc(it.seed??""))}${row("Size",it.w&&it.h?`${it.w} by ${it.h}`:"")}${row("Length",it.s?`${it.s} seconds`:"")}${row("Made",it.when?esc(new Date(it.when).toLocaleString()):"")}
+  ${row("Found",(it.faults||[]).map(f=>esc(OMTFault(f))).join("<br>"))}${row("Marked",it.mark||"")}${it.file?`<dt>Stacks</dt><dd class="vw-st">…</dd>`:""}${row("File",esc(it.file||"Saved only on this device"))}</dl>`});
+ if(it.file)stacksFor(it.file).then(l=>{const e=d.querySelector(".vw-st");if(e)e.textContent=l.length?l.join(", "):"None";});}
+// every other thing one item can be used for
+function tools(it){const srv=isSrv(it),pic=it.kind==="image",inCast=state.castIds.includes(it.id),r=(a,name,note,off,cls)=>`<button type="button" class="opt${cls||""}" data-tool="${a}"${off?" disabled":""}><span><b>${name}</b>${note?`<small>${note}</small>`:""}</span></button>`;
+ const d=UI.sheet({title:"All tools",done:"Close",body:(pic?r("recursify","Recursify","One small change per picture",!srv)+r("fester","Fester","Keep one part exactly, change all the rest",!srv):r("addsound","Add sound","Writes sound that fits the clip, as a new clip",!srv))
+  +r("describe","Describe","Turn it into words for a prompt",!srv)+(pic?r("send-image","Use its words","Puts its prompt in Make",!(it.prompt||OMTPriv.hiding&&srv)):"")
+  +(pic?r("send-film","Use in a film","As the picture of a new beat")+r("cast",inCast?"Take out of the cast":"Add to the cast","The cast is up to 4 pictures of the people in your film",!srv):"")
+  +r("stack","Add to a stack","",!srv)+r("tag","Pick it in the Library","To join, meld or mix it with others",it.id==null)+(pic&&srv?r(it.mark==="good"?"unmark":"good",it.mark==="good"?"Take the good mark off":"Mark good","")+r(it.mark==="bad"?"unmark":"bad",it.mark==="bad"?"Take the bad mark off":"Mark bad",""):"")
+  +r("info","Details","Prompt, model, seed, date, stacks and file")+r("delete","Delete",srv?"Moves it to the server's trash":"It is saved only on this device",it.id==null," danger")});
+ d.addEventListener("click",e=>{const b=e.target.closest("[data-tool]");if(!b||b.disabled)return;d.close();act(b.dataset.tool);});}
 
-// controls: shown on open, clean view after 2 s idle, a tap toggles them
-function setChrome(on){V.chrome=on;V.el.classList.toggle("clean",!on);clearTimeout(V.idle);if(on)armIdle();}
-function armIdle(){clearTimeout(V.idle);V.idle=setTimeout(()=>{if(!V.el)return;if(V.info||V.over)return armIdle();setChrome(false);},2000);}
-function showChrome(){if(!V.chrome)setChrome(true);else armIdle();}
-let _toastT;function toast(t){const el=V.el&&V.el.querySelector(".vw-toast");if(!el)return;el.textContent=t;el.classList.add("on");
- clearTimeout(_toastT);_toastT=setTimeout(()=>el.classList.remove("on"),3200);}
+// a tap on a picture gives it the whole screen, another brings the controls back
+function setChrome(on){V.chrome=on;V.el.classList.toggle("clean",!on);}
+const showChrome=()=>{if(!V.chrome)setChrome(true);},toast=t=>UI.toast(t);
 
 // moving between items
 function go(d){if(!V.el)return false;
@@ -118,7 +153,6 @@ function dblTap(x,y){const m=curMedia();if(!m||m.tagName!=="IMG")return;
 // pointer gestures on the stage: 1:1 swipe tracking, swipe-down to close, pinch, pan, tap / double-tap
 const ptrs=new Map();let G=null;
 function onDown(e){if(e.button>0)return;
- const vid=e.target.closest("video");if(vid&&e.clientY>vid.getBoundingClientRect().bottom-56)return;   // leave the video's own controls alone
  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});try{V.stage.setPointerCapture(e.pointerId);}catch(_){}
  if(ptrs.size===2){const[a,b]=[...ptrs.values()];if(V.busy)V.finish();snapBack();
   G={mode:"pinch",d0:Math.hypot(a.x-b.x,a.y-b.y)||1,z0:V.zoom,x0:V.px,y0:V.py};return;}
@@ -154,43 +188,53 @@ function tap(e,g){const lt=V.lastTap;
  if(lt&&e.timeStamp-lt.t<300&&Math.hypot(e.clientX-lt.x,e.clientY-lt.y)<40){clearTimeout(V.tapT);V.lastTap=null;dblTap(e.clientX,e.clientY);return;}
  V.lastTap={t:e.timeStamp,x:e.clientX,y:e.clientY};clearTimeout(V.tapT);
  V.tapT=setTimeout(()=>{V.lastTap=null;if(!V.el)return;
-  if(!g.onMedia&&V.chrome&&V.zoom===1)closeViewer();   // backdrop tap while the controls show
-  else setChrome(!V.chrome);},260);}
+  if(!g.onMedia&&V.chrome&&V.zoom===1)closeViewer();   // a tap beside the picture
+  else if(!curVideo())setChrome(!V.chrome);},260);
+ if(g.onMedia&&curVideo())press(curVideo(),"play");}   // a clip: play and pause, at once
 
-function onKey(e){if(!V.el)return;
+function onKey(e){if(!V.el||UI.isOpen())return;   // a sheet on top has its own keys
+ const line=e.target.closest&&e.target.closest(".tl input");if(line&&/^(Arrow|Home|End|Page)/.test(e.key))return;
  if(e.key==="Escape"){e.preventDefault();e.stopPropagation();closeViewer();}
  else if(e.key==="ArrowRight"){e.preventDefault();go(1);}
  else if(e.key==="ArrowLeft"){e.preventDefault();go(-1);}
+ else if(e.key===" "&&curVideo()&&!(e.target.closest&&e.target.closest("button,a"))){e.preventDefault();press(curVideo(),"play");}
  else if(e.key==="Tab"){showChrome();   // keep focus inside the viewer
-  const f=[...V.el.querySelectorAll("button:not(:disabled),a[href],video")].filter(x=>x.offsetParent!==null&&!x.closest('[aria-hidden="true"]'));
+  const f=[...V.el.querySelectorAll("button:not(:disabled),a[href],input")].filter(x=>x.offsetParent!==null&&!x.closest('[aria-hidden="true"]'));
   if(!f.length)return;const a=f[0],z=f[f.length-1];
   if(e.shiftKey&&(document.activeElement===a||!V.el.contains(document.activeElement))){e.preventDefault();z.focus();}
   else if(!e.shiftKey&&(document.activeElement===z||!V.el.contains(document.activeElement))){e.preventDefault();a.focus();}}}
-function onWheel(e){if(e.target.closest(".vw-info, .vw-bot"))return;e.preventDefault();if(V.zoom>1||e.ctrlKey)return;
+function onWheel(e){if(e.target.closest(".vw-bot"))return;e.preventDefault();if(V.zoom>1||e.ctrlKey)return;
  const d=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;V.wacc=(V.wacc||0)+d;
  clearTimeout(V.wT);V.wT=setTimeout(()=>V.wacc=0,200);
  if(Date.now()-(V.wLast||0)<450)return;if(Math.abs(V.wacc)>=40){go(V.wacc>0?1:-1);V.wacc=0;V.wLast=Date.now();}}
 
-async function act(a){const it=V.list[V.i];showChrome();
+async function act(a){const it=V.list[V.i];
  if(a==="close")return closeViewer();
  if(a==="prev")return go(-1);if(a==="next")return go(1);
- if(a==="info")return toggleInfo();
+ if(a==="info")return details(it);if(a==="tools")return tools(it);
+ if(a==="play"||a==="mute"||a==="fault")return press(curVideo(),a,it);
+ if(a==="good"||a==="bad"||a==="unmark"){const k=a==="unmark"?null:a;if(await mark([it],k)){it.mark=k;if(V.el)updateUI();toast(k?`Marked ${k}.`:"The mark is off.");}return;}
  if(a==="recursify"||a==="fester"||a==="describe"){if(!it.file)return toast("Only items saved on the server.");
   return openMake(a,[{...it,kind:it.kind}]);}
- if(a==="tag"){if(it.id==null)return toast("Only items saved in the library can be tagged.");
-  const on=!tagged.has(it.id);tagSet(it,on);if(on)viewerTags.add(it.id);TG.on=true;
-  if(curRoute()!=="library"){closeViewer();goTo("library");return;}   // Tag-It lives on the Library tab
-  applyTagUI();updateUI();return toast(on?`Tagged · ${tagged.size} tagged`:`Untagged · ${tagged.size} tagged`);}
+ if(a==="stack")return doStack([it]);
+ if(a==="cast"){const r=await castToggle(it.id);paintCast();return toast(r.ok?r.on?`In the cast (${state.castIds.length} of 4).`:"Out of the cast.":r.error);}
+ if(a==="addsound")return soundFor(it);
+ if(a==="tag"){if(it.id==null)return toast("Only items saved in the library can be picked.");
+  tagSet(it,true);viewerTags.add(it.id);TG.on=true;closeViewer();
+  if(curRoute()!=="library"){goTo("library");return;}   // picking happens on the Library page
+  return applyTagUI();}
  // storage writes can hit the quota (a data: URL is large): report it instead of an unhandled rejection
  const store=(k,v)=>{try{sessionStorage.setItem(k,JSON.stringify(v));return true;}catch(e){toast("Could not send: browser storage is full ("+e.name+").");return false;}};
  if(a==="remix"){if(it.kind!=="image"||it.id==null)return toast("Only pictures saved in the library can be remixed.");
-  if(store("omt_send",{to:"remix",id:it.id,src:it.src})){closeViewer();goTo("image");}return;}
+  libKeep(it);if(store("omt_send",{to:"remix",id:it.id})){closeViewer();goTo("image");}return;}
  if(a==="extend"){if(it.kind!=="image"||it.id==null)return toast("Only pictures saved in the library can be extended.");
-  if(store("omt_send",{to:"extend",id:it.id,src:it.src})){closeViewer();goTo("image");}return;}
+  libKeep(it);if(store("omt_send",{to:"extend",id:it.id})){closeViewer();goTo("image");}return;}
+ if(a==="clip"||a==="angles"){if(!canUse(it))return toast("Only pictures saved in the library can be used.");
+  libKeep(it);if(store("omt_send",{to:a,id:it.id})){closeViewer();goTo("image");}return;}
  // hidden prompts: a server item's prompt goes over as the item (the Image page asks the server for a reference), never as text
  if(a==="send-image"){const held=OMTPriv.hiding&&isSrv(it);if(!it.prompt&&!held)return toast("This item has no prompt to send.");
   if(store("omt_send",held?{to:"image",item:it.file,from:"a Library item"}:{to:"image",prompt:it.prompt})){closeViewer();goTo("image");}return;}
- if(a==="send-film"){   // same as Prompt Lab's → Film: append a beat
+ if(a==="send-film"){   // same as Prompt Lab's To Film: append a beat
   // hidden prompts: the item's prompt goes as a reference; if the server can't give one, say so and add nothing
   // (an item with no stored prompt comes back without a ref: a beat from the picture alone, as before)
   let ref=null;if(OMTPriv.hiding&&isSrv(it)){try{ref=(await OMTPriv.libRefs([it.file]))[it.file]||null;}catch(e){return toast("Not sent to Film: "+(e.message||"could not get the prompt"));}}
@@ -204,7 +248,13 @@ async function act(a){const it=V.list[V.i];showChrome();
   document.dispatchEvent(new CustomEvent("omt:deleted",{detail:{id:it.id,file:it.file}}));
   if(!V.el)return;const k=V.list.indexOf(it);if(k<0)return;
   V.list.splice(k,1);if(!V.list.length)return closeViewer();
-  if(V.i>=V.list.length)V.i=V.list.length-1;rebuild();toast("Moved to trash");}}
+  if(V.i>=V.list.length)V.i=V.list.length-1;rebuild();toast("Moved to the trash.");}}
+// sound that fits a clip, made as a new clip. The page can be left: it is handed to the server like every other render
+async function soundFor(it){let pf={prompt:it.prompt||""};
+ if(OMTPriv.hiding&&isSrv(it)){try{pf={prompt:"",prompt_ref:await OMTPriv.libRef(it.file)};}catch(e){pf={prompt:""};}}   // no stored prompt: sound from the pictures alone
+ toast("Writing sound for it. The new clip comes into the Library.");
+ try{const r=await addSound(it.src,pf,document.createElement("span"));await refreshLib();const f=fileOf(r.video);UI.toast("Clip with sound ready",{action:"Show",run:()=>openViewer([{src:r.video,file:f,id:"s:"+f,kind:"video"}],0)});}
+ catch(e){UI.toast("No sound was made: "+(e.message||e));}}
 
 // FLIP: the picture flies between its tile and its place in the viewer (a ghost <img> on <body>; the real stage waits, hidden).
 // Only transform and opacity move. Reduced motion, a video or an off-screen tile: no flight, the plain fade/scale runs instead.
@@ -239,39 +289,31 @@ window.openViewer=(list,index=0,opts={})=>{
  if(!L.length)return null;
  if(V.el){pauseIn(V.el);V.el.remove();V.el=null;document.removeEventListener("keydown",onKey,true);}
  resetRun();
- Object.assign(V,{list:L,i:at,chrome:true,zoom:1,px:0,py:0,slides:new Map(),info:false,stacks:null,busy:false,over:false,lastTap:null,wacc:0,from:opts.from||null,i0:at,ghost:null});
+ Object.assign(V,{list:L,i:at,chrome:true,zoom:1,px:0,py:0,slides:new Map(),busy:false,lastTap:null,wacc:0,from:opts.from||null,i0:at,ghost:null,wall:!!opts.wall});
  if(!V.prevFocus||!V.prevFocus.isConnected)V.prevFocus=document.activeElement;
  const el=document.createElement("div");el.id="vw";el.tabIndex=-1;
  el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");el.setAttribute("aria-label","Viewer");
  el.innerHTML=`<div class="vw-bg"></div><div class="vw-stage"><div class="vw-track"></div></div>
-  <div class="vw-top vw-chrome"><span class="vw-pos" aria-live="polite"></span><span class="vw-sp"></span>
-   <button type="button" class="vw-ib" data-act="info" aria-label="Details" aria-pressed="false">ⓘ</button>
-   <button type="button" class="vw-ib" data-act="close" aria-label="Close viewer">✕</button></div>
-  <button type="button" class="vw-nav vw-prev vw-chrome" data-act="prev" aria-label="Previous">‹</button>
-  <button type="button" class="vw-nav vw-next vw-chrome" data-act="next" aria-label="Next">›</button>
-  <aside class="vw-info vw-chrome" aria-label="Details" hidden></aside>
-  <div class="vw-bot vw-chrome">${BTN.map(([k,ic,t,on])=>k==="download"
-   ?`<a class="vw-b" data-act="download" href="#" download><span aria-hidden="true">${ic}</span>${t}</a>`
-   :`<button type="button" class="vw-b${on?"":" vw-soon"}" data-act="${k}"${on?"":` disabled title="Coming in a later update"`}><span aria-hidden="true">${ic}</span>${t}</button>`).join("")}</div>
-  <div class="vw-toast" role="status" aria-live="polite"></div>`;
+  <div class="vw-top"><button type="button" data-act="close" aria-label="Close">${ic("x")}</button><span class="vw-pos" aria-live="polite"></span><a data-act="download" href="#" download aria-label="Save to this device">${ic("save")}</a></div>
+  <button type="button" class="arw l vw-prev" data-act="prev" aria-label="Previous"></button><button type="button" class="arw r vw-next" data-act="next" aria-label="Next"></button>
+  <div class="vw-bot"></div>`;V.key="";V.line=null;
  V.el=el;V.stage=el.querySelector(".vw-stage");V.track=el.querySelector(".vw-track");V.bg=el.querySelector(".vw-bg");
  V.stage.addEventListener("pointerdown",onDown);V.stage.addEventListener("pointermove",onMove);
  V.stage.addEventListener("pointerup",onUp);V.stage.addEventListener("pointercancel",onUp);
  V.stage.addEventListener("dragstart",e=>e.preventDefault());
  el.addEventListener("wheel",onWheel,{passive:false});
- el.addEventListener("pointermove",e=>{if(e.pointerType==="mouse"&&!ptrs.size&&(Math.abs(e.movementX)+Math.abs(e.movementY))>0)showChrome();});
- el.addEventListener("pointerover",e=>{V.over=!!e.target.closest(".vw-top,.vw-bot,.vw-info,.vw-nav");});
- el.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(!b||!el.contains(b))return;
-  if(b.dataset.act==="download"){showChrome();return;}   // a real <a download>
+ el.addEventListener("click",async e=>{const m=e.target.closest('[data-do="mark"]');
+  if(m){const it=V.list[V.i],k=m.dataset.k||null;if(await mark([it],k)){it.mark=k;if(V.el)updateUI();}return;}
+  const b=e.target.closest("[data-act]");if(!b||!el.contains(b)||b.dataset.act==="download")return;   // (a real <a download>)
   e.preventDefault();if(!b.disabled)act(b.dataset.act);});
- document.body.append(el);layout();setChrome(true);
+ document.body.append(el);layout();
  document.addEventListener("keydown",onKey,true);document.documentElement.classList.add("vw-lock");
  void el.offsetWidth;flipOpen(el);el.classList.add("in");   // reflow first so the 200 ms fade/scale runs (rAF stalls in background tabs)
  try{el.focus({preventScroll:true});}catch(_){}
  return el;};
 
 // stop timers and gestures of the viewer that is open (used by close and by a re-open)
-function resetRun(){dropGhost();clearTimeout(V.wcT);wc(false);clearTimeout(V.idle);clearTimeout(V.tapT);clearTimeout(V.goT);clearTimeout(V.wT);clearTimeout(_toastT);
+function resetRun(){dropGhost();clearTimeout(V.wcT);wc(false);clearTimeout(V.tapT);clearTimeout(V.goT);clearTimeout(V.wT);if(V.line)V.line.stop();V.line=null;
  V.busy=false;V.finish=null;V.lastTap=null;V.wacc=0;ptrs.clear();G=null;}
 window.closeViewer=()=>{if(!V.el)return;const el=V.el;V.el=null;pauseIn(el);resetRun();
  document.removeEventListener("keydown",onKey,true);document.documentElement.classList.remove("vw-lock");
@@ -303,15 +345,14 @@ new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes){if(n.no
 document.addEventListener("click",e=>{const b=e.target.closest(".pk-x");if(!b)return;e.preventDefault();e.stopPropagation();
  const img=b.parentElement.querySelector("img.thumb");if(img)openPick(img);});
 
-// long-press: pickers open the viewer; Library tiles on touch reveal their +cast / ✕ corner buttons
+// long-press: pickers open the viewer; on the Library's wall it starts picking with that tile (while picking: it opens the viewer)
 let LP=null;
 document.addEventListener("pointerdown",e=>{const t=e.target.closest(".pk img.thumb, #view-library .lb-tile");
  if(!t||e.button>0||(t.classList.contains("lb-tile")&&e.pointerType==="mouse"))return;   // (in Tag-It a touch long-press opens the viewer instead)
- if(t.classList.contains("lb-tile")&&e.target.closest(".lb-acts"))return;
  clearTimeout(LP&&LP.timer);
  LP={t,x:e.clientX,y:e.clientY,fired:false,timer:setTimeout(()=>{LP.fired=true;t.dataset.lp="1";
-  if(t.classList.contains("lb-tile")){if(t.classList.contains("lb-note"))return;if(TG.on)openViewer(LB.view,+t.dataset.k,{from:t});
-   else{$$("#view-library .lb-tile.acts-on").forEach(x=>x!==t&&x.classList.remove("acts-on"));t.classList.add("acts-on");}}
+  if(t.classList.contains("lb-tile")){if(t.classList.contains("lb-note"))return;if(TG.on)openViewer(LB.view,+t.dataset.k,{from:t,wall:!ST.open});
+   else if(!ST.pick){setTag(true);toggleTile(+t.dataset.k);if(navigator.vibrate)try{navigator.vibrate(12);}catch(_){}}}
   else openPick(t);},500)};},true);
 const lpEnd=e=>{if(!LP)return;if(e.type==="pointermove"&&Math.hypot(e.clientX-LP.x,e.clientY-LP.y)<10)return;
  clearTimeout(LP.timer);const{t,fired}=LP;LP=null;if(fired)setTimeout(()=>{delete t.dataset.lp;},450);};
@@ -320,11 +361,11 @@ document.addEventListener("click",e=>{const t=e.target.closest("[data-lp]");if(t
 document.addEventListener("contextmenu",e=>{if(LP||e.target.closest("[data-lp]"))e.preventDefault();});
 
 // ================= library data =================
-const libMap=e=>({id:"s:"+e.file,kind:e.kind,b64:"/out/"+e.file,src:"/out/"+e.file,
- thumb:e.kind==="image"?"/api/thumb/"+encodeURIComponent(e.file):null,prompt:e.prompt||"",model:e.model||null,
- seed:e.seed??null,t:e.t||0,ts:(e.t||0)*1000,file:e.file,server:true});
-async function libPage(offset,limit){const r=await fetch(`/api/library?limit=${limit}&offset=${offset}`,{cache:"no-store"});
- if(!r.ok)throw new Error("library request failed ("+r.status+")");const j=await r.json();return{total:j.total||0,items:(j.items||[]).map(libMap)};}
+const libMap=e=>({...libRow(e),src:"/out/"+e.file,t:e.t||0}),SEEN=new Map();   // SEEN: what the server said about a file (the items of a stack are only file names)
+const WANT={image:"&kind=image",video:"&kind=video",look:"&mark=look",good:"&mark=good",bad:"&mark=bad"};
+async function libPage(offset,limit,want=""){const r=await fetch(`/api/library?limit=${limit}&offset=${offset}${want}`,{cache:"no-store"});
+ if(!r.ok)throw new Error("library request failed ("+r.status+")");const j=await r.json(),items=(j.items||[]).map(libMap);items.forEach(i=>SEEN.set(i.file,i));
+ if(j.counts){state.counts=j.counts;UI.tabs({look:j.counts.look||0});paintLook();}return{total:j.total||0,items};}
 const localItems=async()=>{try{return(await idbAll()).map(x=>({...x,src:x.b64,local:true}));}catch(e){return[];}};
 // every library item: the server's, fetched 100 at a time, merged with the ones saved only on this device (IndexedDB)
 window.libItems=async()=>{const out=[],seen=new Set();let off=0,total=1;
@@ -335,95 +376,114 @@ window.libItems=async()=>{const out=[],seen=new Set();let off=0,total=1;
 // ================= Library tab =================
 const LB={filter:"all",q:"",gen:0,items:[],ids:new Set(),local:[],off:0,total:null,done:false,loading:false,err:"",tiles:new Map(),view:[]};
 const pageSize=()=>window.LIB_PAGE||100;   // LIB_PAGE only exists to test paging on a small library
-const FILTERS=[["all","All"],["image","Pictures"],["video","Videos"],["stacks","Stacks"]];
+const FILTERS=[["all","All"],["image","Pictures"],["video","Clips"],["look","Needs a look"],["good","Good"],["bad","Bad"],["stacks","Stacks"]];
+const FITS={all:()=>true,image:i=>i.kind==="image",video:i=>i.kind==="video",look:i=>!!(i.faults&&i.faults.length&&!i.mark),good:i=>i.mark==="good",bad:i=>i.mark==="bad",stacks:()=>false};
 const lbq=s=>$("#view-library "+s);
 const near=()=>{const s=lbq(".lb-more");return !!s&&s.getBoundingClientRect().top<innerHeight+800;};
-function merged(){const last=LB.items.length?LB.items[LB.items.length-1].ts:Infinity;
- return LB.items.concat(LB.local.filter(x=>LB.done||x.ts>=last)).sort((a,b)=>b.ts-a.ts);}
-function setCount(){const c=lbq(".lb-count");if(!c)return;
- c.textContent=LB.err?"Could not load the library: "+LB.err:
-  LB.filter==="stacks"?(ST.open&&LB.q?`${LB.view.length} match`:""):`${LB.view.length} shown · ${LB.total??"…"} on the server${LB.local.length?` · ${LB.local.length} on this device`:""}${LB.loading?" · loading…":""}`;}
-function noteTile(it){const el=document.createElement("div");el.className="lb-tile lb-note";el.tabIndex=0;el.setAttribute("role","button");
- el.setAttribute("aria-label","Prompt note: "+String(it.text).slice(0,80)+". Press to edit.");
- el.innerHTML=`<span class="nt-k" aria-hidden="true">NOTE</span><span class="nt-t">${esc(it.text)}</span><span class="lb-chk" aria-hidden="true"></span><button type="button" class="nt-ed" data-a="note-edit" aria-label="Edit the note">✎</button>`;
+// what is known before the server's first page is here: the newest items the whole page works with
+const early=()=>state.library.filter(i=>i.server&&FITS[LB.filter](i)).slice(0,60).map(i=>({...i,src:i.b64,t:i.ts/1000}));
+function merged(){if(!LB.off&&LB.loading)return early();const l=LB.items,last=l.length?l[l.length-1].ts:Infinity;
+ return l.concat(LB.local.filter(x=>FITS[LB.filter](x)&&(LB.done||x.ts>=last))).sort((a,b)=>b.ts-a.ts);}
+const NOTHING={all:"Nothing here yet. What you make lands here, and Upload adds pictures of your own.",image:"No pictures yet.",video:"No clips yet.",look:"Every clip with a fault has been marked.",good:"What you mark good lands here.",bad:"What you mark bad lands here."};
+function foot(){const c=lbq(".lb-count");if(!c)return;const st=ST.open;   // one line under the wall
+ c.innerHTML=LB.filter==="stacks"?"":LB.err?`<span>Can't reach the server.</span><button type="button" class="chip" data-lb="again">Try again</button>`:LB.loading?"Loading…":LB.done&&LB.view.length>9&&!LB.q&&!st?plural(LB.view.length,LB.filter==="video"?"clip":LB.filter==="image"?"picture":"item"):"";}
+function paintLook(){const b=lbq('.lb-f[data-f="look"]'),n=state.counts?state.counts.look||0:0;if(b){b.textContent="Needs a look"+(n?" "+n:"");b.classList.toggle("hot",n>0);}}
+function noteTile(it){const el=document.createElement("div");el.className="tile lb-tile lb-note";el.tabIndex=0;el.setAttribute("role","button");
+ el.setAttribute("aria-label","Note: "+String(it.text).slice(0,80)+". Press to edit.");
+ el.innerHTML=`<span class="nt-t">${esc(it.text)}</span><span class="tickbox" aria-hidden="true"></span>`;
  return el;}
 function tileFor(it){let el=LB.tiles.get(it.id);if(el)return el;
  if(it.note){el=noteTile(it);LB.tiles.set(it.id,el);return el;}
- el=document.createElement("div");el.className="lb-tile"+(it.file&&state.smoked.has(it.file)?" smk":"");el.tabIndex=0;el.setAttribute("role","button");
- el.setAttribute("aria-label",(it.kind==="video"?"Clip: ":"Picture: ")+(((OMTPriv.unlocked||!OMTPriv.hiding)?String(it.prompt||"").slice(0,80):"")||it.file||"no prompt"));
- el.innerHTML=(it.kind==="video"?`<video src="${esc(it.src)}#t=0.1" muted preload="metadata" playsinline></video><span class="lb-play" aria-hidden="true">▶</span>`
-   :`<img src="${esc(it.thumb||it.src)}" loading="lazy" alt="">`)
-  +`<span class="lb-chk" aria-hidden="true"></span><span class="lb-badges">${it.local?`<span class="lb-badge">this device</span>`:""}<span class="lb-badge lb-cast"${state.castIds.includes(it.id)?"":" hidden"}>cast</span></span>`
-  +(it.kind==="image"?`<button type="button" class="lb-cvr" data-a="cover" aria-label="Use as the stack cover">◎</button>`:"")+`<span class="lb-acts">${it.kind==="image"?`<button type="button" data-a="addcast" aria-label="Add to or remove from the film cast">+cast</button>`:""}<button type="button" data-a="del" aria-label="Delete">✕</button></span>`;
+ el=document.createElement("div");el.className="tile lb-tile"+(it.file&&state.smoked.has(it.file)?" smk":"");el.tabIndex=0;el.setAttribute("role","button");
+ el.innerHTML=`<img src="${esc(it.file?PRE+encodeURIComponent(it.file):it.thumb||it.src)}" loading="lazy" alt="" draggable="false">`+(it.kind==="video"?`<i class="len">${ic("play")}${it.s?Math.max(1,Math.round(it.s))+" s":"Clip"}</i>`:it.local?`<i class="len">This device</i>`:"")
+  +`<i class="flag" hidden></i><i class="lb-cast" hidden>Cast</i><span class="tickbox" aria-hidden="true"></span>`;
  LB.tiles.set(it.id,el);return el;}
-function draw(){const g=lbq(".lb-grid"),note=lbq(".lb-stacks"),empty=lbq(".lb-empty");if(!g)return;
+// what changes on a tile while it stands there: its mark, the cast, its name for a screen reader
+function dress(el,it){if(it.note)return;const look=FITS.look(it),k=it.mark||(look?"look":""),f=el.querySelector(".flag"),cast=state.castIds.includes(it.id);
+ if(el.dataset.m!==k){el.dataset.m=k;f.hidden=!k;f.className="flag "+(it.mark||"");f.innerHTML=k?ic(it.mark==="good"?"ok":it.mark==="bad"?"x":"flag"):"";}
+ el.querySelector(".lb-cast").hidden=!cast;
+ el.setAttribute("aria-label",(it.kind==="video"?"Clip":"Picture")+(((OMTPriv.unlocked||!OMTPriv.hiding)&&it.prompt?": "+String(it.prompt).slice(0,80):"")||(it.model?", "+OMTMake.short(it.model):""))+(look?". Needs a look":it.mark?". Marked "+it.mark:"")+(cast?". In the cast":""));}
+function draw(){const g=lbq(".lb-grid"),note=lbq(".lb-stacks"),empty=lbq(".lb-empty"),begin=lbq(".begin");if(!g)return;
  const cards=LB.filter==="stacks"&&!ST.open,page=!!ST.open;g.hidden=cards;note.hidden=!cards;
  const v=$("#view-library");v.classList.toggle("st-pick",ST.pick);v.classList.toggle("in-stack",page);
- const q=LB.q.trim().toLowerCase(),open=(OMTPriv.unlocked||!OMTPriv.hiding),hit=it=>!q||[it.note?it.text:"",open?it.prompt:"",it.file,it.model,...stackNames(it)].some(t=>String(t||"").toLowerCase().includes(q));
- LB.view=cards?[]:page?ST.items.filter(hit):merged().filter(it=>(LB.filter==="all"||it.kind===LB.filter)&&hit(it));
- g.replaceChildren(...LB.view.map((it,k)=>{const t=tileFor(it);t.dataset.k=k;return t;}));
- empty.hidden=cards||LB.view.length>0||!(page||LB.done);empty.textContent=q?"Nothing matches that search.":page?"This stack is empty. Use Stack actions, then Adjust, to add items.":"Nothing here yet.";
- if(cards)drawStacks();drawPage();setCount();paintTags();paintSmoke();}
-async function more(){if(LB.loading||LB.done||LB.filter==="stacks")return;const gen=LB.gen;LB.loading=true;setCount();
- try{const p=await libPage(LB.off,pageSize());if(gen!==LB.gen)return;
+ const q=LB.q.trim().toLowerCase(),open=(OMTPriv.unlocked||!OMTPriv.hiding),hit=it=>!q||[it.note?it.text:"",open?it.prompt:"",it.file,it.model,it.model&&OMTMake.short(it.model),...stackNames(it)].some(t=>String(t||"").toLowerCase().includes(q));
+ LB.view=cards?[]:(page?ST.items:merged()).filter(hit);
+ // rows that fill the width, a heading for each day; the tiles themselves stay the same elements, so nothing loads twice
+ const W=LB.w=g.clientWidth,at=new Map(LB.view.map((it,k)=>[it,k])),had=document.activeElement,hold=x=>`<i data-k="${at.get(x)}"></i>`,days=new Map();
+ for(const it of LB.view){const d=page?"":UI.day(it.ts);if(!days.has(d))days.set(d,[]);days.get(d).push(it);}
+ if(!cards&&W>0){g.innerHTML=[...days].map(([d,l])=>(d?`<h2>${esc(d)}</h2>`:"")+UI.rows(l,W,UI.rowH(),hold)).join("");
+  g.querySelectorAll("i[data-k]").forEach(i=>{const it=LB.view[+i.dataset.k],t=tileFor(it);t.dataset.k=i.dataset.k;t.style.setProperty("--ar",UI.ar(it).toFixed(3));dress(t,it);i.replaceWith(t);});
+  if(had&&had!==document.activeElement&&had.isConnected&&g.contains(had))had.focus({preventScroll:true});}
+ empty.hidden=cards||LB.view.length>0||!(page||LB.done)||!!LB.err;empty.textContent=q?`Nothing matches "${LB.q.trim()}".${open?" Try one word from the prompt.":" Prompts are hidden, so only files, models and stacks are searched."}`:page?"This stack is empty. Stack actions has a way to add things from the library.":NOTHING[LB.filter]||"";
+ const n=LB.filter==="look"&&!q?LB.total??LB.view.length:0;begin.hidden=!n||TG.on;if(n)begin.innerHTML=`<p>The check found a fault in ${plural(n,"clip")}. Your marks also show how often it is right.</p><button type="button" class="big" data-lb="review">Go through ${n===1?"it":"them"}</button>`;
+ if(cards)drawStacks();drawPage();paintLook();foot();paintTags();paintSmoke();if(V.el&&V.wall)grow();}
+async function more(){if(LB.loading||LB.done||LB.filter==="stacks")return;const gen=LB.gen;LB.loading=true;if(!LB.off)draw();else foot();
+ try{const p=await libPage(LB.off,pageSize(),WANT[LB.filter]||"");if(gen!==LB.gen)return;
   LB.total=p.total;LB.off+=p.items.length;LB.err="";
   for(const it of p.items)if(!LB.ids.has(it.id)){LB.ids.add(it.id);LB.items.push(it);}
   if(!p.items.length||LB.off>=p.total)LB.done=true;}
  catch(e){if(gen===LB.gen){LB.err=e.message;LB.done=true;}}
  finally{if(gen===LB.gen)LB.loading=false;}
  if(gen!==LB.gen)return;draw();if(!LB.done&&near())setTimeout(more,0);}
+const fresh0=()=>{LB.gen++;Object.assign(LB,{items:[],ids:new Set(),off:0,total:null,done:false,loading:false,err:""});};   // start the list again; the tiles are kept
 function removeItem(id){const had=LB.items.some(x=>x.id===id)||LB.local.some(x=>x.id===id);if(!had)return;
  if(LB.items.some(x=>x.id===id))LB.off=Math.max(0,LB.off-1);   // the server list shifted up by one
  LB.items=LB.items.filter(x=>x.id!==id);LB.local=LB.local.filter(x=>x.id!==id);LB.tiles.delete(id);
  if(LB.total)LB.total--;draw();}
+// a mark made anywhere (here, in the viewer, in the review, on Make)
+document.addEventListener("omt:marked",e=>{const f=new Set(e.detail.files),k=e.detail.mark;for(const i of[...LB.items,...ST.items])if(f.has(i.file))i.mark=k;
+ if(/^(look|good|bad)$/.test(LB.filter)){const gone=LB.items.filter(i=>!FITS[LB.filter](i));LB.items=LB.items.filter(i=>FITS[LB.filter](i));LB.off=Math.max(0,LB.off-gone.length);if(LB.total)LB.total-=gone.length;}
+ if(lbq(".lb-grid"))draw();});
+// something new was made while the Library is open: it goes on top, unless you are further down or picking
+document.addEventListener("omt:library",()=>{if(!lbq(".lb-grid")||curRoute()!=="library"||LB.loading||!LB.off&&LB.err)return;
+ const by=new Map(state.library.map(i=>[i.id,i]));let redo=false;for(const i of LB.items){const n=by.get(i.id);if(n&&(n.mark!==i.mark||JSON.stringify(n.faults)!==JSON.stringify(i.faults)||n.w!==i.w)){Object.assign(i,{mark:n.mark,faults:n.faults,w:n.w,h:n.h,s:n.s});redo=true;}}
+ const top=LB.items.length?LB.items[0].ts:0;if(LB.filter!=="stacks"&&!TG.on&&scrollY<300){const add=early().filter(i=>i.ts>top&&!LB.ids.has(i.id));if(add.length&&(LB.done||LB.off)){add.forEach(i=>LB.ids.add(i.id));LB.items.unshift(...add);LB.off+=add.length;if(LB.total!=null)LB.total+=add.length;redo=true;}}
+ if(redo)draw();});
+addEventListener("resize",()=>{const g=lbq(".lb-grid");if(g&&!g.hidden&&g.clientWidth>0&&g.clientWidth!==LB.w)draw();});
 document.addEventListener("omt:deleted",e=>{if(!lbq(".lb-grid"))return;removeItem(e.detail.id);if(ST.open){ST.items=ST.items.filter(x=>x.id!==e.detail.id);draw();}});
-async function tileAct(t,a){const it=LB.view[+t.dataset.k];if(!it)return;
- if(a==="addcast"){const r=await libAct(String(it.id),"addcast");if(r&&r.ok===false&&r.error)alert(r.error);paintCast();return;}
- if(a==="del"){let r;try{r=await libAct(String(it.id),"del");}catch(e){return alert("Delete failed: "+e.message);}
-  if(!r||r.cancelled)return;if(r.ok===false)return alert("Not deleted: "+(r.error||"refused"));removeItem(it.id);}}
-
-// ================= Tag-It: select mode + floating action bar =================
-// tagged: the set of tagged item ids (tagItems keeps the item objects); libSelection() returns them; tagBar(actions) renders the bar.
+// ================= picking several: the Select button, or a long press on a tile =================
+// tagged: the ids that are picked (tagItems keeps the items); libSelection() returns them; tagBar() draws the bar at the bottom.
 const tagged=new Set(),tagItems=new Map(),viewerTags=new Set();   // viewerTags: tagged from the viewer, possibly not on screen
-const TG={on:false,busy:false,bar:null,pop:null,drag:null,skipClick:false,msg:"",msgT:0,acts:null};
+const TG={on:false,busy:false,bar:null,drag:null,skipClick:false,msg:""};
 const isSrv=x=>!!x&&!!x.file&&!x.local&&String(x.id).startsWith("s:");
 const tagSet=(it,on)=>{if(on){tagged.add(it.id);tagItems.set(it.id,it);}else{tagged.delete(it.id);tagItems.delete(it.id);viewerTags.delete(it.id);}};
 window.libSelection=()=>[...tagged].map(id=>tagItems.get(id)).filter(Boolean);
 
-function paintTags(){for(const[id,el]of LB.tiles){const on=tagged.has(id);el.classList.toggle("tg",on);
+function paintTags(){const l=[...tagged];for(const[id,el]of LB.tiles){const on=tagged.has(id);el.classList.toggle("sel",on);const b=el.querySelector(".tickbox"),n=on?String(l.indexOf(id)+1):"";if(b&&b.textContent!==n)b.textContent=n;
   if(TG.on)el.setAttribute("aria-pressed",String(on));else el.removeAttribute("aria-pressed");}
  tagBar();}
-function paintCast(){for(const[id,el]of LB.tiles){const c=el.querySelector(".lb-cast");if(c)c.hidden=!state.castIds.includes(id);}}
+function paintCast(){for(const it of LB.view){const el=LB.tiles.get(it.id);if(el)dress(el,it);}}
 function applyTagUI(){const v=$("#view-library"),b=lbq(".lb-tagit");
  if(v)v.classList.toggle("tagging",TG.on);
- if(b){b.hidden=LB.filter==="stacks"&&!ST.open;b.setAttribute("aria-pressed",String(TG.on));b.textContent=TG.on?"Done":"Tag-It";}
+ if(b){b.hidden=LB.filter==="stacks"&&!ST.open;b.setAttribute("aria-pressed",String(TG.on));b.textContent=TG.on?"Cancel":"Select";}
+ const g=lbq(".begin");if(g&&TG.on)g.hidden=true;
  paintTags();}
-function setTag(on){TG.on=on;if(!on){tagged.clear();tagItems.clear();closePop();TG.msg="";}applyTagUI();}
+function setTag(on){TG.on=on;if(!on){tagged.clear();tagItems.clear();TG.msg="";}applyTagUI();if(!on&&LB.filter==="look")draw();}
 // drop tags that are not on screen. keep=true spares the ones made in the viewer (arriving from another page); any view switch drops them too.
 function pruneTags(keep){const ids=new Set(LB.view.map(x=>x.id));
  for(const id of[...tagged])if(!ids.has(id)&&!(keep&&viewerTags.has(id))){tagged.delete(id);tagItems.delete(id);viewerTags.delete(id);}
  if(!keep)viewerTags.clear();paintTags();}
 function toggleTile(k){const it=LB.view[k];if(!it||it.id==null)return;tagSet(it,!tagged.has(it.id));paintTags();}
-function say(t,ms=7000){TG.msg=t||"";clearTimeout(TG.msgT);if(t&&ms)TG.msgT=setTimeout(()=>{TG.msg="";tagBar();},ms);tagBar();}
-async function busy(text,fn){TG.busy=true;say(text,0);try{return await fn();}finally{TG.busy=false;tagBar();}}
+const say=(t,ms=7000)=>{if(t)UI.toast(t,{ms});};
+async function busy(text,fn){TG.busy=true;TG.msg=text;tagBar();if(!TG.on)UI.toast(text,{ms:60000});try{return await fn();}finally{TG.busy=false;TG.msg="";tagBar();}}   // what is under way stands in the bar
 
 // ================= making actions: Describe, Fable, Recursify, Fester, Meld, Frankenstein, Stir =================
 // One modal sheet per action (POST /api/lib/<act>). Renders run as one tracked job ("job"), each picture a sub-job "<job>.<k>";
 // the sheet follows /api/progress for those and Cancel posts /api/jobs/<job>/cancel. Results open in the viewer.
 const MK_PARTS=["face","hair","chest","arms","groin","legs","skin","setting"];
-const MK_INFO={describe:["✍","Describe"],fable:["📖","Fable"],recursify:["↻","Recursify"],fester:["◐","Fester"],
- meld:["⧉","Meld"],frankenstein:["🧟","Frankenstein"],stir:["🥄","Stir"]};
+const MK_INFO={describe:["Describe","Turn up to 8 into words for a prompt"],fable:["Fable","Write a story, film beats or pictures from up to 8"],recursify:["Recursify","One small change per picture, from one picture"],
+ fester:["Fester","Keep one part exactly, change all the rest"],meld:["Meld","Blend 2 to 4 pictures into one"],frankenstein:["Frankenstein","Build one figure from parts of 2 to 4 pictures"],stir:["Stir","Mix parts at random. It may not hold together"]};
 const MK_API={frankenstein:"frank"};
 const isPic=x=>isSrv(x)&&x.kind==="image",isMedia=x=>isSrv(x)&&(x.kind==="image"||x.kind==="video");
 const MK_NEED={
- describe:s=>!s.length?"Tag something first":s.some(x=>x.note)?"Notes can't be described":!s.every(isMedia)?"Only items on the server can be described":s.length>8?"Describe at most 8 at a time":null,
- fable:s=>!s.length?"Tag something first":s.some(x=>x.note)?"Use pictures and clips (not notes)":!s.every(isMedia)?"Only items on the server can be used":s.length>8?"Use at most 8 items":null,
- recursify:s=>s.length!==1||!isPic(s[0])?"Tag exactly 1 picture on the server":null,
- fester:s=>s.length!==1||!isPic(s[0])?"Tag exactly 1 picture on the server":null,
- meld:s=>s.length<2||s.length>4||!s.every(isPic)?"Tag 2 to 4 pictures on the server":null,
- frankenstein:s=>s.length<2||s.length>4||!s.every(isPic)?"Tag 2 to 4 pictures on the server":null,
- stir:s=>s.length<2||!s.every(isPic)?"Tag 2 or more pictures on the server":null};
-const mkAct=act=>({act,icon:MK_INFO[act][0],label:MK_INFO[act][1],need:MK_NEED[act],run:sel=>openMake(act,sel,{stack:ST.open||null})});
+ describe:s=>!s.length?"Pick something first":s.some(x=>x.note)?"Notes can't be described":!s.every(isMedia)?"Only items on the server can be described":s.length>8?"Describe at most 8 at a time":null,
+ fable:s=>!s.length?"Pick something first":s.some(x=>x.note)?"Use pictures and clips (not notes)":!s.every(isMedia)?"Only items on the server can be used":s.length>8?"Use at most 8 items":null,
+ recursify:s=>s.length!==1||!isPic(s[0])?"Pick exactly 1 picture":null,
+ fester:s=>s.length!==1||!isPic(s[0])?"Pick exactly 1 picture":null,
+ meld:s=>s.length<2||s.length>4||!s.every(isPic)?"Pick 2 to 4 pictures":null,
+ frankenstein:s=>s.length<2||s.length>4||!s.every(isPic)?"Pick 2 to 4 pictures":null,
+ stir:s=>s.length<2||!s.every(isPic)?"Pick 2 or more pictures":null};
+const mkAct=act=>({act,label:MK_INFO[act][0],note:MK_INFO[act][1],need:MK_NEED[act],run:sel=>openMake(act,sel,{stack:ST.open||null})});
 const MK={el:null,job:null,poll:null,busy:false};
 const mkJob=a=>`mk${a.slice(0,3)}-${Date.now().toString(36)}${Math.random().toString(36).slice(2,6)}`;
 const recText=c=>`mzqv, same man, same face, same body and proportions, same skin. Change only: ${c}.`;
@@ -436,18 +496,18 @@ addEventListener("hashchange",()=>{if(MK.el&&!MK.busy)closeMake();});
 
 // open the sheet for an action. items: library items (pictures/clips); opts.stack: results also go into that stack
 function openMake(act,items,opts={}){closeMake();if(V.el)closeViewer();
- const[ic,title]=MK_INFO[act],all=items.filter(x=>x&&x.file),many=act==="meld"||act==="frankenstein"||act==="stir";
+ const[title]=MK_INFO[act],all=items.filter(x=>x&&x.file),many=act==="meld"||act==="frankenstein"||act==="stir";
  const refs=many?all.filter(x=>x.kind==="image"):all,used=many?refs.slice(0,4):refs,cut=refs.length-used.length;
  const st=opts.stack&&state.stacks.find(s=>s.id===opts.stack);
  const back=document.createElement("div");back.className="mk-back";
  back.innerHTML=`<div class="mk" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-  <div class="mk-h"><h3><span aria-hidden="true">${ic}</span> ${esc(title)}</h3><button type="button" class="mk-x" data-mk="close" aria-label="Close">✕</button></div>
-  <div class="mk-refs">${used.map((x,k)=>`<figure><span class="mk-k">${k+1}</span>${x.kind==="video"?`<video src="/out/${esc(encodeURIComponent(x.file))}#t=0.5" muted preload="metadata"></video>`:`<img src="/api/thumb/${esc(encodeURIComponent(x.file))}" alt="Picture ${k+1}">`}</figure>`).join("")}</div>
+  <div class="mk-h"><h3>${esc(title)}</h3><button type="button" class="mk-x" data-mk="close" aria-label="Close">${ic("x")}</button></div>
+  <div class="mk-refs">${used.map((x,k)=>`<figure><span class="mk-k">${k+1}</span><img src="${PRE+esc(encodeURIComponent(x.file))}" alt="${x.kind==="video"?"Clip":"Picture"} ${k+1}"></figure>`).join("")}</div>
   ${cut>0?`<p class="mk-note">${refs.length} pictures given: only the first 4 are used.</p>`:""}
   ${st?`<p class="mk-note">Results are also added to the stack "${esc(st.name)}".</p>`:""}
   <div class="mk-body"></div>
   <div class="mk-ins" hidden><div class="mk-l">This is what will be sent</div><pre class="mk-pre"></pre></div>
-  <div class="mk-live" hidden><div class="mk-pv"></div><div class="mk-bar1"><i></i></div><div class="mk-lt" aria-live="polite"></div>
+  <div class="mk-live" hidden><div class="mk-pv"></div><div class="mk-lt" aria-live="polite"></div><div class="mk-bar1"><i></i></div>
    <button type="button" class="mk-cx" data-mk="cancel" hidden>Cancel</button></div>
   <div class="mk-err" role="alert"></div><div class="mk-out"></div>
   <div class="mk-foot"><button type="button" data-mk="close">Close</button><button type="button" class="mk-go" data-mk="go">Render</button></div></div>`;
@@ -463,7 +523,7 @@ function openMake(act,items,opts={}){closeMake();if(V.el)closeViewer();
   const rends=state.stacks.filter(s=>s.type==="rend"&&!s.locked_out);
   const pick=await new Promise(res=>{const ov=document.createElement("div");ov.className="adj-back";
    ov.innerHTML=`<div class="adj nd" role="dialog" aria-modal="true" aria-label="Save as note"><h3>Save as a note</h3>
-    <p class="adj-note">Pick a rend stack, or make a new one.</p><select class="mk-sel" aria-label="Rend stack">${rends.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("")}<option value="">＋ New rend stack…</option></select>
+    <p class="adj-note">Pick a rend stack, or make a new one.</p><select class="mk-sel" aria-label="Rend stack">${rends.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("")}<option value="">New rend stack…</option></select>
     <input class="mk-nn" maxlength="60" placeholder="New stack name" aria-label="New stack name"${rends.length?" hidden":""}>
     <div class="adj-bar"><button type="button" data-nd="cancel">Cancel</button><button type="button" class="adj-ok" data-nd="save">Save</button></div></div>`;
    const sel=ov.querySelector("select"),nn=ov.querySelector(".mk-nn"),done=v=>{document.removeEventListener("keydown",k,true);ov.remove();res(v);};
@@ -499,7 +559,7 @@ function openMake(act,items,opts={}){closeMake();if(V.el)closeViewer();
    closeMake();goTo("film");return;}
   if(o==="again"){const f=b.dataset.f;openMake("recursify",[libMap({file:f,kind:"image"})],opts);return;}});
  const showFiles=(fs,prompts)=>{if(!fs||!fs.length)return"";const list=fs.map((f,k)=>({src:"/out/"+f,file:f,id:"s:"+f,kind:"image",prompt:(prompts&&prompts[k])||""}));
-  out.insertAdjacentHTML("beforeend",`<div class="mk-res">${fs.map((f,k)=>`<figure><button type="button" class="mk-rt" data-k="${k}" aria-label="Open result ${k+1}"><img src="/api/thumb/${esc(encodeURIComponent(f))}" alt=""></button>${act==="recursify"?`<button type="button" class="mk-ag" data-o="again" data-f="${esc(f)}">↻ Again</button>`:""}</figure>`).join("")}</div>`);
+  out.insertAdjacentHTML("beforeend",`<div class="mk-res">${fs.map((f,k)=>`<figure><button type="button" class="mk-rt" data-k="${k}" aria-label="Open result ${k+1}"><img src="/api/thumb/${esc(encodeURIComponent(f))}" alt=""></button>${act==="recursify"?`<button type="button" class="mk-ag" data-o="again" data-f="${esc(f)}">Again</button>`:""}</figure>`).join("")}</div>`);
   out.querySelectorAll(".mk-res").forEach(r=>r.onclick=e=>{const t=e.target.closest(".mk-rt");if(t)openViewer(list,+t.dataset.k,{from:t});});
   // the mini show is presenting these pictures (Keep / Open in Library there): the viewer waits to be asked
   if(!(window.OMTShow&&OMTShow.miniShowing&&OMTShow.miniShowing()))openViewer(list,0,{from:out.lastElementChild&&out.lastElementChild.querySelector(".mk-rt")});};
@@ -523,8 +583,8 @@ function openMake(act,items,opts={}){closeMake();if(V.el)closeViewer();
     if(r.story_ref&&!r.story)out.insertAdjacentHTML("beforeend",`<h4>Story</h4><div class="mk-card"><p class="mk-txt mk-held">Written and kept on the server: unlock Troubleshooting to read it.</p></div>`);
     if(r.story)out.insertAdjacentHTML("beforeend",`<h4>Story</h4><div class="mk-card"><p class="mk-txt mk-story">${esc(r.story)}</p><div class="mk-row"><button type="button" data-o="copy">Copy</button><button type="button" data-o="note">Save as note</button></div><span class="mk-said" role="status"></span></div>`);
     if(r.beats&&r.beats.length){MK.beats=r.beats.map((b,k)=>({...b,image:r.files&&r.files[k]?"/out/"+r.files[k]:null}));
-     out.insertAdjacentHTML("beforeend",`<h4>Film beats</h4><div class="mk-card"><ol class="mk-beats">${r.beats.map(b=>`<li>${b.prompt&&(OMTPriv.unlocked||!OMTPriv.hiding)?esc(b.prompt):esc([b.title,b.line].filter(Boolean).join(": "))}<small>${(OMTPriv.unlocked||!OMTPriv.hiding)?esc([b.camera,b.motion].filter(Boolean).join(" · ")):""}</small></li>`).join("")}</ol>
-      <div class="mk-row"><button type="button" class="mk-prim" data-o="film">🎬 Send to Film</button></div><span class="mk-said" role="status"></span></div>`);}
+     out.insertAdjacentHTML("beforeend",`<h4>Film beats</h4><div class="mk-card"><ol class="mk-beats">${r.beats.map(b=>`<li>${b.prompt&&(OMTPriv.unlocked||!OMTPriv.hiding)?esc(b.prompt):esc([b.title,b.line].filter(Boolean).join(": "))}<small>${(OMTPriv.unlocked||!OMTPriv.hiding)?esc([b.camera,b.motion].filter(Boolean).join(". ")):""}</small></li>`).join("")}</ol>
+      <div class="mk-row"><button type="button" class="mk-prim" data-o="film">Send to Film</button></div><span class="mk-said" role="status"></span></div>`);}
     if(r.files&&r.files.length){out.insertAdjacentHTML("beforeend","<h4>Pictures</h4>");showFiles(r.files,(r.beats||[]).map(b=>b.prompt));}}},
   recursify:{draw(){body.innerHTML=`<label class="mk-f mk-col">Change (blank: the writer picks one small change per picture)<textarea data-in="change" data-rw-goal="nudge" rows="2" maxlength="300" placeholder="e.g. looking over his shoulder"></textarea></label>${num("n","Pictures",4,1,6)}`;
     const sync=()=>{const c=clean(val("change"));setIns(recText(c||"‹a small change the writer picks for each picture›"));};$m('[data-in="change"]').oninput=sync;sync();},
@@ -549,8 +609,8 @@ function openMake(act,items,opts={}){closeMake();if(V.el)closeViewer();
     if(!this.ready){this.ready=true;$m(".mk-mi").hidden=false;$m('[data-in="ins"]').value=r.instruction||"";setIns(this.ins());go.textContent="Render";
      err.textContent=r.note?r.note+".":"";try{$m('[data-in="ins"]').focus();}catch(_){}return"again";}
     showFiles(r.files,[r.instruction]);}},
-  frankenstein:{draw(){body.innerHTML=`<p class="mk-note">For each part, pick the picture it comes from. "—" leaves the part out.</p>
-    <table class="mk-grid"><thead><tr><th scope="col">Part</th>${used.map((x,k)=>`<th scope="col"><img src="/api/thumb/${esc(encodeURIComponent(x.file))}" alt="Picture ${k+1}"><span>${k+1}</span></th>`).join("")}<th scope="col">—</th></tr></thead>
+  frankenstein:{draw(){body.innerHTML=`<p class="mk-note">For each part, pick the picture it comes from, or leave the part out.</p>
+    <table class="mk-grid"><thead><tr><th scope="col">Part</th>${used.map((x,k)=>`<th scope="col"><img src="/api/thumb/${esc(encodeURIComponent(x.file))}" alt="Picture ${k+1}"><span>${k+1}</span></th>`).join("")}<th scope="col">None</th></tr></thead>
     <tbody>${MK_PARTS.map((p,i)=>`<tr><th scope="row">${p}</th>${used.map((x,k)=>`<td><input type="radio" name="mk-fr-${p}" value="${k+1}" aria-label="${p} from picture ${k+1}"${i%used.length===k?" checked":""}></td>`).join("")}<td><input type="radio" name="mk-fr-${p}" value="0" aria-label="leave out the ${p}"></td></tr>`).join("")}</tbody></table>
     ${num("n","Pictures",3,2,4)}`;const sync=()=>setIns(frankText(this.parts()));body.addEventListener("change",sync);sync();},
    parts(){const a={};for(const p of MK_PARTS){const v=+(($m(`[name="mk-fr-${p}"]:checked`)||{}).value||0);if(v)a[p]=v;}return a;},
@@ -560,20 +620,21 @@ function openMake(act,items,opts={}){closeMake();if(V.el)closeViewer();
     setIns("For each picture: "+frankText(Object.fromEntries(MK_PARTS.map(p=>[p,"‹k›"]))).replace(/‹k›/g,"‹random 1–"+used.length+"›"));},
    body(){const s=val("seed").trim();return{files,n:nOf("n",1,12),...(s?{seed:parseInt(s,10)}:{})};},
    done(r){showFiles(r.files,(r.assignments||[]).map(frankText));
-    if(r.assignments&&r.assignments.length)out.insertAdjacentHTML("afterbegin",`<ol class="mk-beats">${r.assignments.map(a=>`<li>${esc(MK_PARTS.map(p=>p+" "+a[p]).join(" · "))}</li>`).join("")}</ol>`);}}};
+    if(r.assignments&&r.assignments.length)out.insertAdjacentHTML("afterbegin",`<ol class="mk-beats">${r.assignments.map(a=>`<li>${esc(MK_PARTS.map(p=>p+" "+a[p]).join(", "))}</li>`).join("")}</ol>`);}}};
  spec=specs[act];go.textContent=spec.go||"Render";spec.draw();
  body.querySelectorAll("[data-rw-goal]").forEach(t=>{t.dataset.rwContext=used.map(x=>x.hidden?"":(x.prompt||"")).filter(Boolean).map((p,k)=>`Picture ${k+1}: ${p}`).join("\n").slice(0,2000);});
 
+ const inView=e=>e&&e.scrollIntoView({block:"nearest",behavior:RM.matches?"auto":"smooth"});   // the sheet is often taller than a phone
  // live progress for a running render job: follows "<job>" and "<job>.<k>" on /api/progress
  const live=(job,expect)=>{const box=$m(".mk-live"),lt=$m(".mk-lt"),bi=$m(".mk-bar1 i"),pv=$m(".mk-pv"),cx=$m(".mk-cx");
-  box.hidden=false;cx.hidden=!!spec.writer;cx.disabled=false;cx.textContent="Cancel";const seen=[],t0=Date.now();lt.textContent=spec.writer?"The writer is working…":"Queued…";
+  box.hidden=false;cx.hidden=!!spec.writer;cx.disabled=false;cx.textContent="Cancel";const seen=[],t0=Date.now();lt.textContent=spec.writer?"The writer is working…":"Waiting for its turn…";inView(box);
   if(MK.poll)clearInterval(MK.poll);
   MK.poll=setInterval(async()=>{if(document.hidden)return;let p;try{p=await(await fetch("/api/progress",{cache:"no-store"})).json();}catch(_){return;}
    const el=((Date.now()-t0)/1000).toFixed(0)+"s";
-   if(!p.job||(p.job!==job&&!String(p.job).startsWith(job+"."))){if(!spec.writer)lt.textContent=(seen.length?"Between pictures":"Writing or waiting for the GPU")+" · "+el;return;}
+   if(!p.job||(p.job!==job&&!String(p.job).startsWith(job+"."))){if(!spec.writer)lt.textContent=(seen.length?"Between pictures, ":"Writing, or waiting for its turn, ")+el;return;}
    if(!seen.includes(p.job))seen.push(p.job);
    const pct=p.total?Math.round(100*p.step/p.total):0,ph=p.phase==="denoising"?`step ${p.step}/${p.total||"?"}`:(p.phase||"");
-   lt.textContent=`Picture ${seen.length}${expect?" of "+expect:""} · ${ph} · ${el}`;bi.style.transform=`scaleX(${(p.phase==="denoising"?pct:p.phase==="loading"?6:p.phase==="decoding"?97:0)/100})`;
+   lt.textContent=`Picture ${seen.length}${expect?" of "+expect:""}, ${ph}, ${el}`;bi.style.transform=`scaleX(${(p.phase==="denoising"?pct:p.phase==="loading"?6:p.phase==="decoding"?97:0)/100})`;
    if(p.preview&&pv.dataset.src!==p.preview){pv.dataset.src=p.preview;pv.innerHTML=`<img src="${p.preview}" alt="Preview">`;}},500);
   return()=>{clearInterval(MK.poll);MK.poll=null;box.hidden=true;pv.innerHTML="";pv.dataset.src="";bi.style.transform="";};};
 
@@ -587,15 +648,15 @@ function openMake(act,items,opts={}){closeMake();if(V.el)closeViewer();
   const resubmit=nid=>post("/api/lib/"+(MK_API[act]||act),{...base,...b,job:nid,...(b.seed!=null?{seed:Math.floor(Math.random()*2**31)}:{})});
   const stop=live(job,b.n||(act==="describe"||spec.writer?0:1));let r,lost=false;
   // a dropped connection (TypeError) may leave the job running (the panel keeps following it); a non-JSON 5xx ends it
-  try{r=await post("/api/lib/"+(MK_API[act]||act),{...base,...b,job});}catch(e){lost=e instanceof TypeError;r={ok:false,error:lost?"lost connection. The job may still be running: see the Running tab":"the server answered with an error"};}
+  try{r=await post("/api/lib/"+(MK_API[act]||act),{...base,...b,job});}catch(e){lost=e instanceof TypeError;r={ok:false,error:lost?"lost connection. The job may still be running: see Activity":"the server answered with an error"};}
   if(mini&&!lost)safeShow(()=>OMTShow.settle(job,r));
   stop();MK.busy=false;MK.job=null;if(!MK.el)return;go.disabled=false;
-  if(!r.ok&&!(r.files&&r.files.length)){err.textContent=(r.cancelled?"Cancelled.":"Failed: "+(r.error||"unknown error"));return;}
-  const again=spec.done(r);if(again==="again")return;
+  if(!r.ok&&!(r.files&&r.files.length)){err.textContent=(r.cancelled?"Cancelled.":"Failed: "+String(r.error||"unknown error").replace(/^[A-Za-z]*Error: /,""));inView(err);return;}
+  const again=spec.done(r);if(again==="again")return;inView(out.lastElementChild);
   err.textContent=[r.cancelled?`Cancelled: ${r.files.length} finished before that.`:"",!r.ok&&!r.cancelled?`Failed: ${r.error||"unknown error"}. The ${r.files.length} that finished were kept.`:"",r.note?r.note+".":"",r.stack_note?r.stack_note+".":""].filter(Boolean).join(" ");
   if(r.files&&r.files.length){try{await refreshLib();}catch(_){}try{await stacksFetch();}catch(_){}if(lbq(".lb-grid"))reloadLib();}};
  back.addEventListener("click",async e=>{if(e.target===back&&!MK.busy)return closeMake();const b=e.target.closest("[data-mk]");if(!b)return;
-  if(b.dataset.mk==="close"){if(MK.busy&&!confirm("Close this sheet? The job keeps running (see the Running tab)."))return;MK.busy=false;return closeMake();}
+  if(b.dataset.mk==="close"){if(MK.busy&&!confirm("Close this sheet? The job keeps running (see Activity)."))return;MK.busy=false;return closeMake();}
   if(b.dataset.mk==="go")return run();
   if(b.dataset.mk==="cancel"&&MK.job){b.disabled=true;b.textContent="Cancelling…";try{const r=await post(`/api/jobs/${encodeURIComponent(MK.job)}/cancel`,{});if(!r.ok){b.textContent=r.error||"Could not cancel";}}catch(_){b.textContent="Could not cancel";}}});
  MK.key=e=>{if(e.key!=="Escape"||V.el||!MK.el)return;if(document.querySelector(".adj-back"))return;e.preventDefault();e.stopImmediatePropagation();if(!MK.busy)closeMake();};
@@ -604,45 +665,38 @@ function openMake(act,items,opts={}){closeMake();if(V.el)closeViewer();
  return back;}
 window.openMake=openMake;
 // the Troubleshooting unlock (or the switch) changed: redraw what shows prompts (the viewer's Prompt row, search)
-addEventListener("omt:priv",()=>{if(V.el)updateUI();if(lbq(".lb-grid"))draw();});
+addEventListener("omt:priv",()=>{if(V.el)updateUI();if(lbq(".lb-grid")){const i=lbq(".lb-search");if(i)i.placeholder=seekWord();draw();}});
 
-const soon=(act,icon,label)=>({act,icon,label,soon:1,need:()=>"Coming in a later update"});   // the making actions (a later task wires them)
 const kindsOf=s=>new Set(s.map(x=>x.kind));
+// what can be done with the picked ones. need() says why not; note: what it is for
 const TGACTS=[
- {act:"join",icon:"⊞",label:"Join",need:s=>s.some(x=>x.note)?"Notes can't be joined":s.length<2?"Tag at least 2 to join":kindsOf(s).size>1?"Join pictures or videos, not both":!s.every(isSrv)?"Items saved only on this device can't be joined":null,run:doJoin},
- {act:"delete",icon:"🗑",label:"Delete",danger:1,need:s=>s.some(x=>x.note)?"A note is not a library file. Use Remove from stack.":s.length?null:"Tag something first",run:doDelete},
- {act:"stack",icon:"＋",label:"Add to stack",need:s=>!s.length?"Tag something first":!s.some(isSrv)?"Only items on the server can go in a stack":null,run:doStack},
- {act:"cast",icon:"★",label:"Add to cast",need:s=>!s.length?"Tag something first":!s.some(x=>x.kind==="image")?"Only pictures can join the cast":null,run:doCast},
- ...["describe","fable","meld","frankenstein","stir","recursify","fester"].map(mkAct)];
-window.tagActions=TGACTS;   // later tasks set .need(sel) / .run(sel) on these
+ {act:"stack",need:s=>!s.length?"Pick something first":!s.some(isSrv)?"Only items on the server can go in a stack":null,run:s=>doStack(s)},
+ {act:"delete",need:s=>s.some(x=>x.note)?"A note is not a library file. Take it out of the stack instead.":s.length?null:"Pick something first",run:s=>doDelete(s)},
+ ...["meld","frankenstein","stir","fable","recursify","fester","describe"].map(mkAct),
+ {act:"join",label:"Join",note:"Clips one after another, or pictures side by side",need:s=>s.some(x=>x.note)?"Notes can't be joined":s.length<2?"Pick 2 or more":kindsOf(s).size>1?"Pick pictures or clips, not both":!s.every(isSrv)?"Items saved only on this device can't be joined":null,run:s=>doJoin(s)},
+ {act:"cast",label:"Add to the cast",note:"The people in your film, up to 4 pictures",need:s=>!s.length?"Pick something first":!s.some(x=>x.kind==="image")?"Only pictures can join the cast":null,run:s=>doCast(s)}];
+const actsNow=()=>ST.open?STACKACTS:TGACTS;
 
-function tagBar(actions){
- if(actions){TG.acts=actions;if(TG.bar){TG.bar.remove();TG.bar=null;}}
- const acts=TG.acts||TGACTS,show=TG.on&&curRoute()==="library";let b=TG.bar;
- if(!b){if(!show)return null;
-  b=TG.bar=document.createElement("div");b.className="tg-bar";b.setAttribute("role","toolbar");b.setAttribute("aria-label","Tag-It actions");
-  b.innerHTML=`<div class="tg-row"><span class="tg-n" aria-live="polite"></span>
-    <button type="button" class="tg-l" data-t="all">Select all</button><button type="button" class="tg-l" data-t="clear">Clear</button>
-    <span class="tg-msg" role="status" aria-live="polite"></span><button type="button" class="tg-l tg-done" data-t="done">Done</button></div>
-   <div class="tg-acts">${acts.map(a=>`<button type="button" class="tg-a${a.danger?" tg-danger":""}${a.soon?" tg-soon":""}" data-act="${a.act}"><span aria-hidden="true">${a.icon}</span>${a.label}</button>`).join("")}</div>`;
-  b.addEventListener("click",onBar);document.body.append(b);void b.offsetWidth;}
- const sel=libSelection();
- b.querySelector(".tg-n").textContent=`${sel.length} tagged`;
- b.querySelector(".tg-msg").textContent=TG.msg;
- for(const a of acts){const x=b.querySelector(`[data-act="${a.act}"]`);if(!x)continue;const why=TG.busy?"Working…":a.need?a.need(sel):null;x.disabled=!!why;x.title=why||"";}
- b.querySelectorAll('.tg-l[data-t="all"],.tg-l[data-t="clear"]').forEach(x=>x.disabled=TG.busy);
- b.classList.toggle("on",show);return b;}
-window.tagBar=tagBar;
+// the bar: the five things done most often; the rest is behind "Make with"
+function tagBar(){const show=TG.on&&curRoute()==="library",v=$("#view-library");let b=TG.bar;
+ if(!b){if(!show)return null;b=TG.bar=document.createElement("div");b.className="selbar";b.setAttribute("role","toolbar");b.setAttribute("aria-label","With the picked ones");b.addEventListener("click",onBar);document.body.append(b);}
+ const sel=libSelection(),n=sel.length,srv=sel.some(isSrv),B=(k,i,t,off,cls="")=>`<button type="button" data-t="${k}" class="${cls}"${off||TG.busy?" disabled":""}>${ic(i)}<span>${t}</span></button>`;
+ b.hidden=!show;const h=`<p class="tg-n" role="status" aria-live="polite"><b>${TG.busy&&TG.msg?esc(TG.msg):n?`${n} picked`:"Tap to pick"}</b>${TG.busy?"":`<button type="button" class="txt" data-t="${n?"clear":"all"}">${n?"Clear":"Pick all"}</button>`}</p>
+  <div class="acts">${B("good","ok","Good",!srv,"good")+B("bad","x","Bad",!srv,"bad")+B("more","star","Make with",!n)+(ST.open?B("unstack","stack","Take out",!n):B("stack","stack","Stack",!srv))+B("delete","trash","Delete",!n||sel.some(x=>x.note))}</div>`;
+ if(b._h!==h){const f=document.activeElement&&b.contains(document.activeElement)&&document.activeElement.dataset.t;b._h=h;b.innerHTML=h;if(f){const x=b.querySelector(`[data-t="${f}"]`)||b.querySelector(".txt");if(x)x.focus();}}
+ if(v)v.style.paddingBottom=show?"150px":"";return b;}
 
-async function onBar(e){const t=e.target.closest("[data-t]"),a=e.target.closest("[data-act]");
- if(t&&!t.disabled){const k=t.dataset.t;
-  if(k==="done")return TG.busy?null:setTag(false);
-  if(k==="clear"){tagged.clear();tagItems.clear();say("");return paintTags();}
-  if(k==="all"){let n=0;for(const it of LB.view)if(it.id!=null){tagSet(it,true);n++;}
-   paintTags();return say(n?`Selected ${n} shown${LB.done?"":" (more load as you scroll)"}`:"Nothing to select");}}
- if(a&&!a.disabled&&!TG.busy){const d=(TG.acts||TGACTS).find(x=>x.act===a.dataset.act);if(!d||!d.run)return;
-  const sel=libSelection();closePop();
-  try{await d.run(sel);}catch(err){TG.busy=false;say("Failed: "+(err.message||err),9000);}}}
+async function onBar(e){const t=e.target.closest("[data-t]");if(!t||t.disabled||TG.busy)return;const k=t.dataset.t,sel=libSelection();
+ if(k==="clear"){tagged.clear();tagItems.clear();return paintTags();}
+ if(k==="all"){let n=0;for(const it of LB.view)if(it.id!=null){tagSet(it,true);n++;}paintTags();if(n&&!LB.done&&!ST.open)say(`Picked the ${n} that are loaded. More load as you scroll.`);return;}
+ if(k==="good"||k==="bad"){const l=sel.filter(isSrv),ok=await busy(`Marking ${l.length}…`,()=>mark(l,k));if(ok){setTag(false);UI.toast(`${l.length} marked ${k}.`,{action:"Undo",run:()=>mark(l,null)});}return;}
+ if(k==="more")return makeWith(sel);
+ return runAct(actsNow().find(x=>x.act===k),sel);}
+async function runAct(a,sel){if(!a)return;const why=a.need&&a.need(sel);if(why)return say(why);
+ try{await a.run(sel);}catch(err){TG.busy=false;say("That did not work: "+(err.message||err),9000);}}
+function makeWith(sel){const l=actsNow().filter(a=>a.label);
+ const d=UI.sheet({title:`Make with ${plural(sel.length,"item")}`,done:"Close",body:l.map(a=>{const why=a.need?a.need(sel):null;return UI.optRow({attr:`data-w="${a.act}"`,name:a.label,note:why||a.note||"",off:!!why},false);}).join("")});
+ d.addEventListener("click",e=>{const b=e.target.closest("[data-w]");if(!b||b.disabled)return;d.close();runAct(l.find(a=>a.act===b.dataset.w),sel);});}
 
 // ---- Join: clips are stitched into one clip, pictures laid side by side on one sheet (server: POST /api/lib/join) ----
 async function doJoin(sel){const vids=sel[0].kind==="video",n=sel.length;
@@ -657,14 +711,14 @@ async function doJoin(sel){const vids=sel[0].kind==="video",n=sel.length;
  let it;try{const p=await libPage(0,1);if(p.items[0]&&p.items[0].file===r.file)it=p.items[0];}catch(_){}
  if(!it){const top=LB.items[0];it=libMap({file:r.file,kind:vids?"video":"image",prompt:"Joined: "+sel.map(x=>x.file).join(", "),t:Math.max(Date.now()/1000,top?top.t+1:0)});}
  if(!LB.ids.has(it.id)){LB.ids.add(it.id);LB.items.unshift(it);LB.off++;if(LB.total!=null)LB.total++;}
- tagged.clear();tagItems.clear();draw();scrollTo({top:0,behavior:RM.matches?"auto":"smooth"});
+ setTag(false);draw();scrollTo({top:0,behavior:RM.matches?"auto":"smooth"});
  refreshLib();
- say(`Joined ${n} ${vids?"clips":"pictures"} into ${r.file}`+(LB.filter!=="all"&&LB.filter!==it.kind?" (change the filter to see it)":""),9000);}
+ UI.toast(`Joined ${plural(n,vids?"clip":"picture")}.`,{ms:9000,action:"Show",run:()=>openViewer([it],0)});}
 
 // ---- Delete: one confirm with the count; locked-stack items are refused by the server, skipped and listed ----
 async function doDelete(sel){const n=sel.length,onScr=new Set(LB.view.map(x=>x.id)),off=sel.filter(x=>!onScr.has(x.id)).length;
  if(!confirm(`Move ${n} item${n>1?"s":""} to the server trash (out/trash)? ${n>1?"They disappear":"It disappears"} from every device. Items in a locked stack are skipped.`
-  +(off?` ${off} of the ${n} tagged ${off>1?"are":"is"} not on this screen (tagged in the viewer).`:"")))return;
+  +(off?` ${off} of the ${n} picked ${off>1?"are":"is"} not on this screen (picked in the viewer).`:"")))return;
  const res=await busy(`Deleting ${n}…`,async()=>{const out={done:[],locked:[],fail:[]};
   for(const it of sel){
    try{if(isSrv(it)){const r=await post("/api/library/delete",{file:it.file});
@@ -676,39 +730,31 @@ async function doDelete(sel){const n=sel.length,onScr=new Set(LB.view.map(x=>x.i
  const ids=new Set(res.done.map(x=>x.id));
   for(const it of res.done){tagged.delete(it.id);tagItems.delete(it.id);document.dispatchEvent(new CustomEvent("omt:deleted",{detail:{id:it.id,file:it.file}}));}
  try{await refreshLib();}catch(_){}
- paintTags();
- let t=`Deleted ${res.done.length}.`;
+ if(!tagged.size)setTag(false);else paintTags();
+ let t=`${plural(res.done.length,"item")} moved to the trash.`;
  if(res.locked.length)t+=` Skipped ${res.locked.length} in locked stacks: ${[...new Set(res.locked.map(x=>x.why))].join(", ")}.`;
  if(res.fail.length)t+=` ${res.fail.length} failed: ${[...new Set(res.fail.map(x=>x.why))].join("; ")}.`;
  say(t,15000);}
 
 // ---- Add to stack: pick one, or make a new model / rend stack from the selection ----
-function openPop(html){closePop();const p=document.createElement("div");p.className="tg-pop";p.setAttribute("role","dialog");p.setAttribute("aria-label","Add to stack");
- p.innerHTML=html;document.body.append(p);TG.pop=p;void p.offsetWidth;p.classList.add("on");
- const f=p.querySelector("input");if(f)try{f.focus({preventScroll:true});}catch(_){}return p;}
-function closePop(){if(TG.pop){TG.pop.remove();TG.pop=null;}}
 async function doStack(sel){const srv=sel.filter(isSrv),left=sel.length-srv.length,files=srv.map(x=>x.file);let stacks=[];
- const p=openPop(`<h3>Add ${files.length} to a stack</h3>${left?`<p class="tg-note">${left} saved only on this device can't go in a stack and are left out.</p>`:""}
-  <div class="tg-new"><label for="tg-name">New stack</label><input id="tg-name" class="tg-name" maxlength="60" placeholder="Name (optional)" autocomplete="off">
-   <div class="tg-two"><button type="button" data-new="model">New model stack</button><button type="button" data-new="rend">New rend stack</button></div></div>
-  <div class="tg-h">Existing stacks</div><div class="tg-list">Loading…</div>
-  <button type="button" class="tg-cancel" data-pop="close">Cancel</button>`);
- p.onclick=async e=>{const c=e.target.closest("button");if(!c||TG.busy)return;if(c.dataset.pop==="close")return closePop();
-  const nm=p.querySelector(".tg-name").value.trim(),before=c.dataset.sid?(stacks.find(s=>s.id===c.dataset.sid)||{items:[]}).items.length:0;
+ const d=UI.sheet({title:`Add ${plural(files.length,"item")} to a stack`,done:"Cancel",body:`${left?`<p class="sub">${left} saved only on this device can't go in a stack and ${left>1?"are":"is"} left out.</p>`:""}<div class="tg-list"><p class="sub">Loading…</p></div>
+  <h3>A new stack</h3><input class="tg-name" maxlength="60" placeholder="Name" aria-label="Name of the new stack" autocomplete="off">
+  <div class="btns"><button type="button" class="chip" data-new="model">New model stack</button><button type="button" class="chip" data-new="rend">New rend stack</button></div><p class="sub">${TYPES.model} ${TYPES.rend}</p>`});
+ d.addEventListener("click",async e=>{const c=e.target.closest("[data-new],[data-sid]");if(!c||TG.busy)return;
+  const nm=d.querySelector(".tg-name").value.trim(),before=c.dataset.sid?(stacks.find(s=>s.id===c.dataset.sid)||{items:[]}).items.length:0;d.close();
   const r=await busy("Adding to the stack…",async()=>{try{
     if(c.dataset.new)return await post("/api/stacks",{name:nm,type:c.dataset.new,items:files});
-    if(c.dataset.sid)return await post(`/api/stacks/${encodeURIComponent(c.dataset.sid)}/add`,{files});
-    return null;}catch(err){return{ok:false,error:err.message};}});
-  if(!r)return;closePop();
-  if(!r.ok)return say("Not added: "+(r.error||"refused"),12000);
-  const st=r.stack||{},got=(st.items||[]).length,sk=(r.skipped||[]).length;
-  let t=c.dataset.new?`Made ${c.dataset.new} stack "${st.name}" with ${got} item${got===1?"":"s"}.`
+    return await post(`/api/stacks/${encodeURIComponent(c.dataset.sid)}/add`,{files});}catch(err){return{ok:false,error:"can't reach the server"};}});
+  if(!r||!r.ok)return say("Not added: "+((r&&r.error)||"refused"),12000);
+  const st=r.stack||{},got=(st.items||[]).length,sk=(r.skipped||[]).length;stacksFetch();
+  let t=c.dataset.new?`Made "${st.name}" with ${plural(got,"item")}.`
    :`Added ${got-before} to "${st.name}"${got-before<files.length?` (${files.length-(got-before)} already there)`:""}.`;
-  if(sk)t+=` ${sk} skipped (hidden).`;if(left)t+=` ${left} left out (only on this device).`;
-  say(t,12000);};
+  if(sk)t+=` ${sk} skipped (hidden).`;if(left)t+=` ${left} left out (only on this device).`;if(TG.on)setTag(false);
+  UI.toast(t,{ms:9000,action:"Open",run:()=>{closeViewer();openStack(st.id);}});});
  try{const j=await(await fetch("/api/stacks",{cache:"no-store"})).json();stacks=(j.stacks||[]).filter(s=>!s.locked_out&&s.type!=="cast");}catch(_){}
- const L=p.querySelector(".tg-list");if(!L)return;
- L.innerHTML=stacks.length?stacks.map(s=>`<button type="button" data-sid="${esc(s.id)}"><b>${esc(s.name||"(unnamed)")}</b><small>${esc(s.type)} · ${(s.items||[]).length} item${(s.items||[]).length===1?"":"s"}${s.locked?" · locked":""}</small></button>`).join(""):"No stacks yet.";}
+ const L=d.querySelector(".tg-list");if(!L)return;
+ L.innerHTML=stacks.length?stacks.map(s=>UI.optRow({attr:`data-sid="${esc(s.id)}"`,name:s.name||"(unnamed)",note:aboutStack(s)},false)).join(""):`<p class="sub">No stacks yet.</p>`;}
 
 // ---- Add to cast (max 4, pictures only) ----
 async function doCast(sel){const imgs=sel.filter(x=>x.kind==="image"),other=sel.length-imgs.length;let added=0,had=0,full=0,miss=0,why="";
@@ -717,13 +763,12 @@ async function doCast(sel){const imgs=sel.filter(x=>x.kind==="image"),other=sel.
   if(state.castIds.length>=4){full++;continue;}
   const r=await castToggle(it.id);if(r.ok)added++;else{miss++;why=r.error||"";}}});
  paintCast();
- let t=`Added ${added} to the cast (${state.castIds.length}/4).`;
+ if(!miss&&!full)setTag(false);let t=`Added ${added} to the cast (${state.castIds.length} of 4).`;
  if(had)t+=` ${had} already in it.`;if(full)t+=` ${full} not added: the cast holds 4.`;if(miss)t+=` ${miss} could not be added${why?" ("+why+")":""}.`;if(other)t+=` ${other} clip${other>1?"s":""} skipped.`;
  say(t,10000);}
 
 // ---- drag-select (mouse): press on a tile and sweep across others; the range from the first tile to the one under the pointer takes the first tile's new state ----
 document.addEventListener("pointerdown",e=>{
- if(TG.pop&&!e.target.closest(".tg-pop,.tg-bar"))closePop();
  if(!TG.on||e.pointerType!=="mouse"||e.button!==0)return;
  const t=e.target.closest&&e.target.closest("#view-library .lb-tile");if(!t)return;
  const k=+t.dataset.k,it=LB.view[k];if(!it||it.id==null)return;
@@ -737,10 +782,10 @@ document.addEventListener("pointermove",e=>{const d=TG.drag;if(!d)return;
  paintTags();});
 const dragEnd=()=>{const d=TG.drag;TG.drag=null;if(d&&d.moved){TG.skipClick=true;setTimeout(()=>{TG.skipClick=false;},80);}};
 document.addEventListener("pointerup",dragEnd);document.addEventListener("pointercancel",dragEnd);
-document.addEventListener("keydown",e=>{if(e.key!=="Escape"||!TG.on||V.el||curRoute()!=="library")return;
- if(TG.pop)closePop();else if(!TG.busy)setTag(false);});
+document.addEventListener("keydown",e=>{if(e.key!=="Escape"||!TG.on||V.el||MK.el||UI.isOpen()||curRoute()!=="library")return;
+ if(!TG.busy)setTag(false);});
 document.addEventListener("omt:deleted",e=>{if(tagged.delete(e.detail.id)){tagItems.delete(e.detail.id);paintTags();}});
-addEventListener("hashchange",()=>{closePop();if(curRoute()!=="library"){tagged.clear();tagItems.clear();viewerTags.clear();TG.on=false;TG.msg="";ST.pick=false;}tagBar();});
+addEventListener("hashchange",()=>{if(curRoute()!=="library"){tagged.clear();tagItems.clear();viewerTags.clear();TG.on=false;TG.msg="";ST.pick=false;}tagBar();});
 
 // ================= Stacks view (cards + stack page) =================
 // ST: open = id of the stack page that is showing (null = the cards), items = its tiles, pick = choosing a cover.
@@ -751,59 +796,55 @@ const countOf=st=>(st.items||[]).length;
 const fileCount=st=>(st.items||[]).filter(f=>!noteItem(f)).length;
 const stCallId=async(sid,path,body)=>{try{return await post(`/api/stacks/${encodeURIComponent(sid)}${path}`,body||{});}catch(e){return{ok:false,error:"lost connection ("+e.message+")"};}};
 const stCall=(path,body)=>stCallId(ST.open,path,body);
-function stMsg(t,ms=12000){const el=lbq(".st-msg");if(!el)return;el.textContent=t||"";el.hidden=!t;clearTimeout(ST.msgT);if(t&&ms)ST.msgT=setTimeout(()=>{el.textContent="";el.hidden=true;},ms);}
+const stMsg=t=>{if(t)UI.toast(t,{ms:7000});};
 function stackItems(st){return(st.items||[]).map(f=>{
  if(noteItem(f)){const t=state.notes[f]||"";return{id:f,kind:"note",note:true,text:t,prompt:t,file:null,src:""};}
- const lib=state.library.find(x=>x.file===f)||{};
- return libMap({file:f,kind:/\.(mp4|webm|mov)$/i.test(f)?"video":"image",prompt:lib.prompt||"",model:lib.model||null,seed:lib.seed,t:lib.ts?lib.ts/1000:0});});}
+ const lib=state.library.find(x=>x.file===f);if(lib)return{...lib,src:lib.b64,t:lib.ts/1000};
+ return SEEN.get(f)||libMap({file:f,kind:/\.(mp4|webm|mov)$/i.test(f)?"video":"image"});});}
 // the blank-tile colour: the stack's own, or one derived from its id
 function hslHex(h,s,l){s/=100;l/=100;const k=n=>(n+h/30)%12,a=s*Math.min(l,1-l),f=n=>l-a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1)));
  return"#"+[f(0),f(8),f(4)].map(x=>Math.round(x*255).toString(16).padStart(2,"0")).join("");}
 const HEX6=/^#[0-9a-f]{6}$/i;
 const stColor=st=>HEX6.test(st.color||"")?st.color:hslHex(parseInt(String(st.id).slice(0,4),16)%360||200,42,30);
-const stBadges=st=>`${st.locked?'<span class="st-b" role="img" aria-label="locked" title="Locked">🔒</span>':""}${st.hidden&&!st.locked_out?'<span class="st-b" role="img" aria-label="hidden by a PIN" title="Hidden by a PIN">👁</span>':""}${st.smoked?'<span class="st-b" role="img" aria-label="smoked" title="Smoked">🌫</span>':""}`;
+const TYPES={model:"A model stack keeps pictures of one person or thing together.",rend:"A rend stack holds clips, pictures and notes, and can become a film.",cast:"The people in your film, up to 4 pictures."};
+const aboutStack=st=>[plural(countOf(st),"item"),st.type+" stack",st.locked?"locked":"",st.hidden?"has a PIN":"",st.smoked?"smoked":""].filter(Boolean).join(", ");
 
 window.stackCard=st=>{const el=document.createElement("button");el.type="button";el.dataset.id=st.id;
  if(st.locked_out){el.className="st-card st-out";el.setAttribute("aria-label","Hidden stack. Enter the PIN to open it.");
-  el.innerHTML=`<span class="st-cov st-blank"><span class="st-lock" aria-hidden="true">🔒</span></span><span class="st-name">Hidden</span><span class="st-meta">Enter the PIN to open</span>`;return el;}
- const n=countOf(st);el.className="st-card"+(st.smoked?" smk":"");el.setAttribute("aria-label",`${st.name}, ${n} item${n===1?"":"s"}`);
- el.innerHTML=`<span class="st-cov" style="background:${esc(stColor(st))}">${st.cover?`<img src="/api/thumb/${encodeURIComponent(st.cover)}" alt="" loading="lazy">`:""}</span>
-  <span class="st-name">${esc(st.name||"(unnamed)")}</span><span class="st-meta">${n} item${n===1?"":"s"} · ${esc(st.type)}</span><span class="st-badges">${stBadges(st)}</span>`;
- const im=el.querySelector("img");if(im)im.onerror=()=>im.remove();   // the cover file is gone (404): the blank tile in the stack's colour shows
+  el.innerHTML=`<span class="st-cov one">${ic("lock")}</span><b>Hidden</b><small>Enter the PIN to open</small>`;return el;}
+ el.className="st-card"+(st.smoked?" smk":"");el.setAttribute("aria-label",`${st.name}, ${aboutStack(st)}`);
+ const files=(st.items||[]).filter(f=>!noteItem(f)),four=st.cover?[st.cover]:files.length>3?files.slice(0,4):files.slice(0,1);
+ el.innerHTML=`<span class="st-cov${four.length>1?"":" one"}" style="background:${esc(stColor(st))}">${four.map(f=>`<img src="${PRE+encodeURIComponent(f)}" alt="" loading="lazy">`).join("")}</span><b>${esc(st.name||"(unnamed)")}</b><small>${esc(aboutStack(st))}</small>`;
+ el.querySelectorAll("img").forEach(im=>{im.onerror=()=>im.remove();});   // the cover file is gone (404): the stack's colour shows
  return el;};
-function drawStacks(){const box=lbq(".lb-stacks");if(!box)return;const g=box.querySelector(".st-grid"),none=box.querySelector(".st-none");
- g.replaceChildren(...state.stacks.map(window.stackCard));none.hidden=state.stacks.length>0;
+function drawStacks(){const box=lbq(".lb-stacks");if(!box)return;const g=box.querySelector(".st-grid"),add=document.createElement("button");
+ add.type="button";add.className="st-card st-add";add.dataset.sa="new";add.innerHTML=`<span class="st-cov one">${ic("plus")}</span><b>New stack</b><small>Keep things together</small>`;
+ g.replaceChildren(...state.stacks.map(window.stackCard),add);
  box.querySelector(".st-lockall").hidden=!state.stacks.some(s=>s.hidden&&!s.locked_out);}
 
-function drawPage(){const el=lbq(".st-page");if(!el)return;const st=curStack();el.hidden=!st;
+function drawPage(){const el=lbq(".st-page");if(!el)return;const st=curStack();el.hidden=!st;const chips=lbq(".lb-filters");if(chips)chips.hidden=!!st;
  if(!st){el.innerHTML="";el.dataset.sig="";return;}
- const n=countOf(st),cast=st.type==="cast",sig=JSON.stringify([st.name,st.locked,st.hidden,st.smoked,st.color,st.type,n,ST.pick]);
+ const sig=JSON.stringify([st.name,st.locked,st.hidden,st.smoked,st.color,st.type,countOf(st),ST.pick]);
  if(el.dataset.sig===sig)return;el.dataset.sig=sig;
- el.innerHTML=`<div class="st-h"><button type="button" class="st-back" data-sa="back">← Stacks</button><h2 class="st-title">${esc(st.name)}</h2>
-   <span class="st-badges">${stBadges(st)}</span><span class="st-sp"></span>
-   <details class="st-menu"><summary>Stack actions</summary><div class="st-mi">
-    ${st.type==="rend"?`<button type="button" data-sa="arrange">🎬 Make film</button><button type="button" data-sa="addnote">＋ Add note</button>`:""}
-    <button type="button" data-sa="mk-stir">🥄 Stir the stack</button><button type="button" data-sa="mk-frankenstein">🧟 Frankenstein a model</button>
-    <button type="button" data-sa="mk-meld">⧉ Meld</button><button type="button" data-sa="mk-describe">✍ Describe</button><button type="button" data-sa="mk-fable">📖 Fable</button>
-    ${cast?"":`<button type="button" data-sa="rename">Rename</button>`}
-    <button type="button" data-sa="cover">Set cover</button>
-    <button type="button" data-sa="adjust">Adjust (add from the library)</button>
-    <button type="button" data-sa="lock">${st.locked?"Unlock stack":"Lock stack"}</button>
-    ${cast?"":`<button type="button" data-sa="hide">${st.hidden?"Unhide (remove the PIN)":"Hide (set a PIN)"}</button>`}
-    <button type="button" data-sa="smoke">${st.smoked?"Stop smoking":"Smoke"}</button>
-    <label class="st-col">Colour <input type="color" data-sa="color" value="${esc(stColor(st))}"></label>
-    <a href="/api/stacks/${encodeURIComponent(st.id)}/rip" download data-sa="rip">Rip (download a zip)</a>
-    ${st.hidden?`<button type="button" data-sa="lockall">Lock again</button>`:""}
-    ${cast?"":`<button type="button" class="st-danger" data-sa="drop">Drop (delete the stack and its files)</button>`}
-   </div></details></div>
-  <div class="st-sub">${n} item${n===1?"":"s"} · ${esc(st.type)} stack${st.locked?" · locked":""}${cast?" · up to 4 pictures, used on the Film page":""}</div>
-  ${ST.pick?`<div class="st-pickbar" role="status">Tap a picture to make it the cover. <button type="button" data-sa="nocover">No cover</button><button type="button" data-sa="pickdone">Cancel</button></div>`:""}`;}
+ el.innerHTML=`<div class="st-h"><button type="button" class="back" data-sa="back">${ic("back")}Stacks</button><button type="button" class="chip" data-sa="menu">Stack actions</button></div>
+  <h2 class="st-title">${esc(st.name)}</h2><p class="sub">${esc(aboutStack(st))}</p>
+  ${ST.pick?`<div class="begin" role="status"><p>Tap a picture to make it the cover.</p><button type="button" class="chip" data-sa="nocover">No cover</button><button type="button" class="chip" data-sa="pickdone">Cancel</button></div>`:""}`;}
+// everything a stack can do: [action, name, what it is for]
+function stackMenu(st){const cast=st.type==="cast",row=([a,name,note,cls])=>`<button type="button" class="opt${cls?" "+cls:""}" data-sa="${a}"><span><b>${name}</b>${note?`<small>${note}</small>`:""}</span></button>`;
+ const l=[...(st.type==="rend"?[["arrange","Make film","Put its clips, pictures and notes in order"],["addnote","Add a note","A scene idea or a prompt. In a film it becomes a beat"]]:[]),
+  ["adjust","Add from the library",""],...["meld","frankenstein","stir","describe","fable"].map(a=>["mk-"+a,MK_INFO[a][0],MK_INFO[a][1]]),
+  ...(cast?[]:[["rename","Rename",""]]),["cover","Set the cover",""],["lock",st.locked?"Unlock":"Lock",st.locked?"Its items can be deleted again":"It can't be dropped and its items can't be deleted"],
+  ...(cast?[]:[["hide",st.hidden?"Remove the PIN":"Hide behind a PIN",st.hidden?"":"Out of sight on every page until the PIN is entered"]]),
+  ["smoke",st.smoked?"Stop smoking":"Smoke",st.smoked?"":"Blurs its pictures until you press one"],...(st.hidden?[["lockall","Lock again","Puts every hidden stack out of sight"]]:[])];
+ const d=UI.sheet({title:st.name||"Stack",done:"Close",body:l.map(row).join("")+`<label class="opt"><span><b>Colour</b><small>Shows when it has no cover</small></span><input type="color" data-sa="color" value="${esc(stColor(st))}"></label>
+  <a class="opt" href="/api/stacks/${encodeURIComponent(st.id)}/rip" download data-sa="rip"><span><b>Download all</b><small>One zip file</small></span>${ic("save")}</a>${cast?"":row(["drop","Drop","Deletes the stack and moves its files to the trash","danger"])}`});
+ d.addEventListener("click",e=>{const b=e.target.closest("button[data-sa]");if(!b)return;d.close();stackAct(b.dataset.sa);});
+ d.addEventListener("change",async e=>{const i=e.target.closest('input[data-sa="color"]');if(!i)return;
+  const r=await stCall("",{color:i.value});if(!r.ok)return stMsg("Colour not changed: "+(r.error||"refused"));applyStacks(state.stacks.map(s=>s.id===r.stack.id?r.stack:s));});}
 
-function resetTags(){tagged.clear();tagItems.clear();viewerTags.clear();TG.on=false;TG.msg="";closePop();applyTagUI();}
-function swapBar(){tagBar(ST.open?STACKACTS:TGACTS);}
-function leaveStack(){if(!ST.open&&!ST.pick)return;stMsg("");ST.open=null;ST.pick=false;ST.items=[];resetTags();swapBar();if(lbq(".lb-grid"))draw();}
-function reloadLib(){if(!lbq(".lb-grid"))return;LB.gen++;
- Object.assign(LB,{items:[],ids:new Set(),off:0,total:null,done:false,loading:false,err:"",tiles:new Map()});
+function resetTags(){tagged.clear();tagItems.clear();viewerTags.clear();TG.on=false;TG.msg="";applyTagUI();}
+function leaveStack(){if(!ST.open&&!ST.pick)return;ST.open=null;ST.pick=false;ST.items=[];resetTags();if(lbq(".lb-grid"))draw();}
+function reloadLib(){if(!lbq(".lb-grid"))return;fresh0();LB.tiles.clear();
  const st=curStack();if(ST.open&&st)ST.items=stackItems(st);resetTags();draw();more();}
 function syncOpen(){if(!lbq(".lb-grid"))return;
  if(ST.open){const st=curStack();if(!st||st.locked_out){leaveStack();stMsg(st?"That stack is hidden again.":"That stack no longer exists.");return;}
@@ -820,16 +861,16 @@ window.openStack=async id=>{
  if(curRoute()!=="library"){ST.pending=id;LB.filter="stacks";goTo("library");return;}
  await stacksFetch();let st=state.stacks.find(s=>s.id===id);if(!st)return stMsg("That stack no longer exists.");
  if(st.locked_out){if(!await unlockFlow(id))return;st=state.stacks.find(s=>s.id===id);if(!st||st.locked_out)return;}
- stMsg("");resetTags();ST.open=id;ST.pick=false;ST.items=stackItems(st);LB.filter="stacks";
+ resetTags();ST.open=id;ST.pick=false;ST.items=stackItems(st);LB.filter="stacks";
  $$("#view-library .lb-f").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.f==="stacks")));
- swapBar();draw();scrollTo(0,0);};
+ draw();scrollTo(0,0);};
 
 // ---- PIN pad: resolves the PIN, or null when cancelled; check(pin) returns an error text to keep it open ----
 function pinPad(title,sub,check){return new Promise(res=>{
  const back=document.createElement("div");back.className="pp-back";
  back.innerHTML=`<div class="pp" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3><p class="pp-sub">${esc(sub||"")}</p>
   <div class="pp-dots" aria-live="polite"></div><div class="pp-err" role="alert"></div>
-  <div class="pp-keys">${[1,2,3,4,5,6,7,8,9].map(n=>`<button type="button" data-k="${n}">${n}</button>`).join("")}<button type="button" data-k="back" aria-label="Delete the last digit">⌫</button><button type="button" data-k="0">0</button><button type="button" data-k="ok" class="pp-ok">OK</button></div>
+  <div class="pp-keys">${[1,2,3,4,5,6,7,8,9].map(n=>`<button type="button" data-k="${n}">${n}</button>`).join("")}<button type="button" data-k="back" aria-label="Delete the last digit">${ic("back")}</button><button type="button" data-k="0">0</button><button type="button" data-k="ok" class="pp-ok">OK</button></div>
   <button type="button" class="pp-cancel" data-k="cancel">Cancel</button></div>`;
  let pin="",wait=false;const dots=back.querySelector(".pp-dots"),err=back.querySelector(".pp-err");
  const paint=()=>{dots.textContent=pin?"●".repeat(pin.length):"Enter the PIN";dots.classList.toggle("has",!!pin);};
@@ -873,13 +914,13 @@ async function hideStack(st){
 async function dropStack(st){if(st.locked)return stMsg("Unlock it first. A locked stack can't be dropped.");const n=fileCount(st),nn=countOf(st)-n;
  if(!confirm(`Drop the stack "${st.name}" and move its ${n} item${n===1?"":"s"} to the server trash (out/trash)? They disappear from every device. Items that are also in another locked or hidden stack are kept.`+(nn?` Its ${nn} note${nn===1?" is":"s are"} deleted too.`:"")))return;
  const r=await stCall("/drop",{});if(!r.ok)return stMsg("Not dropped: "+(r.error||"refused"));
- ST.open=null;ST.pick=false;ST.items=[];resetTags();swapBar();
+ ST.open=null;ST.pick=false;ST.items=[];resetTags();
  await stacksFetch();await refreshLib();reloadLib();stMsg(`Dropped "${st.name}". ${(r.trashed||[]).length} item${(r.trashed||[]).length===1?"":"s"} moved to the trash.`);}
 
 async function adjustStack(st){
  const ov=document.createElement("div");ov.className="adj-back";
  ov.innerHTML=`<div class="adj" role="dialog" aria-modal="true" aria-label="Add to ${esc(st.name)}"><h3>Add to "${esc(st.name)}"</h3>
-  <p class="adj-note">Tap pictures and clips to pick them. To take items out, use Tag-It and Remove from stack.</p>
+  <p class="adj-note">Tap pictures and clips to pick them. To take items out, use Select and Take out.</p>
   <div class="adj-grid">Loading…</div><div class="adj-err" role="alert"></div>
   <div class="adj-bar"><button type="button" data-ad="cancel">Cancel</button><button type="button" class="adj-ok" data-ad="add" disabled>Add</button></div></div>`;
  document.body.append(ov);const grid=ov.querySelector(".adj-grid"),ok=ov.querySelector(".adj-ok"),err=ov.querySelector(".adj-err");
@@ -889,7 +930,7 @@ async function adjustStack(st){
  if(!items.length&&!grid.textContent.startsWith("Could"))grid.textContent="Everything in the library is already in this stack.";
  else if(items.length){grid.textContent="";grid.append(...items.map(it=>{const b=document.createElement("button");b.type="button";b.className="adj-t";b.dataset.f=it.file;
   b.setAttribute("aria-pressed","false");b.setAttribute("aria-label",(it.kind==="video"?"Clip: ":"Picture: ")+(((OMTPriv.unlocked||!OMTPriv.hiding)?String(it.prompt||"").slice(0,60):"")||it.file));
-  b.innerHTML=it.kind==="video"?`<span class="adj-v" aria-hidden="true">▶</span>`:`<img src="${esc(it.thumb)}" loading="lazy" alt="">`;return b;}));}
+  b.innerHTML=`<img src="${esc(it.thumb)}" loading="lazy" alt="">${it.kind==="video"?`<i class="len">${ic("play")}Clip</i>`:""}`;return b;}));}
  ov.addEventListener("click",async e=>{if(e.target===ov)return done();
   const t=e.target.closest(".adj-t");if(t){const on=!pick.has(t.dataset.f);on?pick.add(t.dataset.f):pick.delete(t.dataset.f);t.setAttribute("aria-pressed",String(on));
    ok.disabled=!pick.size;ok.textContent=pick.size?`Add ${pick.size}`:"Add";err.textContent="";return;}
@@ -942,9 +983,9 @@ window.arrange=async function(sid){
  for(const k of sv.order||[]){const x=rest.get(k);if(x){A.items.push(x);rest.delete(k);}}
  A.items.push(...rest.values());   // saved order first, anything new at the end
  const el=document.createElement("div");el.className="ar";el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");el.setAttribute("aria-label","Make film: "+st.name);
- el.innerHTML=`<div class="ar-top"><button type="button" data-ar="close">← Back</button><h2 class="ar-title">Make film: ${esc(st.name)}</h2></div>
-  <div class="ar-bar"><button type="button" data-ar="note">＋ Note</button><button type="button" data-ar="auto">✨ Auto order</button><span class="ar-sp"></span>
-   <button type="button" data-ar="open">Open in Film</button><button type="button" class="ar-go" data-ar="make">🎬 Make film</button></div>
+ el.innerHTML=`<div class="ar-top"><button type="button" class="back" data-ar="close">${ic("back")}Back</button><h2 class="ar-title">Make film: ${esc(st.name)}</h2></div>
+  <div class="ar-bar"><button type="button" data-ar="note">Add a note</button><button type="button" data-ar="auto">Auto order</button><span class="ar-sp"></span>
+   <button type="button" data-ar="open">Open in Film</button><button type="button" class="ar-go" data-ar="make">Make film</button></div>
   <div class="ar-msg" role="status" aria-live="polite"></div><div class="ar-prop" hidden></div>
   <div class="ar-body"><ol class="ar-list"></ol></div><div class="ar-sum"></div>`;
  document.body.append(el);
@@ -954,25 +995,25 @@ window.arrange=async function(sid){
  const lab=x=>x.note?"Note":x.kind==="video"?"Clip":"Still";
  const persist=()=>{try{localStorage.setItem(AK(sid),JSON.stringify({order:A.items.map(x=>x.key),trims:A.trims,out:[...A.out]}));}catch(e){}};
  const thumb=x=>x.note?`<span class="ar-note">${esc((state.notes[x.key]||"").slice(0,160))}</span>`
-  :x.kind==="video"?`<video src="/out/${encodeURIComponent(x.file)}#t=0.1" muted preload="metadata" playsinline></video><span class="ar-play" aria-hidden="true">▶</span>`
+  :x.kind==="video"?`<video src="/out/${encodeURIComponent(x.file)}#t=0.1" muted preload="metadata" playsinline></video><span class="ar-play" aria-hidden="true">${ic("play")}</span>`
   :`<img src="/api/thumb/${encodeURIComponent(x.file)}" alt="" loading="lazy">`;
  function summary(){const a=active(),c=a.filter(x=>x.kind==="video").length,p=a.filter(x=>x.kind==="image").length,n=a.filter(x=>x.note).length;
-  sumEl.textContent=`${a.length} in the film: ${c} clip${c===1?"":"s"}, ${p} still${p===1?"":"s"}, ${n} note${n===1?"":"s"}`+(A.items.length>a.length?` · ${A.items.length-a.length} left out`:"")
+  sumEl.textContent=`${a.length} in the film: ${c} clip${c===1?"":"s"}, ${p} still${p===1?"":"s"}, ${n} note${n===1?"":"s"}`+(A.items.length>a.length?`, ${A.items.length-a.length} left out`:"")
    +(p||n?". Stills and notes are rendered on the GPU first (a few minutes each), then animated, then everything is stitched.":".");
   el.querySelector('[data-ar="auto"]').disabled=a.length<2;el.querySelector('[data-ar="make"]').disabled=!a.length;el.querySelector('[data-ar="open"]').disabled=!a.length;}
  function draw(focus){let n=0;
   list.innerHTML=A.items.map((x,i)=>{const off=A.out.has(x.key),tr=A.trims[x.key],d=A.dur[x.file];if(!off)n++;
    return `<li class="ar-row${off?" ar-off":""}" data-k="${esc(x.key)}">
-    <button type="button" class="ar-h" data-ar="drag" aria-label="Drag to reorder, or press the arrow keys" title="Drag to reorder">⠿</button>
+    <button type="button" class="ar-h" data-ar="drag" aria-label="Drag to reorder, or press the arrow keys" title="Drag to reorder">${ic("grip")}</button>
     <span class="ar-n">${off?"–":n}</span><span class="ar-th">${thumb(x)}</span>
-    <span class="ar-b"><span class="ar-k">${lab(x)}${x.kind==="video"&&d?` · ${d.toFixed(1)} s`:""}${off?" · left out":""}</span><span class="ar-p">${esc(textOf(x)||noText(x))}</span></span>
+    <span class="ar-b"><span class="ar-k">${lab(x)}${x.kind==="video"&&d?`, ${d.toFixed(1)} s`:""}${off?", left out":""}</span><span class="ar-p">${esc(textOf(x)||noText(x))}</span></span>
     <span class="ar-ctl">${x.kind==="video"?`<label class="ar-tl">first <input type="number" class="ar-tr" data-ar="trim" min="0.5" step="0.5"${d?` max="${d.toFixed(1)}"`:""} placeholder="all" value="${tr||""}" aria-label="Keep only the first N seconds of this clip"> s</label>`:""}
-     ${x.note?`<button type="button" data-ar="edit" aria-label="Edit the note">✎</button>`:""}
-     <button type="button" data-ar="up" aria-label="Move up"${i===0?" disabled":""}>↑</button><button type="button" data-ar="down" aria-label="Move down"${i===A.items.length-1?" disabled":""}>↓</button>
-     <button type="button" data-ar="out" aria-label="${off?"Put back in the film":"Leave out of the film"}" title="${off?"Put back in the film":"Leave out of the film"}">${off?"↩":"✕"}</button></span></li>`;}).join("");
+     ${x.note?`<button type="button" data-ar="edit" aria-label="Edit the note">${ic("edit")}</button>`:""}
+     <button type="button" data-ar="up" aria-label="Move up"${i===0?" disabled":""}>${ic("rise")}</button><button type="button" data-ar="down" aria-label="Move down"${i===A.items.length-1?" disabled":""}>${ic("fall")}</button>
+     <button type="button" data-ar="out" aria-label="${off?"Put back in the film":"Leave out of the film"}" title="${off?"Put back in the film":"Leave out of the film"}">${ic(off?"undo":"x")}</button></span></li>`;}).join("");
   list.querySelectorAll("video").forEach(v=>v.addEventListener("loadedmetadata",()=>{   // learn each clip's length for the trim limit and the beat's seconds
    const row=v.closest(".ar-row"),x=A.items.find(y=>y.key===row.dataset.k);if(!x||!isFinite(v.duration))return;A.dur[x.file]=v.duration;
-   const k=row.querySelector(".ar-k");if(k&&!/ s/.test(k.textContent))k.textContent=k.textContent.replace("Clip","Clip · "+v.duration.toFixed(1)+" s");
+   const k=row.querySelector(".ar-k");if(k&&!/ s/.test(k.textContent))k.textContent=k.textContent.replace("Clip","Clip, "+v.duration.toFixed(1)+" s");
    const t=row.querySelector(".ar-tr");if(t)t.max=v.duration.toFixed(1);}));
   if(focus){const q=n=>list.querySelector(`[data-k="${focus[0]}"] [data-ar="${n}"]`);let b=q(focus[1]);if(!b||b.disabled)b=q(focus[1]==="up"?"down":"up");if(b&&!b.disabled)b.focus();}
   summary();persist();}
@@ -1042,13 +1083,15 @@ window.arrange=async function(sid){
  draw();try{el.querySelector('[data-ar="close"]').focus({preventScroll:true});}catch(_){}
 };
 
-async function stackAct(a,el){const st=curStack();
+async function stackAct(a){const st=curStack();
  if(a==="back")return leaveStack();
+ if(a==="new")return newStack();if(a==="lockall")return lockAgain();
  if(!st)return;
+ if(a==="menu")return stackMenu(st);
  if(a==="rename"){const n=prompt("Rename the stack",st.name);if(n==null)return;const nm=n.trim();if(!nm)return stMsg("A stack needs a name.");
   const r=await stCall("",{name:nm});if(!r.ok)return stMsg("Not renamed: "+(r.error||"refused"));applyStacks(state.stacks.map(s=>s.id===r.stack.id?r.stack:s));return stMsg("Renamed.");}
- if(a==="cover"){ST.pick=true;drawPage();draw();el&&el.closest("details")&&el.closest("details").removeAttribute("open");return;}
- if(a==="pickdone"){ST.pick=false;drawPage();return draw();}
+ if(a==="cover"){ST.pick=true;draw();return;}
+ if(a==="pickdone"){ST.pick=false;return draw();}
  if(a==="nocover")return setCover(null);
  if(a==="adjust")return adjustStack(st);
  if(a==="lock"){const r=await stCall("",{locked:!st.locked});if(!r.ok)return stMsg(r.error||"refused");applyStacks(state.stacks.map(s=>s.id===r.stack.id?r.stack:s));return stMsg(r.stack.locked?"Locked: it can't be dropped and its items can't be deleted.":"Unlocked.");}
@@ -1062,80 +1105,104 @@ async function stackAct(a,el){const st=curStack();
  if(a==="drop")return dropStack(st);
  if(a==="arrange"){if(st.type!=="rend")return stMsg("Make film is for rend stacks.");return window.arrange(st.id);}
  if(a==="addnote"){if(st.type!=="rend")return stMsg("Notes go in rend stacks.");return addNote(st);}}
-async function createStack(){const box=lbq(".lb-stacks"),nm=box.querySelector(".st-nm"),ty=box.querySelector(".st-ty");
- let r;try{r=await post("/api/stacks",{name:nm.value.trim(),type:ty.value,items:[]});}catch(e){return stMsg("Not made: lost connection");}
- if(!r.ok)return stMsg("Not made: "+(r.error||"refused"));nm.value="";applyStacks(state.stacks.concat([r.stack]));stMsg(`Made ${r.stack.type} stack "${r.stack.name}". Open it and use Adjust to add items.`);}
-async function onStacksClick(e){const c=e.target.closest(".st-card");if(c)return openStack(c.dataset.id);
- const a=e.target.closest("[data-sa]");if(!a)return;if(a.dataset.sa==="create")return createStack();if(a.dataset.sa==="lockall")return lockAgain();}
+function newStack(){const d=UI.sheet({title:"New stack",done:"Cancel",body:`<input class="st-nm" maxlength="60" placeholder="Name" aria-label="Name" autocomplete="off" autofocus>
+  <fieldset class="st-ty"><legend class="sr">What it is for</legend>${["model","rend"].map((t,k)=>`<label class="opt"><span><b>${t==="model"?"Model stack":"Rend stack"}</b><small>${TYPES[t]}</small></span><input type="radio" name="st-ty" value="${t}"${k?"":" checked"}></label>`).join("")}</fieldset>
+  <div class="btns"><button type="button" class="big" data-sa="create">Create</button></div>`});
+ const go=async()=>{const name=d.querySelector(".st-nm").value.trim(),type=d.querySelector('[name="st-ty"]:checked').value;
+  let r;try{r=await post("/api/stacks",{name,type,items:[]});}catch(e){return stMsg("Not made: can't reach the server.");}
+  if(!r.ok)return stMsg("Not made: "+(r.error||"refused"));d.close();applyStacks(state.stacks.concat([r.stack]));openStack(r.stack.id);};
+ d.querySelector('[data-sa="create"]').onclick=go;d.querySelector(".st-nm").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();go();}};}
+async function onStacksClick(e){const c=e.target.closest(".st-card[data-id]");if(c)return openStack(c.dataset.id);
+ const a=e.target.closest("[data-sa]");if(a)stackAct(a.dataset.sa);}
 
-// ---- Tag-It inside a stack: the same tagging, with "Remove from stack" ----
+// ---- picking inside a stack: "Take out" instead of "Stack" ----
 async function doUnstack(sel){const st=curStack();if(!st)return;const files=sel.filter(x=>isSrv(x)||x.note).map(x=>x.note?x.id:x.file);if(!files.length)return;
  const r=await busy("Removing…",()=>stCall("/remove",{files}));
  if(!r.ok)return say("Not removed: "+(r.error||"refused"),12000);
- tagged.clear();tagItems.clear();viewerTags.clear();applyStacks(state.stacks.map(s=>s.id===r.stack.id?r.stack:s));
+ setTag(false);applyStacks(state.stacks.map(s=>s.id===r.stack.id?r.stack:s));
  for(const x of sel)if(x.note)delete state.notes[x.id];
- say(`Removed ${files.length} from "${r.stack.name}". The files themselves are kept.`+(sel.some(x=>x.note)?" A removed note is deleted.":""),9000);}
+ say(`Took ${files.length} out of "${r.stack.name}". The files themselves are kept.`+(sel.some(x=>x.note)?" A removed note is deleted.":""),9000);}
 const STACKACTS=[
- {act:"unstack",icon:"−",label:"Remove from stack",need:s=>s.length?(s.some(x=>isSrv(x)||x.note)?null:"Only items on the server are in a stack"):"Tag something first",run:doUnstack},
- {act:"cover",icon:"◎",label:"Set as cover",need:s=>s.length!==1?"Tag exactly one picture":s[0].kind!=="image"?"Only a picture can be the cover":!isSrv(s[0])?"Not on the server":null,run:async s=>{await setCover(s[0].file);}},
- ...TGACTS.filter(a=>["join","delete","stack","cast"].includes(a.act)),
- ...["describe","fable","meld","frankenstein","stir","recursify","fester"].map(mkAct)];
+ {act:"unstack",need:s=>s.length?(s.some(x=>isSrv(x)||x.note)?null:"Only items on the server are in a stack"):"Pick something first",run:doUnstack},
+ ...TGACTS.filter(a=>a.act!=="stack"),
+ {act:"cover",label:"Set as the cover",note:"The picture on the stack's card",need:s=>s.length!==1?"Pick exactly one picture":s[0].kind!=="image"?"Only a picture can be the cover":!isSrv(s[0])?"Not on the server":null,run:async s=>{await setCover(s[0].file);setTag(false);}},
+ {act:"stack2",label:"Add to another stack",note:"",need:s=>s.some(isSrv)?null:"Only items on the server can go in a stack",run:s=>doStack(s)}];
 
+// ================= review: the clips the check flagged, one after the other =================
+const RV={d:null,list:[],i:0,line:null,at:0};
+window.OMTReview={open:async items=>{let l=items;
+ if(!l){try{l=(await libPage(0,300,WANT.look)).items;}catch(e){return UI.toast("Can't reach the server.");}}
+ l=l.filter(i=>i.kind==="video"&&i.server);if(!l.length)return UI.toast("Every clip with a fault has been marked.");
+ const d=document.createElement("dialog");d.className="rv";d.setAttribute("aria-label","Go through the clips");document.body.append(d);Object.assign(RV,{d,list:l.map(i=>({...i,src:i.src||i.b64})),i:0});
+ d.addEventListener("close",()=>{if(RV.line)RV.line.stop();RV.line=null;RV.d=null;d.remove();if(lbq(".lb-grid"))draw();});
+ d.addEventListener("keydown",e=>{if(e.target.matches&&e.target.matches("input"))return;const k={ArrowLeft:"bad",ArrowRight:"good"}[e.key];if(k){e.preventDefault();decide(k);}else if(e.key===" "&&!(e.target.closest&&e.target.closest("button"))){e.preventDefault();press(d.querySelector("video"),"play");}});
+ d.addEventListener("click",e=>{const b=e.target.closest("[data-rv],[data-act]"),it=RV.list[RV.i];if(!b)return;const a=b.dataset.rv;
+  if(a==="shut")return d.close();if(a==="undo")return undo();if(a==="see"){d.close();const f=lbq('.lb-f[data-f="bad"]');if(f)f.click();return;}
+  if(a)return decide(a);press(d.querySelector("video"),b.dataset.act,it);});
+ UI.open(d);card();}};
+function card(){const d=RV.d,it=RV.list[RV.i],n=RV.list.length;if(!d)return;if(RV.line)RV.line.stop();RV.line=null;RV.at=Date.now();
+ if(!it){const bad=RV.list.filter(x=>x.mark==="bad").length;
+  d.innerHTML=`<div class="fin">${UI.ring(Math.min(50,n),Math.round(Math.min(50,n)*bad/n),8)}<h2>${bad} bad, ${n-bad} good</h2><p>The check was right about ${bad} of ${plural(n,"clip")}.${bad?" The bad ones wait under Bad until you delete them.":""}</p>
+   <button type="button" class="big" data-rv="shut">Back to the Library</button>${bad?`<button type="button" class="txt" data-rv="see">See the bad ones</button>`:""}<button type="button" class="txt" data-rv="undo">Undo the last one</button></div>`;d.querySelector(".big").focus();return;}
+ const f=it.faults||[],asked=(OMTPriv.unlocked||!OMTPriv.hiding)&&it.prompt?"Asked for: "+esc(it.prompt):esc(says(it));
+ d.innerHTML=`<header class="vw-top"><button type="button" data-rv="shut" aria-label="Close">${ic("x")}</button><span>${RV.i+1} of ${n}</span><button type="button" data-rv="undo" aria-label="Undo the last one"${RV.i?"":" disabled"}>${ic("undo")}</button></header>
+  <div class="rv-st"><video src="${esc(it.src)}" poster="${PRE+esc(encodeURIComponent(it.file))}" loop playsinline ${V.sound?"":"muted"} aria-label="Clip"></video></div>
+  <div class="vw-bot">${clipLine(it)}${f.length?`<button type="button" class="why" data-act="fault">${ic("flag")}${esc(OMTFault(f[0]))}</button>${f.length>1?`<p class="sub">Also: ${f.slice(1,4).map(x=>esc(OMTFault(x))).join("; ")}</p>`:""}`:""}<p class="sub asked">${asked}</p>
+   <div class="judge"><button type="button" class="bad" data-rv="bad">${ic("x")}Bad</button><button type="button" class="good" data-rv="good">${ic("ok")}Good</button></div></div>`;
+ const v=d.querySelector("video"),st=d.querySelector(".rv-st");v.muted=!V.sound;v.play().catch(()=>{});["play","pause"].forEach(k=>v.addEventListener(k,()=>{st.classList.toggle("paused",k==="pause");RV.line&&RV.line.paint();}));RV.line=follow(d,()=>v);
+ // swipe right: good, left: bad; a tap plays and pauses
+ let x0=null,dx=0;const hot=k=>["bad","good"].forEach(c=>d.querySelector(".judge ."+c).classList.toggle("hot",c===k));
+ st.onpointerdown=e=>{x0=e.clientX;dx=0;try{st.setPointerCapture(e.pointerId);}catch(_){}};
+ st.onpointermove=e=>{if(x0===null)return;dx=e.clientX-x0;if(!RM.matches)v.style.transform=`translateX(${dx}px) rotate(${dx/40}deg)`;hot(dx>70?"good":dx<-70?"bad":"");};
+ st.onpointerup=st.onpointercancel=e=>{if(x0===null)return;x0=null;v.style.transform="";hot("");if(e.type==="pointercancel")return;if(Math.abs(dx)>70)decide(dx>0?"good":"bad");else if(Math.abs(dx)<8)press(v,"play");};
+ d.querySelector(".judge .bad").focus({preventScroll:true});}
+// the next clip comes at once, the mark goes out beside it; a second tap within a moment was meant for the clip before
+function decide(k){const it=RV.list[RV.i];if(!it||Date.now()-RV.at<350)return;it.mark=k;RV.i++;card();
+ setMarks([it],k).then(r=>{if(!r.ok){it.mark=null;UI.toast(r.error||"That mark was not saved.");}document.dispatchEvent(new CustomEvent("omt:marked",{detail:{files:[it.file],mark:it.mark}}));refreshLib();});}
+function undo(){if(!RV.i)return;const it=RV.list[--RV.i];it.mark=null;card();
+ setMarks([it],null).then(()=>{document.dispatchEvent(new CustomEvent("omt:marked",{detail:{files:[it.file],mark:null}}));refreshLib();});}
+
+const seekWord=()=>(OMTPriv.unlocked||!OMTPriv.hiding)?"Search your library":"Search models, stacks";
 render.library=async()=>{const v=$("#view-library"),gen=++LB.gen;
  Object.assign(LB,{items:[],ids:new Set(),local:[],off:0,total:null,done:false,loading:false,err:"",tiles:new Map(),view:[]});
- const pend=ST.pending;ST.pending=null;ST.open=null;ST.pick=false;ST.items=[];if(pend)LB.filter="stacks";else if(tagged.size&&LB.filter==="stacks")LB.filter="all";   // arriving with a tag from the viewer: show the grid
- swapBar();
- v.innerHTML=`<div class="lb-top">
-   <div class="lb-filters" role="group" aria-label="Show">${FILTERS.map(([k,t])=>`<button type="button" class="lb-f" data-f="${k}" aria-pressed="${LB.filter===k}">${t}</button>`).join("")}</div>
-   <input class="lb-search" type="search" placeholder="${(OMTPriv.unlocked||!OMTPriv.hiding)?"Search prompts, files, models, stacks":"Search files, models, stacks"}" aria-label="Search the library by file, model or stack name${(OMTPriv.unlocked||!OMTPriv.hiding)?", or prompt":""}" value="${esc(LB.q)}">
-   ${uploadBtn("Upload")}
-   <button type="button" class="lb-tagit" data-act="tagit" aria-pressed="false">Tag-It</button></div>
-  <div class="lb-count" aria-live="polite"></div><div class="st-msg" role="status" aria-live="polite" hidden></div>
-  <div class="lb-stacks" data-slot="stacks" hidden>
-   <div class="st-new"><input class="st-nm" maxlength="60" placeholder="New stack name" aria-label="New stack name" autocomplete="off">
-    <select class="st-ty" aria-label="Stack type"><option value="model">Model stack</option><option value="rend">Rend stack</option></select>
-    <button type="button" data-sa="create">Create</button><button type="button" class="st-lockall" data-sa="lockall" hidden>🔒 Lock again</button></div>
-   <div class="st-grid"></div><div class="st-none" hidden>No stacks yet. Make one above, or tag items and use Add to stack.</div></div>
-  <div class="st-page" hidden></div>
-  <div class="lb-grid"></div><div class="lb-empty" hidden></div><div class="lb-more" aria-hidden="true"></div>`;
- $$(".lb-f",v).forEach(b=>b.onclick=()=>{if(ST.open||ST.pick){ST.open=null;ST.pick=false;ST.items=[];swapBar();}
-  LB.filter=b.dataset.f;$$(".lb-f",v).forEach(x=>x.setAttribute("aria-pressed",String(x===b)));
-  if(LB.filter==="stacks"){resetTags();stacksFetch();}else applyTagUI();
-  draw();pruneTags();if(!LB.done&&near())more();});
+ const pend=ST.pending;ST.pending=null;ST.open=null;ST.pick=false;ST.items=[];if(pend)LB.filter="stacks";else if(tagged.size)LB.filter="all";   // arriving with something picked in the viewer: show the wall
+ v.innerHTML=`<header class="top lb-top"><h1 class="sr">Library</h1><label class="find">${ic("search")}<input class="lb-search" type="search" placeholder="${seekWord()}" aria-label="${seekWord()}" value="${esc(LB.q)}" enterkeyhint="search"></label>
+   <label class="upl rnd" title="Upload pictures">${ic("up")}<span class="sr">Upload pictures</span><input type="file" accept="image/*" multiple></label><button type="button" class="txt lb-tagit" data-act="tagit" aria-pressed="false">Select</button></header>
+  <div class="chips lb-filters" role="group" aria-label="Show">${FILTERS.map(([k,t])=>`<button type="button" class="lb-f" data-f="${k}" aria-pressed="${LB.filter===k}">${t}</button>`).join("")}</div>
+  <div class="st-page" hidden></div><div class="begin" hidden></div>
+  <div class="lb-stacks" data-slot="stacks" hidden><button type="button" class="chip st-lockall" data-sa="lockall" hidden>${ic("lock")}Lock again</button><div class="st-grid"></div></div>
+  <div class="wall lb-grid"></div><p class="none lb-empty" hidden></p><div class="lb-count" aria-live="polite"></div><div class="lb-more" aria-hidden="true"></div>`;
+ $$(".lb-f",v).forEach(b=>b.onclick=()=>{if(ST.open||ST.pick){ST.open=null;ST.pick=false;ST.items=[];}
+  LB.filter=b.dataset.f;$$(".lb-f",v).forEach(x=>x.setAttribute("aria-pressed",String(x===b)));b.scrollIntoView({block:"nearest",inline:"center",behavior:RM.matches?"auto":"smooth"});
+  if(LB.filter==="stacks"){resetTags();stacksFetch();return draw();}
+  fresh0();LB.view=[];applyTagUI();pruneTags();more();});
  let qt;$(".lb-search",v).oninput=e=>{clearTimeout(qt);qt=setTimeout(()=>{LB.q=e.target.value;draw();pruneTags();if(!LB.done&&near())more();},150);};
  $(".lb-tagit",v).onclick=()=>setTag(!TG.on);
- wireUploads($(".lb-top",v),()=>{if(curRoute()==="library")render.library();});
+ const up=$(".upl input",v);up.onchange=async()=>{const n=up.files.length;if(!n)return;UI.toast(`Uploading ${plural(n,"picture")}…`,{ms:60000});const ids=await uploadFiles([...up.files]);up.value="";
+  UI.toast(ids.length?`${plural(ids.length,"picture")} uploaded.`:"Nothing was uploaded.");if(curRoute()==="library"&&ids.length){if(LB.filter!=="all"&&LB.filter!=="image")$('.lb-f[data-f="all"]',v).click();else{fresh0();more();}scrollTo(0,0);}};
+ $(".begin",v).addEventListener("click",e=>{if(e.target.closest('[data-lb="review"]'))OMTReview.open();});
+ $(".lb-count",v).addEventListener("click",e=>{if(e.target.closest('[data-lb="again"]')){fresh0();more();}});
  $(".lb-stacks",v).addEventListener("click",onStacksClick);
- const pg=$(".st-page",v);
- pg.addEventListener("click",e=>{const a=e.target.closest("[data-sa]");if(!a||a.tagName==="A"||a.tagName==="INPUT"||a.tagName==="LABEL")return;
-  const d=a.closest("details");if(d&&a.dataset.sa!=="cover")d.removeAttribute("open");stackAct(a.dataset.sa,a);});
- pg.addEventListener("change",async e=>{const i=e.target.closest('input[data-sa="color"]');if(!i)return;
-  const r=await stCall("",{color:i.value});if(!r.ok)return stMsg("Colour not changed: "+(r.error||"refused"));applyStacks(state.stacks.map(s=>s.id===r.stack.id?r.stack:s));});
+ $(".st-page",v).addEventListener("click",e=>{const a=e.target.closest("button[data-sa]");if(a)stackAct(a.dataset.sa);});
  const g=$(".lb-grid",v);
  g.addEventListener("click",e=>{const t=e.target.closest(".lb-tile");
   if(TG.skipClick){TG.skipClick=false;return;}   // the click that ends a drag-select
-  if(!t)return;
-  if(ST.pick){const it=LB.view[+t.dataset.k];if(it&&it.kind==="image")setCover(it.file);else stMsg("Pick a picture: a clip can't be the cover.");return;}   // choosing a cover
-  if(TG.on){toggleTile(+t.dataset.k);return;}   // Tag-It: a tap tags / untags
-  if(t.classList.contains("lb-note")){noteEdit(LB.view[+t.dataset.k]);return;}   // a note opens its editor
-  const b=e.target.closest(".lb-acts button");
-  if(b){e.stopPropagation();tileAct(t,b.dataset.a);return;}
-  if(t.classList.contains("acts-on")){t.classList.remove("acts-on");return;}
-  $$("#view-library .lb-tile.acts-on").forEach(x=>x.classList.remove("acts-on"));
-  openViewer(LB.view,+t.dataset.k,{from:t});});
- g.addEventListener("dblclick",e=>{const t=e.target.closest(".lb-tile");if(TG.on&&t&&!t.classList.contains("lb-note"))openViewer(LB.view,+t.dataset.k,{from:t});});   // in Tag-It, a double-click looks at the picture
+  if(!t)return;const it=LB.view[+t.dataset.k];
+  if(ST.pick){if(it&&it.kind==="image")setCover(it.file);else stMsg("Pick a picture: a clip can't be the cover.");return;}   // choosing a cover
+  if(TG.on){toggleTile(+t.dataset.k);return;}
+  if(e.shiftKey||e.ctrlKey||e.metaKey){setTag(true);toggleTile(+t.dataset.k);return;}   // the way a computer picks several
+  if(t.classList.contains("lb-note")){noteEdit(it);return;}   // a note opens its editor
+  openViewer(LB.view,+t.dataset.k,{from:t,wall:!ST.open});});
+ g.addEventListener("dblclick",e=>{const t=e.target.closest(".lb-tile");if(TG.on&&t&&!t.classList.contains("lb-note"))openViewer(LB.view,+t.dataset.k,{from:t,wall:!ST.open});});   // while picking, a double-click looks at the picture
+ g.addEventListener("contextmenu",e=>{if(e.target.closest(".lb-tile")&&matchMedia("(pointer:coarse)").matches)e.preventDefault();});
  g.addEventListener("keydown",e=>{const t=e.target;if((e.key==="Enter"||e.key===" ")&&t.classList&&t.classList.contains("lb-tile")){e.preventDefault();
   if(ST.pick){t.click();return;}
   if(t.classList.contains("lb-note")&&!TG.on){noteEdit(LB.view[+t.dataset.k]);return;}
-  if(TG.on)toggleTile(+t.dataset.k);else openViewer(LB.view,+t.dataset.k,{from:t});}});
- applyTagUI();stacksFetch();
+  if(TG.on)toggleTile(+t.dataset.k);else openViewer(LB.view,+t.dataset.k,{from:t,wall:!ST.open});}});
+ applyTagUI();stacksFetch();draw();const first=more();
  LB.local=await localItems();if(gen!==LB.gen)return;
  if(LB.io)LB.io.disconnect();
  LB.io=new IntersectionObserver(es=>{if(es.some(x=>x.isIntersecting)&&curRoute()==="library")more();},{rootMargin:"0px 0px 800px 0px"});
- LB.io.observe($(".lb-more",v));draw();pruneTags(true);await more();
+ LB.io.observe($(".lb-more",v));await first;if(gen!==LB.gen)return;if(LB.local.length)draw();pruneTags(true);
  if(pend){await stacksFetch();if(gen===LB.gen)await openStack(pend);}};
-
-// the footer's Recent strip is redundant on the Library tab
-const markRoute=()=>document.body.classList.toggle("on-library",curRoute()==="library");
-addEventListener("hashchange",markRoute);markRoute();
 })();

@@ -225,12 +225,13 @@ async function castMigrate(){await stacksFetch();
  state.legacyCast=state.legacyCast.filter(x=>!done.has(x));save();}
 
 // the newest 400 items (the reel, the pickers); older ones come with libMore(), and one picked elsewhere through libItem()
-const libRow=e=>({id:"s:"+e.file,kind:e.kind,b64:"/out/"+e.file,thumb:"/api/thumb/"+encodeURIComponent(e.file),prompt:e.prompt||"",model:e.model||null,seed:e.seed,ts:(e.t||0)*1000,file:e.file,job:e.job||null,server:true,
+const libRow=e=>({id:"s:"+e.file,kind:e.kind,b64:"/out/"+e.file,thumb:"/api/thumb/"+encodeURIComponent(e.file),prompt:e.prompt||"",model:e.model||null,seed:e.seed,ts:(e.t||0)*1000,file:e.file,job:e.job||null,source:e.source||null,server:true,
  w:e.w,h:e.h,s:e.s,mark:e.mark||null,faults:e.faults||null});
 const LIB_OLD=new Map();   // items outside the newest 400 that a page is working with
 function libItem(id){id=lid(id);const it=state.library.find(i=>i.id===id)||LIB_OLD.get(id);if(it)return it;
  if(!String(id).startsWith("s:"))return null;const f=String(id).slice(2),x={id,kind:/\.(mp4|webm|mov)$/i.test(f)?"video":"image",b64:"/out/"+f,thumb:"/api/thumb/"+encodeURIComponent(f),prompt:"",model:null,seed:null,ts:0,file:f,server:true};
  LIB_OLD.set(id,x);return x;}
+const libKeep=it=>{if(it&&it.id!=null&&!state.library.some(i=>i.id===it.id))LIB_OLD.set(it.id,{...it,b64:it.b64||it.src});};   // sent from the Library: its size and words come along
 async function libMore(){const n=state.library.filter(i=>i.server).length,r=await(await fetch(`/api/library?limit=400&offset=${n}`,{cache:"no-store"})).json();
  const have=new Set(state.library.map(i=>i.id)),add=(r.items||[]).map(libRow).filter(i=>!have.has(i.id));state.library=state.library.concat(add).sort((a,b)=>b.ts-a.ts);state.libCapped=n+add.length<(r.total||0)&&add.length>0;return add.length;}
 async function refreshLib(){
@@ -342,7 +343,8 @@ function handOff(){let snd=null;try{snd=JSON.parse(sessionStorage.getItem("omt_s
    .catch(e=>OMTMake.say("picture","Could not take the Library item's prompt: "+e.message,1));}
   else ta.value=snd.prompt||"";}
  if(snd.to==="extend"&&snd.id)OMTMake.use(snd.id,"extend");
- if(snd.to==="remix"&&snd.id)OMTMake.use(snd.id,"edit");}
+ if(snd.to==="remix"&&snd.id)OMTMake.use(snd.id,"edit");
+ if((snd.to==="clip"||snd.to==="angles")&&snd.id)OMTMake.use(snd.id,snd.to);}
 
 // ---- Make: edit. Picture 1 is the one in the viewfinder; picture 2 is optional, to take something from. ----
 const editPanel=()=>OMTMake.panelHTML("edit",{words:"rx_words",fine:"rx_fine",busy:"rx_busy",cells:[["Model"],["Camera","rx_camsh"],["Framing"]],

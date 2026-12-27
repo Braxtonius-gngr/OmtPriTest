@@ -17,6 +17,8 @@
   more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>',plus:'<path d="M12 5v14M5 12h14"/>',
   tune:'<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',search:'<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   flag:'<path d="M6 21V4h12l-2.8 4.3L18 12.6H6"/>',ok:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',play:'<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
+  pause:'<path d="M8.500 5.500v13M15.500 5.500v13" stroke-width="3"/>',mute:'<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5"/>',lock:'<path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3"/>',
+  grip:'<path d="M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01" stroke-width="3"/>',rise:'<path d="M12 19V5.500M6.500 11L12 5.500l5.500 5.500"/>',fall:'<path d="M12 5v13.500M6.500 13l5.500 5.500 5.500-5.500"/>',
   undo:'<path d="M8.5 13.5L4 9l4.5-4.5M4 9h10a5.5 5.5 0 010 11h-3"/>',star:'<path d="M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8zM19 16v4M17 18h4"/>',
   clip:'<path d="M3 6h12v12H3zM15 11l6-3.5v9L15 13"/>',edit:'<path d="M4 20l1-4.500L16.500 4 20 7.500 8.500 19z"/>',extend:'<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>',
   angles:'<path d="M20 12a8 8 0 11-2.4-5.7M20 3.5V8h-4.5"/>',stack:'<path d="M12 3.500l9 4.800-9 4.800-9-4.800zM3 13.500l9 4.800 9-4.800"/>',trash:'<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',

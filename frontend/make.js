@@ -159,15 +159,12 @@
   const f=el(".from"),x=P.mode!=="picture"&&S.up&&!isPic(item(S.cur))&&base();f.hidden=!x;if(x)put(f,`<img src="${esc(x.thumb||x.b64)}" alt="">Starts from this`);}
 
  // ---- the line under it ----
- const judge=id=>`<span class="judges"><button type="button" class="gb bad" data-do="mark" data-id="${esc(id)}" data-k="bad">${ic("x")}Bad</button><button type="button" class="gb good" data-do="mark" data-id="${esc(id)}" data-k="good">${ic("ok")}Good</button></span>`;
  const OWN=/^(mzqv,\s*|<qma>\s*|Keep the exact composition, camera angle, framing and layout of the first image\.\s*|Using the second image, do this:\s*)+/i;   // what OMT put in front
  const words=it=>it.source==="upload"||/^up_/.test(it.file||"")?"Your own picture":(OMTPriv.unlocked||!OMTPriv.hiding)&&it.prompt?String(it.prompt).replace(OWN,"").split(/[,.\n]/).map(s=>s.trim()).find(s=>s.length>8)||String(it.prompt).trim():short(it.model);
  function cap(){const c=el(".cap"),it=item(S.cur),g=S.g,m=P.mode;if(!c)return;const done=it&&it.id===S.fresh;let h="";
   if(S.cur==="dev"&&g){const [one,w]=DOING[g.mode]||DOING[g.kind==="video"?"clip":g.kind==="extend"?"extend":"picture"],n=g.cells.length,k=g.cells.filter(c=>c.state==="done"||c.state==="fail").length+1,s=remain(g);
    h=`<span class="t">${g.lead||k>1?n>1?`${w} ${Math.min(n,k)} of ${n}`:one:jobsOn().some(j=>!waits(j))?"Waiting for its turn":"Starting"}</span>${s==null?"":`<span class="gold">${clock(s)} left</span>`}<button type="button" class="txt" data-do="stop">Stop</button>`;}
-  else if(it&&it.kind==="video"){const f=it.faults||[],bad=window.OMTFault&&f.length?OMTFault(f[0]):"";
-   h=it.mark?`<span class="t">Marked ${it.mark==="good"?"good":"bad"}</span><button type="button" class="txt" data-do="mark" data-id="${esc(it.id)}" data-k="">Undo</button>`
-    :it.server?`<span class="why">${bad?ic("flag")+esc(bad):it.faults?"No cuts, freezes or flashes found":done?"Checking it for faults…":"Not checked for faults"}</span>${judge(it.id)}`:"";}
+  else if(it&&it.kind==="video")h=OMTVerdict(it,{fresh:done});
   else if(it){const work=WORK[m]||PANEL[m]&&PANEL[m].cap&&PANEL[m].cap();h=work?`<span class="t">${done?"Done. Work on this one next, or":esc(work)}</span><button type="button" class="txt" data-do="choose">${done?"choose another":"Choose another"}</button>`:`<span class="t" data-cut>${esc(words(it))}</span>`;}
   put(c,h);}
  // seconds until the batch in the frame is finished; null when that is not known
@@ -188,10 +185,12 @@
   S.g=g;if(!on())return;const f=figure("dev");if(!g!==!f||f&&f.querySelectorAll(".cell").length!==g.cells.length){S.key="";reel("auto");}else{beat();cap();lens();}
   if(S.jump&&g){if(g.id===S.jump){S.cur="dev";reel("smooth");}S.jump=null;}});
  addEventListener("omt:finished",()=>{if(!S.g&&!S.landing){refreshLib();times();}});
+ // it is on the screen already: open in the viewer, or in the Library sheet that made it
+ const inSight=(it,g)=>{const v=window.vwCurrent&&vwCurrent();return!!(v&&v.id===it.id)||!!document.querySelector(".mk-back")&&g.cells.some(c=>/^mk/.test(c.id||""));};
  async function land(g){S.landing=true;const rec=(S.d.recent||[]).filter(j=>g.cells.some(c=>c.id===j.id)),bad=rec.filter(j=>j.status==="error"||j.status==="interrupted"),done=rec.filter(j=>j.status==="done"),n=done.length,ids=new Set(g.cells.map(c=>c.id));
   try{await refreshLib();}catch(e){}times();S.landing=false;S.g=group(S.d,SENT);const top=state.library.find(i=>i.job&&ids.has(i.job)),m=g.mode||P.mode,clip=g.kind==="video"||g.mode==="clip";
   const text=n?clip?`${n>1?plural(n,"clip"):"Clip"} ready${top&&top.faults&&top.faults.length?", and it needs a look":""}`:`${plural(n,"picture")} ready`:"";
-  if(S.cur==="dev"){S.cur=top?top.id:null;if(top){S.fresh=top.id;if(isPic(top))S.base=top.id;}}else if(n&&top)UI.toast(text,{action:"Show",run:()=>use(top.id)});
+  if(S.cur==="dev"){S.cur=top?top.id:null;if(top){S.fresh=top.id;if(isPic(top))S.base=top.id;}}else if(n&&top&&!inSight(top,g))UI.toast(text,{action:"Show",run:()=>use(top.id)});
   if(n&&!top)UI.toast(`${text}. It went into a hidden stack.`);
   say(m,bad.length?`${n?`${n} of ${g.cells.length} made. `:"Not made: "}${bad[0].error||"something went wrong"}`:"",1);if(bad.length&&!on())UI.toast(clip?"The clip was not made.":"A picture was not made.",{action:"See",run:()=>{location.hash="#/activity";}});
   S.key="";reel("auto");if(clip&&top&&!top.faults)[2500,8000].forEach(ms=>setTimeout(()=>{const i=item(top.id);if(i&&!i.faults)refreshLib();},ms));}   // the quick check reads a new clip in a few seconds
@@ -212,8 +211,7 @@
   prev:()=>step(-1),next:()=>step(1),from:()=>{const b=base();if(b)show(b.id);},upload:()=>$("#mk_up").click(),again:async()=>{await refreshLib();},
   stop:async()=>{const g=S.g;if(!g)return;const ids=g.cells.filter(c=>c.id&&(c.state==="run"||c.state==="wait")).map(c=>c.id).reverse();UI.toast("Stopping…");   // the waiting ones first, so the next does not start
    let bad="";for(const id of ids){try{const r=await post(`/api/jobs/${encodeURIComponent(id)}/cancel`,{});if(!r.ok)bad=r.error||"Could not stop it.";}catch(e){bad="Can't reach the server.";}}UI.toast(bad||"Stopped.");if(window.omtJobsKick)omtJobsKick(100);},
-  mark:async b=>{const it=item(lid(b.dataset.id)),k=b.dataset.k||null;if(!it)return;let r;try{r=await post("/api/marks",{files:[it.file],mark:k});}catch(e){r={error:"Can't reach the server."};}
-   if(!r.ok)return UI.toast(r.error||"The mark was not saved.");it.mark=k;cap();refreshLib();}};
+  mark:async b=>{const it=item(lid(b.dataset.id)),k=b.dataset.k||null;if(it&&await OMTMark([it],k)){it.mark=k;cap();}}};
 
  // ---- choices ----
  // a model: its short name, what it is good for, and how long one takes here
