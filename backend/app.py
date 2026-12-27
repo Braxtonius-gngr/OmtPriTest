@@ -11,7 +11,7 @@ from .models import resolve_video_lora, video_lora_saves, video_lora_default, VL
 from . import comfy_h3, stacks, filmrun, castlock, checks, splitter
 from .mediautil import trim_s as _trim_s
 from . import mediautil as _mu
-from . import again, libmeta, turns
+from . import again, libmeta, marks, turns
 from . import ownwords as _own
 from . import extend as _ext
 
@@ -1710,7 +1710,7 @@ def dbg_adapters():
 # ---- shared library: one index of everything on the server, so every device sees the same pictures and clips ----
 _LIB_FILE = os.path.join(OUT_DIR, "library.jsonl"); _LIB_LOCK = threading.Lock()
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")   # never served: these files name hidden items too
-_SIZES = libmeta.Sizes(os.path.join(DATA_DIR, "sizes.json"))
+_SIZES = libmeta.Sizes(os.path.join(DATA_DIR, "sizes.json")); _MARKS = marks.Store(os.path.join(DATA_DIR, "marks.json"))
 _TRASH = os.path.join(OUT_DIR, "trash"); _THUMBS = os.path.join(OUT_DIR, "thumbs")
 def _lib_add(**e):
     e.setdefault("t", time.time())
@@ -1735,13 +1735,40 @@ def _lib_items():
             e["kind"] = "video" if fn.endswith(".mp4") else "image"; out.append(e)
     return sorted(out, key=lambda e: -e.get("t", 0))
 
+def _lib_marked(items, mark):
+    """(how many of each kind and mark there are, the items with that mark). `items`: what this caller may see."""
+    m = {e["file"]: _MARKS.get(e["file"]) for e in items}; n = lambda f: sum(1 for e in items if f(e))
+    counts = {"all": len(items), "image": n(lambda e: e["kind"] == "image"), "video": n(lambda e: e["kind"] == "video"),
+              "good": n(lambda e: m[e["file"]]["mark"] == "good"), "bad": n(lambda e: m[e["file"]]["mark"] == "bad"), "look": n(lambda e: marks.look(m[e["file"]]))}
+    return counts, [e for e in items if not mark or (marks.look(m[e["file"]]) if mark == "look" else m[e["file"]]["mark"] == mark)]
+
+def _lib_shapes(page):
+    """w, h (and s, a clip's seconds) of each item, its mark and what the quick check found."""
+    sz = _SIZES.of(OUT_DIR, [e["file"] for e in page])
+    return [{**e, **sz[e["file"]], **{k: v for k, v in _MARKS.get(e["file"]).items() if v}} for e in page]
+
 @app.get("/api/library")
-def library(request: Request, limit: int = 300, offset: int = 0, kind: str = ""):
-    un = stacks.unlocked(request)
-    items = [e for e in _lib_items() if (not kind or e["kind"] == kind) and not stacks.is_hidden(e["file"], un)]
-    page = items[offset:offset + limit]; sz = _SIZES.of(OUT_DIR, [e["file"] for e in page]); page = [{**e, **sz[e["file"]]} for e in page]   # w, h, s
+def library(request: Request, limit: int = 300, offset: int = 0, kind: str = "", mark: str = ""):
+    un = stacks.unlocked(request); more = {}; full = "_MARKS" in globals()   # (older test stubs exec library without the marks)
+    items = [e for e in _lib_items() if not stacks.is_hidden(e["file"], un)]
+    if full: more["counts"], items = _lib_marked(items, mark)
+    items = [e for e in items if not kind or e["kind"] == kind]
+    page = items[offset:offset + limit]
+    if full: page = _lib_shapes(page)
     if privacy.hiding(request): page = [filmrun.redact_lib(e) for e in page]   # after the stack hiding above; the unlock never reopens a stack
-    return {"total": len(items), "items": page}
+    return {"total": len(items), "items": page, **more}
+
+class MarkReq(BaseModel):
+    files: list = []; mark: str|None = None
+@app.post("/api/marks")
+def marks_set(r: MarkReq, request: Request):
+    """Good, bad, or neither (mark: null) on library files. A hidden file gets the same answer as a missing one."""
+    try: files = _visible_files(r.files, request)
+    except _FileErr as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=404)
+    if not files: return JSONResponse({"ok": False, "error": "no files given"}, status_code=400)
+    try: _MARKS.set(files, r.mark)
+    except ValueError as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    return {"ok": True, "files": files, "mark": r.mark}
 
 @app.get("/api/thumb/{fn}")
 def thumb(fn: str, request: Request):
@@ -1834,7 +1861,7 @@ def _trash_file(fn):
     src = os.path.join(OUT_DIR, fn)
     if os.path.isfile(src): os.makedirs(_TRASH, exist_ok=True); os.replace(src, os.path.join(_TRASH, fn))
     _lib_add(file=fn, deleted=True)
-    stacks.STORE.forget(fn)
+    stacks.STORE.forget(fn); _MARKS.forget(fn)
 
 @app.post("/api/stacks/{sid}/drop")
 def stack_drop(sid: str, request: Request):
