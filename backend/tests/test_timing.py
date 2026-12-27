@@ -72,3 +72,13 @@ def test_how_long_the_machine_has_been_on(tmp_path):
     with fake_app.running(tmp_path / "app") as omt:
         up = omt.get("/api/jobs")[1]["sys"]["up"]; real = float(open("/proc/uptime").read().split()[0])
         assert isinstance(up, int) and abs(up - real) < 60
+
+
+def test_a_film_being_made_says_how_long_it_still_takes(tmp_path):
+    """The film's own line in /api/jobs carries the server's estimate, so every page says the same time."""
+    from backend.tests import fake_app
+    with fake_app.running(tmp_path / "app", FAKE_STEP=.15) as omt:
+        beats = [{"title": "", "prompt": f"a quiet harbour, view {n}", "motion": "", "seconds": 3} for n in range(5)]
+        r = omt.post("/api/film/run", {"beats": beats, "only": "images", "route": {"image": {"model_id": "zimage-turbo", "steps": 5}, "video": {"width": 128, "height": 64}}})[1]; jid = r["run"]["job"]
+        j = omt.wait(lambda: (lambda x: x if x and x.get("left_s") and x["step"] >= 2 else None)(omt.job(jid)), 15); assert 0 < j["left_s"] <= 5
+        assert "left_s" not in omt.done(jid, 20)      # nothing left to wait for

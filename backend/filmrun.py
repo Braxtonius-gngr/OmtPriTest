@@ -865,8 +865,8 @@ def plan_has_beat(run, i):
     return any(s[1] == i for s in plan(run))
 
 
-def public(run):
-    """The run as the API shows it (no unlock record)."""
+def public(run, secs=None):
+    """The run as the API shows it (no unlock record). secs: what each kind of step takes, for eta_s."""
     r = {k: v for k, v in run.items() if k not in ("unlocked", "then")}   # `then` holds the film body (prompts) of a waiting chain
     ns = set(missing_stills(run))
     lock_run = run.get("kind") == "lock"
@@ -878,7 +878,7 @@ def public(run):
     r["remaining"] = len(steps) if run["status"] in ACTIVE else 0
     r["total_steps"] = run.get("done_steps", 0) + r["remaining"]
     # Task 8: what the Production view reads (it computes nothing itself)
-    r.update(stages=stages(run, steps), counts=counts(run), eta_s=eta_s(run, steps), lock_summary=lock_summary(run))
+    r.update(stages=stages(run, steps), counts=counts(run), eta_s=eta_s(run, steps, secs), lock_summary=lock_summary(run))
     if lock_run:
         from . import castlock
         r.update(castlock.public_extra(run))
@@ -892,7 +892,7 @@ def public(run):
 
 # ---- what the Production view reads (Task 8) ---------------------------------------------------------------------------
 # stages: [{id, label, state}] in strip order, stages that do not apply left out; counts: check outcomes over beats;
-# eta_s: steps left x the run's median step time; lock_summary: who is in which look in which beats; flags: the lock's
+# eta_s: what the steps left take, each kind by itself; lock_summary: who is in which look in which beats; flags: the lock's
 # review flags copied at creation; per beat must_show and job_ids ({"image", "video", "sound"}: the step jobs, for
 # "What was sent"; anchors and parts keep theirs as item["job"], the patch look as patch["job"]).
 STAGES = (("cast", "Cast"), ("looks", "Looks"), ("script", "Script"), ("sculpt", "Sculpt"), ("timeline", "Timeline"),
@@ -904,10 +904,11 @@ HIDDEN = "(hidden)"
 
 
 def _step_time(r):
-    """Record how long the step that just ended took (current["t"] is set by beat_running). Call inside update."""
-    t = (r.get("current") or {}).get("t")
+    """Record how long the step that just ended took and what kind it was (current is set by beat_running). Call inside update."""
+    c = r.get("current") or {}; t = c.get("t")
     if isinstance(t, (int, float)) and not isinstance(t, bool):
         r["step_s"] = (list(r.get("step_s") or []) + [round(max(0.0, time.time() - t), 1)])[-STEP_S_KEEP:]
+        r["step_k"] = (list(r.get("step_k") or []) + [c.get("kind")])[-STEP_S_KEEP:]
 
 
 def _put_job(r, b, step, job):
@@ -996,13 +997,20 @@ def counts(run):
     return c
 
 
-def eta_s(run, steps=None):
-    """Seconds left: steps left x the median of this run's step times. None until 2 steps have finished, and once the
-    run is no longer going."""
-    xs = [float(x) for x in run.get("step_s") or [] if isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0]
+def eta_s(run, steps=None, secs=None):
+    """Seconds left: every step left at what its own kind takes (a still takes seconds, a clip minutes), less what the step
+    being made has already run. What a kind takes: the median of this run's own, else `secs` ({kind: seconds}, known from
+    before), else the median of all its steps. None until 2 steps have finished, and once the run is no longer going."""
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0
+    xs = [float(x) for x in run.get("step_s") or [] if num(x)]
     if run.get("status") not in ACTIVE or len(xs) < 2: return None
     if steps is None: steps = plan(run)
-    return int(round(len(steps) * statistics.median(xs)))
+    own = {}
+    for k, x in zip(reversed(run.get("step_k") or []), reversed(run.get("step_s") or [])):   # from the end: an older run knows only its last kinds
+        if num(x): own.setdefault(k, []).append(float(x))
+    takes = lambda k: statistics.median(own[k]) if k in own else float((secs or {}).get(k) or statistics.median(xs))
+    c = run.get("current") or {}; been = min(max(0.0, time.time() - c["t"]), takes(c.get("kind"))) if steps and num(c.get("t")) else 0
+    return int(round(sum(takes(s[0]) for s in steps) - been))
 
 
 def lock_summary(run):

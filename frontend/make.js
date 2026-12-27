@@ -20,8 +20,8 @@
  // seconds for n renders on this box, from its own timings (/api/timings); null when this model was never timed
  const secs=(t,o,n)=>{const k=t&&t.models&&t.models[o.model];if(!k||!k.per)return null;
   return k.per*(o.steps||1)*o.w*o.h*(o.frames||1)/1e6*n+(t.warm===o.model?0:k.load||0);};
- // seconds a running job still needs; null when nothing is known yet
- const left=(t,j,now)=>{const d=dims(j.size),been=Math.max(0,now-(j.began||j.started||now)),f=j.total>0?Math.min(1,(j.step||0)/j.total):0;
+ // seconds a running job still needs; null when nothing is known yet. A film's steps are seconds or minutes long: only the server knows
+ const left=(t,j,now)=>{if(j.kind==="film")return j.left_s??null;const d=dims(j.size),been=Math.max(0,now-(j.began||j.started||now)),f=j.total>0?Math.min(1,(j.step||0)/j.total):0;
   const all=d&&j.steps?secs({...t,warm:j.model},{model:j.model,w:d[0],h:d[1],steps:j.steps,frames:j.frames},1):null;
   if(all!=null)return f>0?all*(1-f):Math.max(1,all+(t.warm===j.model?0:t.models[j.model].load||0)-been);
   return f>0?been*(1-f)/f:null;};
@@ -134,10 +134,10 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
   $$("[data-clear]",c).forEach(b=>{b.hidden=!t||!w;});const v=p.cells();$$(".cells button",c).forEach((b,i)=>put(b.lastElementChild,esc(v[i])));
   const lb=$("[data-left]",c),l=p.left&&p.left();if(lb&&l){lb.hidden=!!l.off;put(lb,(l.items.length?pile(l.items):`<i class="rnd">${ic("plus")}</i>`)+`<span>${esc(l.label)}</span>`);}
   $(".tun .rnd",c).classList.toggle("set",!!p.tuned());put($("[data-shutter] strong",c),esc(p.go()));lens();}
- // seconds until the card is free; 0 when it is, null when some of it is not known
+ // seconds until the card is free; 0 when it is, null when some of it is not known. A film's time covers the step it is at
  const nowS=()=>S.d?S.d.now+(Date.now()-S.at)/1000:0;
  const jobsOn=()=>S.d?S.d.running.filter(j=>!/^(direct|write|rewrite|evolve|order|describe|fable|meld-write|movie)$/.test(j.kind)):[];
- function wait(){let s=0;for(const j of jobsOn()){const b=SENT.find(b=>b.jobs.includes(j.id)),x=waits(j)?b&&b.sec:left(S.t,j,nowS());if(x==null)return null;s+=x;}return s;}
+ function wait(){const l=jobsOn();let s=0;for(const j of l){if(l.some(u=>j.id.startsWith(u.id+".")))continue;const b=SENT.find(b=>b.jobs.includes(j.id)),x=j.left_s??(waits(j)?b&&b.sec:left(S.t,j,nowS()));if(x==null)return null;s+=x;}return s;}
  function lens(){const p=PANEL[P.mode],b=shutter();if(!p||!b)return;const js=jobsOn(),j=js.find(x=>!waits(x)),c=p.cost(),s=js.length?wait():c&&secs(S.t,c,c.n||1);let n=p.steps()||8,lit=n;
   if(js.length){n=j&&j.total||n;lit=j&&j.total?j.step||0:0;const x=j&&!j.total&&left(S.t,j,nowS()),all=x&&x+(nowS()-(j.began||j.started));if(all)lit=Math.floor(n*(1-x/all));}
   put(b.firstElementChild,ring(Math.min(50,n),lit));b.firstElementChild.classList.toggle("busy",!!js.length);

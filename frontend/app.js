@@ -802,8 +802,8 @@ render.film=async part=>{await refreshLib();await loadRoutes();
  // new clips are read by the quick check a few seconds later: ask the library again, and draw what it found
  const fresh=()=>[600,4000,9000].forEach(ms=>setTimeout(()=>{if($("#fm_shots")===shotsEl)refreshLib();},ms));
  const showRun=run=>{applyRun(run);const st=$("#fm_run_st");if(!st)return;
-  const tot=run.total_steps||0,d=run.done_steps||0,left=run.eta_s>0?`${UI.about(run.eta_s)} left. `:"";
-  st.textContent=jobDoing({phase:run.phase,kind:"film"});$("#fm_run_left").textContent=left[0]?left[0].toUpperCase()+left.slice(1)+"Tap to watch, or close the page.":"Tap to watch, or close the page.";
+  const tot=run.total_steps||0,d=run.done_steps||0,left=leftSaid(run.eta_s);
+  st.textContent=jobDoing({phase:run.phase,kind:"film"});$("#fm_run_left").textContent=(left?left[0].toUpperCase()+left.slice(1)+". ":"")+"Tap to watch, or close the page.";
   $("#fm_run_bar").innerHTML=UI.small(tot,d);
   (run.beats||[]).forEach((b,i)=>{const el=$("#fm_busy"+i);if(!el)return;
    if(b.status==="running"){beatSay(i,"Rendering on the server");el.dataset.run="1";}
@@ -1279,6 +1279,9 @@ const waitingJob=j=>/^queued/i.test(j.phase||""),nth=n=>n+(n%100>10&&n%100<14?"t
 // the jobs in line, told apart: id -> [name, what stands under it]. First come, first served, so the list is the line. at: a time in words
 const waitRows=(l,at)=>{let n=0;return new Map(l.filter(waitingJob).map(j=>{const said=jobSaid(j),name=jobWords(j)[1],place=/film run/.test(j.phase)?jobDoing(j):++n===1?"Next in line":nth(n)+" in line",what=[said?name:"",jobSize(j)].filter(Boolean).join(", ");
  return[j.id,[said||name,[place,what,said?"":`Handed in ${at(j.started)}`].filter(Boolean).join(". ")]];}));};
+const leftSaid=s=>s>0?`${UI.about(s)} left`:"";   // a film's time, as the server works it out
+// what the switch for the phone does right now. p: {on, set, to} of /api/jobs
+const pingSaid=p=>!p.set?"This box has no phone address yet: it goes into data/ping_url.":!p.on?"Off. Nothing is sent to your phone.":`One line to ${p.to} when a film or a clip is done and you are not looking at OMT. It never says what is in it.`;
 const realError=e=>e.level==="error"&&!/ CANCELLED after /.test(String(e.msg));   // a cancel is written down as an error, but nothing went wrong
 /* end activity */
 const _so=window._sentOpen||(window._sentOpen=new Set());   // the open "What was sent" folds, by job
@@ -1295,7 +1298,8 @@ const ACT={on:null,off:null,evs:[],since:0,ok:0,all:false,logs:false,open:new Se
 render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
  v.innerHTML=`<div class="two"><div><div id="rn_now"></div><h2>The box</h2><div class="box"><p class="power" id="rn_srv">Asking the box…</p><div class="meter" id="rn_mem" hidden><span>Picture memory</span><i></i><b></b></div><p class="sub" id="rn_sys"></p>
    <label class="sw"><span>Sleep by itself<small id="ah_txt"></small></span><input type="checkbox" id="ah_on" disabled></label>
-   <div class="btns"><button type="button" class="chip" id="ah_keep">Stay awake 1 hour</button><button type="button" class="chip" data-sheet="bx">Box tools</button></div></div></div>
+   <label class="sw"><span>Ping my phone<small id="pg_txt"></small></span><input type="checkbox" id="pg_on" disabled></label>
+   <div class="btns"><button type="button" class="chip" id="pg_test" hidden>Send a test ping</button><button type="button" class="chip" id="ah_keep">Stay awake 1 hour</button><button type="button" class="chip" data-sheet="bx">Box tools</button></div></div></div>
   <div><h2>Finished</h2><div id="rn_recent"></div><h2>Log</h2><label class="sw"><span>Only errors and warnings</span><input type="checkbox" id="rn_err" checked></label><div id="rn_log"></div></div></div>`;
  const put=(e,h)=>{if(!e||e._h===h)return false;e._h=h;e.innerHTML=h;return true;},tm=t=>t?new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"";
  const long=x=>x<90?plural(Math.max(1,Math.round(x)),"second"):upFor(x),see=()=>OMTPriv.unlocked||!OMTPriv.hiding,small=f=>`/api/thumb/${encodeURIComponent(f)}`;
@@ -1307,7 +1311,7 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
   const wait=waitRows(l,tm);
   l.forEach((j,i)=>{const c=box.children[i],[name]=jobWords(j),on=steps.find(x=>x.id.startsWith(j.id+".")&&!waitingJob(x))||j,film=j.kind==="film",w=wait.get(j.id);put($(".w b",c),esc(w?w[0]:name));
    if(w)return put($(".w small",c),esc(w[1]));
-   put($(".w small",c),esc(film?jobDoing(j):jobSize(j)));put($(".do",c),esc(film&&on!==j?`${jobWords(on)[0]}: ${jobDoing(on).toLowerCase()}`:film?"":jobDoing(j)));
+   put($(".w small",c),esc(film?[jobDoing(j),leftSaid(j.left_s)].filter(Boolean).join(", "):jobSize(j)));put($(".do",c),esc(film&&on!==j?`${jobWords(on)[0]}: ${jobDoing(on).toLowerCase()}`:film?"":jobDoing(j)));
    const s=OMTMake.left(on),n=on.total||8;put($(".g",c),ring(Math.min(50,n),on.total?on.step||0:0,9)+(s!=null?`<b>${clock(s)}</b>`:""));if(on.preview)put($(".pv",c),`<img src="${esc(on.preview)}" alt="" data-vw>`);
    const b=$(".pic",c);b.disabled=!(film||on.preview);
    const quiet=d.now-(on.heartbeat||on.started),stuck=(on.phase==="denoising"&&quiet>180)||(on.phase==="loading"&&quiet>900)||(/ComfyUI/.test(on.phase||"")&&quiet>240)||(on.phase==="decoding"&&quiet>600);
@@ -1322,7 +1326,10 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
   put($("#rn_sys"),[y.writer_up===false?"The AI writer is off: Improve, Describe and writing beats won\u2019t work.":"",y.comfy_up===false?"ComfyUI is off: most clip models won\u2019t work.":""].filter(Boolean).join(" "));
   if(!on._busy){on.checked=!!ah.enabled;on.disabled=!ah.has_key;}$("#ah_keep").hidden=!ah.enabled||!ah.has_key;const awake=ah.keep_until*1000>Date.now();
   put($("#ah_txt"),!ah.has_key?"This box can\u2019t switch itself off yet: it needs the Hyperstack key.":!ah.enabled?"Off. It stays on, and costs money, until you turn it off."
-   :`After ${ah.minutes} idle minutes. `+(ah.busy?"Something is being made, so the clock stands still.":awake?`Kept awake until ${tm(ah.keep_until)}.`:`Idle for ${long(ah.idle_s)}, asleep in ${long(ah.sleeps_in_s)}.`));};
+   :`After ${ah.minutes} idle minutes. `+(ah.busy?"Something is being made, so the clock stands still.":awake?`Kept awake until ${tm(ah.keep_until)}.`:`Idle for ${long(ah.idle_s)}, asleep in ${long(ah.sleeps_in_s)}.`));
+  const p=d.ping||{},pg=$("#pg_on");if(!pg._busy){pg.checked=!!(p.on&&p.set);pg.disabled=!p.set;}$("#pg_test").hidden=!p.on||!p.set;put($("#pg_txt"),esc(pingSaid(p)));};
+ $("#pg_on").onchange=async e=>{const t=e.target,want=t.checked;t._busy=true;let r;try{r=await post("/api/ping",{on:want});}catch(x){r=null;}t._busy=false;if(!r||r.ok===false){t.checked=!want;tell("Not saved: can\u2019t reach the server");}omtJobsKick(0);};
+ $("#pg_test").onclick=async e=>{const b=e.currentTarget;b.disabled=true;let r;try{r=await post("/api/ping",{test:true});}catch(x){r=null;}b.disabled=false;if(r&&r.ok)UI.toast("Sent. It should be on your phone now.");else tell("It did not get out: "+(r&&r.error||"can\u2019t reach the server"));};
  $("#ah_on").onchange=async e=>{const t=e.target,want=t.checked;t._busy=true;let r;try{r=await post("/api/autohib",{enabled:want,minutes:+($("#ah_min")||{}).value||30});}catch(x){r=null;}t._busy=false;if(!r||r.ok===false){t.checked=!want;tell("Not saved: "+(r&&r.error||"can\u2019t reach the server"));}omtJobsKick(0);};
  $("#ah_keep").onclick=async()=>{try{await post("/api/autohib",{keep_minutes:60});UI.toast("It stays awake for an hour.");}catch(x){tell("Can\u2019t reach the server.");}omtJobsKick(0);};
  // ---- finished ----

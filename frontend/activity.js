@@ -23,7 +23,7 @@
  let cancelling={},last=null,fails=0,timer=null,flash=null,flashT=null,fadeT=null,prevRun=new Map(),known=null,samples={},etaHeld={},announced="";
  const say=t=>{if(t&&t!==announced){announced=t;sr.textContent=t;}};
  const pickActive=run=>{const live=run.filter(j=>!queued(j));return live.find(j=>!LLM.test(j.kind))||live[0]||null;};
- const eta=j=>{if(!(j.step>=3&&j.total>0))return"";const s=(samples[j.id]||[]);if(s.length<2)return"";
+ const eta=j=>{if(j.kind==="film")return j.left_s>0?`~${dur(j.left_s)} left`:"";if(!(j.step>=3&&j.total>0))return"";const s=(samples[j.id]||[]);if(s.length<2)return"";
   const a=s[0],b=s[s.length-1];if(b.s<=a.s||b.t<=a.t)return"";
   let e=(j.total-j.step)/((b.s-a.s)/(b.t-a.t));const h=etaHeld[j.id];if(h!=null&&e>h*1.5)e=h;etaHeld[j.id]=e;
   return`~${dur(e)} left`;};
@@ -107,12 +107,16 @@
  // ---- the poller (single loop for the page) ----
  const runningOn=()=>{const v=document.getElementById("view-running");return!!(v&&v.classList.contains("on"));};
  const watching=()=>!!(window.OMTMake&&OMTMake.watching());   // a render develops in Make's viewfinder
+ // since when nobody touched this page, so that the phone is told only when nobody is looking. A mouse at rest moves nothing
+ let touched=Date.now(),at="";const touch=e=>{const p=e&&e.type==="pointermove"?e.screenX+","+e.screenY:"";if(p&&p===at)return;if(p)at=p;touched=Date.now();};
+ ["pointerdown","pointermove","keydown","wheel"].forEach(e=>addEventListener(e,touch,{passive:true,capture:true}));
+ function jobsUrl(){return`/api/jobs?${runningOn()||watching()?"":"preview=0&"}idle=${Math.round((Date.now()-touched)/1000)}`;}
  function next(){const busy=last&&last.running.length;let ms=busy?1500:6000;if(runningOn())ms=Math.min(ms,2000);if(busy&&watching())ms=700;return ms;}
  function schedule(ms){clearTimeout(timer);timer=null;if(document.visibilityState==="hidden")return;timer=setTimeout(poll,ms??next());}
  let inflight=false;
  async function poll(){clearTimeout(timer);timer=null;if(document.visibilityState==="hidden"||inflight)return;inflight=true;
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),5000);   // a hibernated box must read as offline, not hang the poller
-  try{const res=await window.fetch(runningOn()||watching()?"/api/jobs":"/api/jobs?preview=0",{cache:"no-store",signal:ac.signal});if(!res.ok)throw new Error("HTTP "+res.status);
+  try{const res=await window.fetch(jobsUrl(),{cache:"no-store",signal:ac.signal});if(!res.ok)throw new Error("HTTP "+res.status);
    const d=await res.json();fails=0;const wasIdle=!last||!last.running.length;last=d;window.omtJobs=d;
    sample(d.running,d.now);finished(d);
    const act=pickActive(d.running);if(wasIdle&&act&&!LLM.test(act.kind))say(`${label(act.kind)} started`);
@@ -121,7 +125,7 @@
   finally{clearTimeout(to);inflight=false;schedule();}}
  function kick(ms=400){schedule(ms);}
  window.omtJobsKick=kick;
- document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){clearTimeout(timer);timer=null;}else poll();});
+ document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){clearTimeout(timer);timer=null;}else{touch();poll();}});
  // any POST to the API may start a job: look again shortly so the bar appears within ~1 s
  const _fetch=window.fetch.bind(window);
  window.fetch=(u,o)=>{const p=_fetch(u,o);try{const url=typeof u==="string"?u:(u&&u.url)||"";
