@@ -106,7 +106,7 @@ Start the second ComfyUI with `--cuda-device 0 --port 8189` and its own `--outpu
 .venv/bin/python -m pytest -q backend/tests --ignore=backend/tests/test_strip_old.py
 ```
 
-`test_strip_old.py` needs a script that lives outside this repository on the box. As of 2026-12-27, away from the box: 854 pass, 11 skipped, 3 fail (`test_detectors.py`, only because `onnxruntime` is not installed there). The page tests need `node`.
+`test_strip_old.py` needs a script that lives outside this repository on the box. As of 2026-12-27, away from the box: 880 pass, 11 skipped, 3 fail (`test_detectors.py`, only because `onnxruntime` is not installed there). The page tests need `node`.
 
 ## Licences of the models
 
