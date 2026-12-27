@@ -856,3 +856,14 @@ def test_when_a_pin_runs_out_the_pictures_go():
 """ + block + """;const st=(...l)=>{did=[];state.stacks=l.map(o=>({hidden:true,locked_out:!o}));on();return did},tick=()=>{did=[];every[0]();return did};
 console.log(JSON.stringify([every[1],st(false),tick(),st(true),tick(),st(true),st(false),tick()]))""")
     gone = ["viewer", "list", "wall"]; assert got == [60000, [], [], [], ["ask"], [], gone, []]
+
+
+def test_the_first_page_waits_for_every_script():
+    """More, Library and the others are drawn by scripts that come after app.js. On a slow line the list of models can be here before them."""
+    js = read("app.js"); boot = js[js.index("// ---- boot ----"):]
+    got = _run("""let did=[],on={};const state={},load=()=>did.push("load"),castMigrate=async()=>{},route=()=>did.push("route"),refreshLib=()=>did.push("lib"),fetch=async()=>({json:async()=>[]}),
+document={readyState:"loading",addEventListener:(k,f)=>{on[k]=f}},addEventListener=document.addEventListener;
+""" + boot + """;setTimeout(()=>{const early=[...did];document.readyState="interactive";(on.DOMContentLoaded||(()=>{}))();setTimeout(()=>console.log(JSON.stringify([early,did])),20)},20)""")
+    assert got == [["load"], ["load", "route", "lib"]]
+    later = [n for n in re.findall(r'<script src="/static/([\w.]+)', read("index.html").split("/static/app.js")[1])]
+    assert "more.js" in later and not re.search(r"<script[^>]+(async|defer|module)", read("index.html"))

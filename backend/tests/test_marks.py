@@ -81,6 +81,13 @@ def test_an_open_page_can_tell_that_the_library_changed(omt):
     assert len(set(seen)) == 5, seen
 
 
+def test_a_job_that_starts_is_no_news_of_the_library(omt):
+    """The job list is saved in the same folder as the pictures: an open wall would ask for its whole list at every job, for nothing."""
+    f = omt.image(seed=31)[1]["file"]; num = lambda: omt.get("/api/jobs?preview=0")[1]["lib"]; a = num()
+    (omt.out / "jobs.json").write_text("[]"); (omt.out / "jobs.json.tmp").write_text("[]"); (omt.out / "jobs.json.tmp").replace(omt.out / "jobs.json"); assert num() == a
+    (omt.out / "mine.png").write_bytes((omt.out / f).read_bytes()); assert num() != a      # a picture put there by hand is news
+
+
 def test_refusals(omt):
     f = omt.image()[1]["file"]
     for body in ({"files": ["nope.png"], "mark": "good"}, {"files": [f], "mark": "great"}, {"files": [], "mark": "good"}, {"files": ["../data/marks.json"], "mark": "good"}):

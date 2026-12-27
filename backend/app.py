@@ -1805,10 +1805,16 @@ def _lib_rev():
     """A number that is another one after every change to a library item, a mark or a stack. An open page gets it with /api/jobs, and
     asks for its list again when it is not the one its list was read at: made, deleted, marked or hidden on another device."""
     t = 0
-    for p in (_LIB_FILE, OUT_DIR, _MARKS.path, stacks.STORE.path):
+    for p in (_LIB_FILE, _MARKS.path, stacks.STORE.path):
         try: st = os.stat(p); t += st.st_mtime_ns + st.st_size
         except OSError: pass
+    try:   # files put into out/ or taken out by hand: counted, because the job list is saved there too and is no news of the library
+        m = os.stat(OUT_DIR).st_mtime_ns
+        if _OUT_SEEN[0] != m: _OUT_SEEN[:] = [m, sum(n.lower().endswith(_JOIN_IMG + _JOIN_VID) for n in os.listdir(OUT_DIR))]
+        t += _OUT_SEEN[1]
+    except OSError: pass
     return format(t, "x")
+_OUT_SEEN = [None, 0]   # when out/ last changed, and how many pictures and clips were in it then
 def _lib_items():
     idx = {}
     try:

@@ -1351,4 +1351,6 @@ let leftAt=0;document.addEventListener("visibilitychange",()=>{if(document.hidde
 
 // ---- boot ----
 (async()=>{load();try{state.models=await(await fetch("/api/models",{cache:"no-store"})).json();}catch(e){state.models=[];}
- try{await castMigrate();}catch(e){}route();refreshLib();})();
+ try{await castMigrate();}catch(e){}
+ if(document.readyState==="loading")await new Promise(r=>document.addEventListener("DOMContentLoaded",r,{once:true}));   // Library, More and others are drawn by scripts after this one
+ route();refreshLib();})();
