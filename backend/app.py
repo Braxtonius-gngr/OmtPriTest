@@ -2,7 +2,7 @@ import io, base64, gc, inspect, json, os, time, traceback, urllib.request, urlli
 import numpy as np, torch, imageio
 from PIL import Image, ImageOps
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, PrivateAttr
@@ -11,7 +11,7 @@ from .models import resolve_video_lora, video_lora_saves, video_lora_default, VL
 from . import comfy_h3, stacks, filmrun, castlock, checks, splitter
 from .mediautil import trim_s as _trim_s
 from . import mediautil as _mu
-from . import again, clipcheck, libmeta, marks, turns
+from . import again, clipcheck, libmeta, marks, timing, turns
 from . import ownwords as _own
 from . import extend as _ext
 
@@ -24,6 +24,8 @@ async def _no_cache(req, call_next):   # phones cache app.js hard; force revalid
     return resp
 OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "out"); os.makedirs(OUT_DIR, exist_ok=True)
 FRONT_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend")
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")   # never served: some of these files name hidden items
+_TIMES = timing.Times(os.path.join(DATA_DIR, "timings.json"))
 MODEL_BY_ID = {m["id"]: m for m in MODELS}
 _cache = {}; _ip_done = set(); _cn_done = set()
 # One GPU job at a time, first come first served (turns.py). While a job waits, the line asks whether it is still wanted:
@@ -113,7 +115,7 @@ def _spec(model_id,repo_id):
     return m if m and m["repo_id"]==repo_id else {}
 def _evict():
     """One pipeline resident at a time: these models don't fit in 48 GB together."""
-    _cache.clear(); gc.collect()
+    _cache.clear(); gc.collect(); _TIMES.cool()
     if torch.cuda.is_available(): torch.cuda.empty_cache()
 def _fp8(model,dt):
     """fp8 storage / bf16 compute. LoRA layers are skipped: they have no upcast hook of their own."""
@@ -352,7 +354,7 @@ class _Watch:
     def __init__(self, pipe, job, h, w): self.pipe, self.job, self.h, self.w = pipe, job, h, w
     def __enter__(self):
         sch = self.pipe.scheduler; self.orig = sch.step; last = [0.0]; dead = [False]
-        _prog.update(phase="denoising", step=0, preview=None, t=time.time())
+        _prog.update(phase="denoising", step=0, preview=None, t=time.time()); _drew(self.job)
         def step(*a, **k):
             if _is_cancelled(_prog.get("job")): raise _Cancelled("cancelled by you")
             x0 = None
@@ -392,6 +394,17 @@ class _Watch:
 def _begin(job, total):
     if job and _is_cancelled(job): raise _Cancelled("cancelled by you before it started")
     _prog.update(job=job, phase="loading", step=0, total=total, preview=None, t=time.time())
+    if job in _JOBS: _JOBS[job]["began"] = time.time()   # it has the card; until now it waited in line
+
+def _drew(job):
+    """The model is loaded and drawing has begun (the first call counts)."""
+    if job in _JOBS: _JOBS[job].setdefault("drew", time.time())
+
+def _time_it(j):
+    """A finished render's real seconds, for the page's "about 25 seconds" (timing.py)."""
+    s = j.get("sent") or {}; w, _, h = str(s.get("size") or j.get("size") or "").partition("x"); drew = j.get("drew") or j["began"]
+    if w.isdigit() and h.isdigit():
+        _TIMES.add(s.get("model") or j.get("model"), drew - j["began"], j["finished"] - drew, j.get("steps"), int(w), int(h), j.get("frames"))
 
 # ---- job registry + timestamped event log: powers the Running page. Survives restarts via out/jobs.json;
 # a job that was "running" when the server died is reported as interrupted on the next start.
@@ -506,6 +519,7 @@ def _job_close(jid, ok, error=None, file=None):
         cancelled = jid in _CANCEL and not ok; _CANCEL.discard(jid); _LAST_ACT[0] = time.time()
         if cancelled: error = "cancelled by you"
         j.update(status="cancelled" if cancelled else ("done" if ok else "error"), finished=time.time(), error=error, file=file)
+        if ok and j.get("began"): _time_it(j)
         _jobs_save()
     _event(f"{j['kind']} {'finished' if ok else ('CANCELLED' if j['status'] == 'cancelled' else 'FAILED')} after {j['finished'] - j['started']:.0f}s" + (f": {file}" if file else "")
            + (f": {error}" if error else ""), "info" if ok else "error", jid, quotes_prompt=bool(error) and not _neutral_error(error))   # an error can quote the prompt
@@ -690,7 +704,7 @@ def _writer_pick(may_evict=True, info=None):
     if _gpu.acquire(blocking=False):                      # nothing rendering: free the GPU for the writer
         t_ev = time.time(); before = free_gb(); had = bool(_cache)
         try:
-            comfy_h3.free()
+            comfy_h3.free(); _TIMES.cool()
             if _cache: _evict(); _event("unloaded the image model so the writer runs fully on the GPU", "info")
         finally: _gpu.release()
         time.sleep(1)
@@ -1464,7 +1478,7 @@ def _video_comfyui(r, spec, request=None):
                               guidance=_ss["guidance"], size=f"{r.width}x{r.height}", frames=frames, fps=r.fps, start_image=bool(name) or None,
                               refs=len(refs) or None, end_frame=bool(last) or None, switches=_ss["switches"], notes=list(_ss["notes"]) + _vnote,
                               loras=_ss.get("loras"), video_lora=_ss.get("video_lora")))
-        def _pg(v, m): _prog.update(phase="denoising", step=int(v or 0), total=int(m or 0), t=time.time())
+        def _pg(v, m): _drew(r.job); _prog.update(phase="denoising", step=int(v or 0), total=int(m or 0), t=time.time())
         def _pv(b): _prog.update(preview="data:image/jpeg;base64," + base64.b64encode(b).decode(), t=time.time())
         def _st(s): _prog.update(phase=s if s != "denoising" else "denoising", t=time.time())
         def _tk(s):   # keep the heartbeat alive only while ComfyUI is still loading models (no progress events yet)
@@ -1661,7 +1675,7 @@ def audio(r: AudioReq, request: Request = None):
     _gpu.acquire()
     try:
         _begin(r.job, r.steps)
-        if _cache: _evict()
+        _evict()
         comfy_h3.free(); _writer_unload()
         dur = round(_clip_seconds(src), 2)
         _prog.update(phase="generating sound (MMAudio)", t=time.time())
@@ -1709,7 +1723,6 @@ def dbg_adapters():
 
 # ---- shared library: one index of everything on the server, so every device sees the same pictures and clips ----
 _LIB_FILE = os.path.join(OUT_DIR, "library.jsonl"); _LIB_LOCK = threading.Lock()
-DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")   # never served: these files name hidden items too
 _SIZES = libmeta.Sizes(os.path.join(DATA_DIR, "sizes.json")); _MARKS = marks.Store(os.path.join(DATA_DIR, "marks.json"))
 _TRASH = os.path.join(OUT_DIR, "trash"); _THUMBS = os.path.join(OUT_DIR, "thumbs")
 def _lib_add(**e):
@@ -2677,7 +2690,7 @@ def jobs(request: Request, preview: int = 1):
     for j in js:   # a job whose output is hidden must not show its file, its prompt, its sent record or its live preview
         if _job_hidden(j, un, fh): filmrun.blank_job(j)
     for j in js:   # the saved request is for Again, server side only: the page learns just whether the job can be repeated
-        j["repeatable"] = bool(_AGAIN.get(j.get("kind")) and j.get("req")); j.pop("req", None)
+        j["repeatable"] = bool(_AGAIN.get(j.get("kind")) and j.get("req")); j.pop("req", None); j.pop("began", None); j.pop("drew", None)
     for j in js:
         if j["status"] != "running": continue
         if _prog.get("job") == j["id"]:
@@ -2692,6 +2705,9 @@ def jobs(request: Request, preview: int = 1):
             if j.get("error") and not _neutral_error(j["error"]) and j["error"] != filmrun.HIDDEN: j["error"] = privacy.HIDDEN_ERROR
     return {"now": now, "boot": _BOOT, "gpu_busy": _gpu.locked(), "sys": _sys(), "autohib": _hib_state(),
             "running": running, "recent": recent}
+
+@app.get("/api/timings")
+def timings(): return {"ok": True, **_TIMES.table()}
 
 @app.get("/api/events")
 def events(request: Request, n: int = 300, since: float = 0):
@@ -3575,6 +3591,13 @@ threading.Thread(target=_film_worker, daemon=True, name="film-runs").start()
 @app.get("/")
 def index(): return FileResponse(os.path.join(FRONT_DIR,"index.html"))
 app.mount("/static", StaticFiles(directory=FRONT_DIR), name="static")
+# The way back: put the pages a new front end replaces in frontend_old/ and they stay open at /old, on the same server and library.
+_OLD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend_old")
+if os.path.isfile(os.path.join(_OLD_DIR, "index.html")):
+    @app.get("/old")
+    def old_index():
+        with open(os.path.join(_OLD_DIR, "index.html"), encoding="utf-8") as f: return HTMLResponse(f.read().replace('"/static/', '"/old/static/'), headers={"Cache-Control": "no-cache"})
+    app.mount("/old/static", StaticFiles(directory=_OLD_DIR), name="old_static")
 _OUT_REAL = os.path.realpath(OUT_DIR)
 _OUT_PRIVATE = {os.path.realpath(os.path.join(_OUT_REAL, n)) for n in ("library.jsonl", "jobs.json")}   # index files: they carry the prompts and names of hidden files
 @app.api_route("/out/{fn:path}", methods=["GET", "HEAD"])

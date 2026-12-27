@@ -72,7 +72,7 @@ def free():
     if _app._gpu.locked():
         return {"ok": False, "msg": "a generation is running; try again when it finishes"}
     with _app._gpu:
-        n = len(_app._cache); _app._cache.clear(); gc.collect()
+        n = len(_app._cache); _app._cache.clear(); _app._TIMES.cool(); gc.collect()
         if torch.cuda.is_available(): torch.cuda.empty_cache()
     return {"ok": True, "msg": f"unloaded {n} model(s)"}
 

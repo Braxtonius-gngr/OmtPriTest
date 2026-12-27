@@ -50,7 +50,7 @@ def main(port, folder):
     sys.modules["torch"] = _torch(); sys.path.insert(0, str(folder)); os.chdir(folder)
     from backend import app as A, comfy_h3, writerprompts
     assert all(Path(p).resolve().is_relative_to(folder.resolve()) for p in (A.OUT_DIR, A.DATA_DIR, writerprompts.DATA_PATH, A._EV_FILE)), "the test server must keep to its own folder"
-    A._load = lambda *a, **k: _pipe(); A._writer_unload = comfy_h3.free = lambda *a, **k: None; A._writer_up = lambda: False
+    A._load = lambda *a, **k: (time.sleep(float(os.environ.get("FAKE_LOAD", "0"))), _pipe())[1]; A._writer_unload = comfy_h3.free = lambda *a, **k: None; A._writer_up = lambda: False
     A._decode_preview = lambda *a, **k: None
     A._sys = lambda: dict(gpu=None, ram=None, writer_up=False, comfy_up=False)
     import uvicorn; uvicorn.run(A.app, host="127.0.0.1", port=port, log_level="error")
