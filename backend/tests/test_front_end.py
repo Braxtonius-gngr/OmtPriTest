@@ -441,9 +441,177 @@ def test_a_finished_lock_is_said_once_and_goes():
     line = next(l for l in read("castlock.js").splitlines() if "The cast is locked: every beat now has its own looks." in l); assert "UI.toast(" in line and 'say("")' in line
 
 
-def test_stop_says_what_happened():
-    """Between the look and the tap a picture may be done: that is no error."""
-    say = lambda answers: _node("(globalThis.UI={plain:e=>e?e[0].toUpperCase()+e.slice(1):''},stopLine(" + json.dumps(answers) + "))")
-    ok, over = {"ok": True}, {"ok": False, "error": "that job is not running"}
-    assert say([ok, ok]) == "Stopped." and say([over, ok]) == "Stopped." and say([over]) == "It had just finished." and say([ok, {"ok": False, "error": "no disk"}]) == "No disk" and say([{"ok": False}]) == "Could not stop it."
-    assert "OMTMake.stopLine([r])" in read("app.js")
+def test_a_beats_words_are_never_cut():
+    """`field-sizing` is new: on an older iPhone a box of words would stay two lines high. The page then sizes it itself."""
+    ui, app = read("ui.js"), read("app.js")
+    assert 'CSS.supports("field-sizing","content")' in ui and "ResizeObserver" in ui
+    draw = re.split(r"\n const ", app.split(" const drawShots=()=>{", 1)[1], maxsplit=1)[0]; assert "UI.grow(shotsEl)" in draw
+
+
+def test_a_size_stays_on_one_line():
+    line = next(l for l in read("app.js").splitlines() if " const sizeOf=" in l); assert "\\u00a0\u00d7\\u00a0" in line or "\u00a0\u00d7\u00a0" in line
+
+
+# ---- what the page knows of the library ----
+def _run(code):
+    if not shutil.which("node"): pytest.skip("needs node")
+    r = subprocess.run(["node", "-e", code], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def _lib(script):
+    """run app.js's own library list (between its two comments) against a pretend server: db is what it has, hid what it keeps from this page"""
+    js = read("app.js"); block = js[js.index("/* library */"):js.index("/* end library */")]
+    return _run("""const state={library:[],castIds:[],counts:null},UI={tabs(){}},lid=v=>/^\\d+$/.test(String(v))?+v:v,asked=[],document={dispatchEvent(){}};class CustomEvent{};
+let db=[],hid=new Set(),off=false,own=async()=>[],gates=[];const stacksFetch=async()=>{},idbAll=()=>own();
+const fetch=async u=>{asked.push(u);if(off)throw new TypeError("offline");const q=new URL(u,"http://x").searchParams,w=q.get("files"),o=+q.get("offset")||0,l=db.filter(e=>!hid.has(e.file)&&(!w||w.split("|").includes(e.file)));
+ const items=l.slice(o,o+(+q.get("limit")||300)),total=l.length;if(gates.length)await gates.shift();return{ok:true,json:async()=>({total,items,counts:{look:0}})};};
+const pics=n=>Array.from({length:n},(_,i)=>({file:`p${i}.png`,kind:"image",t:9000-i,w:832,h:1216,prompt:"words"})),ids=()=>state.library.map(i=>i.id);
+""" + block + ";(async()=>{const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()")
+
+
+def test_a_deleted_or_hidden_picture_is_gone_everywhere():
+    """Make keeps the picture it works with, however old; the server says with every list whether this page may still see it."""
+    s = "db=pics(3);await refreshLib();libKeep(libItem('s:p1.png'));const was=!!libItem('s:p1.png');"
+    assert _lib(s + "db=db.filter(e=>e.file!=='p1.png');await refreshLib();return[was,libItem('s:p1.png'),!!libItem('s:p2.png')]") == [True, None, True]      # deleted, here or on another device
+    assert _lib(s + "hid.add('p1.png');await refreshLib();return[was,libItem('s:p1.png')]") == [True, None]                                             # its stack went behind the PIN
+    assert _lib(s + "off=true;await refreshLib();return!!libItem('s:p1.png')") is True                                                                # no answer is not a no
+
+
+def test_an_older_picture_keeps_its_size():
+    """The list holds the newest 400. One picked further down is asked for by name, so its shape and words stay known."""
+    s = "db=pics(450);await refreshLib();await libMore();libKeep(libItem('s:p430.png'));libKeep(libItem('s:p2.png'));asked.length=0;await refreshLib();const x=libItem('s:p430.png');"
+    assert _lib(s + "return[state.library.length,x.w,x.h,x.prompt]") == [400, 832, 1216, "words"]
+    assert _lib(s + "return asked.filter(u=>u.includes('files=')).map(u=>new URL(u,'http://x').searchParams.get('files'))") == ["p430.png"]
+    assert _lib("db=pics(450);state.castIds=['s:p440.png','s:p1.png'];await refreshLib();return[castItem('s:p440.png').w,castItem('s:p1.png').w]") == [832, 832]      # a picture of the cast
+    assert _lib("db=pics(3);libKeep(libGuess('p1.png'));libKeep(libGuess('gone.png'));const w=libItem('s:p1.png').w||0;await refreshLib();return[w,libItem('s:p1.png').w,libItem('s:gone.png')]") == [0, 832, None]      # sent here before the list was in
+
+
+def test_a_late_answer_does_not_bring_back_what_is_hidden():
+    assert _lib("db=pics(2);let go;gates=[new Promise(r=>go=r)];const first=refreshLib();hid.add('p0.png');await refreshLib();go();await first;return ids()") == ["s:p1.png"]
+
+
+def test_the_library_opens_without_the_browsers_own_store():
+    """Only uploads made without a server are in it: a phone that blocks or loses it still shows everything on the box."""
+    assert _lib("db=pics(2);own=async()=>{throw new Error('blocked')};await refreshLib();return ids()") == ["s:p0.png", "s:p1.png"]
+
+
+def test_a_lost_store_is_opened_again():
+    js = read("app.js"); block = js[js.index("let _db;"):js.index("const idbAll=")]
+    fake = """let n=0,blocked=false;const indexedDB={open(){const q={};n++;const me=n;setTimeout(()=>{if(blocked){q.error=new Error("blocked");return q.onerror();}const d={transaction(){if(d.dead)throw new Error("the connection is closing");
+ const t={objectStore:()=>({getAll:()=>({result:me})})};setTimeout(()=>t.oncomplete(),0);return t;}};q.result=d;last=d;q.onsuccess();},0);return q;}};let last=null;const all=()=>idbTx("readonly",s=>s.getAll());"""
+    assert _run(fake + block + ";(async()=>{const a=await all();last.dead=true;const b=await all();console.log(JSON.stringify([a,b]))})()") == [1, 2]                              # a phone that slept
+    assert _run(fake + block + ";(async()=>{blocked=true;const a=await all().catch(()=>'no');blocked=false;console.log(JSON.stringify([a,await all()]))})()") == ["no", 2]
+
+
+# ---- words that are only lent to this page ----
+def _priv(script):
+    """the page's own priv.js with a pretend server: P is what /api/debug/state answers"""
+    return _run("""const bus=new EventTarget();globalThis.window=globalThis;globalThis.localStorage={getItem:()=>null,setItem(){}};globalThis.addEventListener=bus.addEventListener.bind(bus);globalThis.dispatchEvent=bus.dispatchEvent.bind(bus);
+const tagEl=()=>({setAttribute(){},remove(){}}),sent=[],P={ok:true,has_pin:true,unlocked:true,hide_prompts:true,minutes_left:20};globalThis.document={addEventListener(){},visibilityState:"hidden",createElement:tagEl};
+globalThis.fetch=async(u,o)=>{if(!u.includes("debug/state"))sent.push([u,JSON.parse(o.body)]);return{status:200,ok:true,json:async()=>u.includes("debug/state")?P:{ok:true,prompt_ref:"pr_0123456789abcdef"}};};
+const box=v=>({value:v,dataset:{},isConnected:true,_a:{placeholder:"What do you want to see?"},getAttribute(k){return this._a[k]},setAttribute(k,x){this._a[k]=x},closest:()=>null,after(){},dispatchEvent(){}}),tick=()=>new Promise(r=>setTimeout(r,5));
+""" + read("priv.js") + ";(async()=>{await OMTPriv.refresh();const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()")
+
+
+def test_words_from_an_item_are_put_away_when_prompts_are_hidden_again():
+    """Taken from a picture while Troubleshooting was open: after locking (or 30 minutes) the box holds them for the server, unread."""
+    lend = "const b=box('a man on the pier');OMTPriv.lend(b,'Prompt from a Library item, sent as it was made','Prompt from a Library item');"
+    lock = "P.unlocked=false;P.minutes_left=0;await OMTPriv.refresh();await tick();"
+    assert _priv(lend + lock + "return[b.value,b._a.placeholder,OMTPriv.field(b),sent]") == ["", "Prompt from a Library item", {"prompt": "", "prompt_ref": "pr_0123456789abcdef"}, [["/api/prompt_ref/compose", {"parts": ["a man on the pier"], "sep": ""}]]]
+    assert _priv(lend + "b.value='my own words';" + lock + "return[b.value,sent.length]") == ["my own words", 0]      # changed since: they are the person's own now
+    assert _priv(lend + "P.minutes_left=12;await OMTPriv.refresh();await tick();return[b.value,sent.length]") == ["a man on the pier", 0]      # still unlocked
+    assert _priv("const b=box('typed here');" + lock + "return b.value") == "typed here"
+    assert "OMTPriv.lend(" in _fn(read("app.js"), "handOff")
+
+
+LATE = """const waits=[],did=[];let clock=1e6;const Date={now:()=>clock},setTimeout=(f,ms)=>waits.push([f,ms]),refreshLib=()=>{did.push("lib")};
+const pic=(kind,on)=>({dataset:{},isConnected:true,localName:kind,parentElement:{classList:{contains:()=>on}},get src(){return kind},set src(v){did.push("again")},load(){did.push("load")},play(){did.push("play");return Promise.resolve()}});
+const round=p=>{did.length=0;late(p);const w=waits.pop();if(w)w[0]();return[did.slice(),p.dataset.late||0,w?w[1]:0]};
+"""
+
+
+def test_a_picture_that_did_not_arrive_is_asked_for_again():
+    """One lost answer on a phone must not take a picture out of the reel: the library is asked once whether it is still there, and the picture again, later each time."""
+    js = LATE + _fn(read("make.js"), "late")
+    got = _run(js + ";const a=pic('img');const l=[];for(let i=0;i<8;i++)l.push(round(a));console.log(JSON.stringify(l))")
+    assert got[0] == [["lib", "again"], 1, 1500] and got[1] == [["again"], 2, 3000] and got[5] == [["again"], 6, 48000]
+    assert got[6] == got[7] == [[], "over", 0]      # a minute and a half later it says so; the server's return, or the next visit, asks again
+    gone = _run(js + ";const a=pic('img'),b=pic('img');late(a);late(b);const n=did.length;clock+=5000;late(pic('img'));b.isConnected=false;did.push('-');waits[1][0]();console.log(JSON.stringify([n,did]))")
+    assert gone == [1, ["lib", "lib", "-"]]      # twenty lost together ask the library once
+
+
+def test_a_clip_that_did_not_arrive_is_asked_for_again():
+    """A clip is only fetched when it plays: the one in the middle is started again, one at the side goes back to its picture."""
+    js = LATE + _fn(read("make.js"), "late")
+    assert _run(js + ";console.log(JSON.stringify([round(pic('video',true)),round(pic('video',false))]))") == [[["lib", "load", "play"], 1, 1500], [["load"], 0, 1500]]
+    assert '"loadeddata"' in _fn(read("make.js"), "build")      # a clip has no load event
+
+
+def test_what_became_of_a_picture_you_cannot_see():
+    said = "[unseen([{hidden:true}],false),unseen([{}],true),unseen([{}],false),unseen([{},{hidden:true}],false)]"
+    assert _node(said) == [" It went into a hidden stack.", " It is safe in the Library.", "", " It went into a hidden stack."]
+
+
+def test_two_quick_taps_make_one_batch():
+    """A finger that bounces, or a double tap: the second press within a moment is dropped, a later one makes the next batch."""
+    js = _fn(read("make.js"), "oneTap")
+    got = _run("""let f=null,cap=null;const c={addEventListener(k,g,o){f=g;cap=[k,o]}};""" + js + """;oneTap(c);const out=[];
+const tap=(t,on=true)=>{let gone=false;f({timeStamp:t,target:{closest:()=>on?{}:null},stopImmediatePropagation(){gone=true},preventDefault(){}});out.push(gone)};
+tap(1000);tap(1170);tap(1500);tap(1650,false);tap(2400);tap(2500);console.log(JSON.stringify([cap,out]))""")
+    assert got == [["click", True], [False, True, True, False, False, True]]
+    assert "oneTap(" in _fn(read("make.js"), "panel")
+
+
+def test_stop_is_said_when_it_has_stopped():
+    """The server's yes only means it was told: the page says Stopped when the job has ended, and what was ready by then."""
+    assert _node("[stopLine([{ok:true},{ok:true}]),stopLine([{ok:false,error:'that job is not running'}]),stopLine([{ok:true},{ok:false,error:'that job is not running'}])]") == ["", "It had just finished.", ""]
+    say = lambda *l: _node("(globalThis.UI={plain:e=>e?e[0].toUpperCase()+e.slice(1):''},stopLine(" + json.dumps(l) + "))")
+    assert say({"ok": True}, {"ok": False, "error": "no disk"}) == "No disk" and say({"ok": False}) == "Could not stop it." and "OMTMake.stopLine([r])" in read("app.js")
+    assert _node("[stopped(0,4),stopped(1,4),stopped(2,4),stopped(4,4),stopped(1,1)]") == ["Stopped.", "Stopped. 1 of 4 was ready.", "Stopped. 2 of 4 were ready.", "It had just finished.", "It had just finished."]
+
+
+def test_a_film_still_is_named_after_its_scene():
+    """What OMT puts in front of a prompt (the trigger word, who is on which picture) is not its name."""
+    js = read("make.js"); two = js[js.index(" const OWN="):js.index(" function cap(")]
+    name = lambda p: _run("const OMTPriv={unlocked:true,hiding:false},short=m=>'model '+m;" + two + ";console.log(JSON.stringify(words(" + json.dumps({"prompt": p, "model": "m"}) + ")))")
+    assert name("mzqv, Image 1 is the lead. Image 2 is the second person. A man walks along the harbour wall, dusk") == "A man walks along the harbour wall"
+    assert name("Reference 1 is the first frame. Reference 2 is Ethan, in a coat. He turns to the sea") == "He turns to the sea"
+    assert name("mzqv, a red fox in the snow, dusk") == "a red fox in the snow" and name("Image 1 is the lead.") == "Image 1 is the lead"
+
+
+# ---- marks, beats and other devices ----
+def test_undo_gives_every_mark_back():
+    """Undo after marking several: each one gets the mark it had, not none."""
+    s = "const its=['a.png','b.png','c.png','d.png'].map((f,i)=>({file:f,server:true,mark:['good','bad',null,'good'][i]})),was=its.map(i=>i.mark);await setMarks(its,'bad');sent.length=0;const ok=await marksBack(its,was,setMarks);"
+    assert _marks(s + "return[ok,sent.map(x=>x[1]),its.map(i=>i.mark)]") == [True, [{"files": ["a.png", "d.png"], "mark": "good"}, {"files": ["b.png"], "mark": "bad"}, {"files": ["c.png"], "mark": None}], ["good", "bad", None, "good"]]
+    assert "marksBack(" in _fn(read("library.js"), "onBar") and "mark(l,null)" not in _fn(read("library.js"), "onBar")
+
+
+def test_a_clip_goes_to_the_film_as_a_clip():
+    assert _film("[beatFrom({kind:'video',src:'/out/v.mp4',s:5.04},8),beatFrom({kind:'video',src:'/out/v.mp4',s:0},8),beatFrom({kind:'image',src:'/out/a.png'},8)]") == [
+        {"seconds": 5, "image": None, "video": "/out/v.mp4"}, {"seconds": 8, "image": None, "video": "/out/v.mp4"}, {"seconds": 8, "image": "/out/a.png", "video": None}]
+    lib = read("library.js"); k = lib.index('if(a==="send-film")'); assert "...beatFrom(it," in lib[k:k + 900]
+
+
+def test_undo_puts_one_beat_back():
+    """A beat added after another was removed stays when the removal is undone."""
+    assert _film("beatBack(['a','c','new'],'b',1)") == ["a", "b", "c", "new"] and _film("beatBack([],'b',3)") == ["b"] and "beatBack(state.shots,x,i)" in read("app.js")
+
+
+def test_what_another_device_made_is_noticed():
+    """A picture takes six seconds, an idle page asks every six: a job nobody saw running still counts, and so do those that ended while this page was away."""
+    js = _fn(read("activity.js"), "finished")
+    got = _run("""let prevRun=new Map(),known=null,cancelling={},flash=null,fired=[],flashed=0;const LLM=/^(write)$/,window={},hidden=()=>false,UI={plain:x=>x},label=x=>x,say=()=>{},setFlash=()=>{flashed++},dispatchEvent=e=>fired.push(e.detail.map(j=>j.id)),CustomEvent=function(t,o){this.detail=o.detail};
+""" + js + """;const j=(id,status="done")=>({id,status,kind:"image",started:1,finished:9}),go=(running,recent)=>{fired=[];flashed=0;finished({now:1,running:running.map(i=>j(i,"running")),recent:recent.map(i=>j(i))});return[fired,flashed]};
+console.log(JSON.stringify([go([],["a"]),go([],["a"]),go([],["b","a"]),go(["c"],["b","a"]),go([],["d","c","b","a"]),go([],["d","c","b","a"])]))""")
+    assert got == [[[], 0], [[], 0], [[["b"]], 0], [[], 0], [[["c", "d"]], 1], [[], 0]]
+
+
+def test_when_a_pin_runs_out_the_pictures_go():
+    """An entered PIN lasts 30 minutes on the server. The page asks once a minute while one is open, and then takes away what it showed."""
+    lib = read("library.js"); block = lib[lib.index("let pins=0"):lib.index("// ---- stack actions ----")]
+    got = _run("""let on=null,every=null,did=[];const state={stacks:[]},V={el:1},document={hidden:false,addEventListener(k,f){on=f}},setInterval=(f,ms)=>{every=[f,ms]},closeViewer=()=>did.push("viewer"),refreshLib=()=>did.push("list"),reloadLib=()=>did.push("wall"),stacksFetch=()=>did.push("ask");
+""" + block + """;const st=(...l)=>{did=[];state.stacks=l.map(o=>({hidden:true,locked_out:!o}));on();return did},tick=()=>{did=[];every[0]();return did};
+console.log(JSON.stringify([every[1],st(false),tick(),st(true),tick(),st(true),st(false),tick()]))""")
+    gone = ["viewer", "list", "wall"]; assert got == [60000, [], [], [], ["ask"], [], gone, []]

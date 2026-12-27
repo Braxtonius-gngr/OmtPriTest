@@ -96,6 +96,12 @@ def _from_jobs(refs):
 def _stack_refused(sid, request):
     if sid and not stacks._stack_or_404(sid, request): return JSONResponse({"ok": False, "error": "no such stack"}, status_code=404)
     return None
+def _note_stack(r, request):
+    """An entered PIN lasts 30 minutes, and a render can wait longer than that for the card. So whether its result may go into the
+    stack it was asked for is decided when the request comes in; decided at the end, a picture for a hidden stack could land in the
+    open Library."""
+    sid, scope = getattr(r, "stack", None), getattr(request, "scope", None)
+    if isinstance(sid, str) and isinstance(scope, dict) and stacks._stack_or_404(sid, request): scope["omt_into"] = sid
 def _to_stack(sid, f, request):
     """Put a new output into the stack it was made for, the moment it exists. A note for the response, or None."""
     if not sid or not f: return None
@@ -599,6 +605,7 @@ def _tracked(kind):
             try: _resolve_req(r, kind)
             except KeyError as e: return JSONResponse({"ok": False, "error": promptrefs.why(e)}, status_code=410)
             except ValueError as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+            if "_note_stack" in globals(): _note_stack(r, k.get("request", a[1] if len(a) > 1 else None))   # (older test stubs exec _tracked without it)
             jid = _job_open(kind, r)
             if r is not None and hasattr(r, "job") and getattr(r, "job", None) != jid:
                 try: r.job = jid          # so live progress (_prog.job) matches this job (also when its id was taken)
@@ -640,9 +647,10 @@ def _detached(w):
         ev = threading.Event(); out = {}
         def run():
             _BG.ev = ev
-            try: out["res"] = w(*a, **k)
-            except Exception as e: out["res"] = _err(e, prog=False)
-            finally: ev.set()
+            try: res = w(*a, **k)
+            except Exception as e: res = _err(e, prog=False)
+            if not ev.is_set(): out["res"] = res   # refused; once a job has had its place in line, its record tells how it ended
+            ev.set()
         threading.Thread(target=run, daemon=True).start(); ev.wait(60)
         return out.get("res") or {"ok": True, "job": r.job, "background": True}
     return d
@@ -1546,7 +1554,7 @@ def _rsi_push_in(fn, prompt, job=None):
 
 # ---- LIVE_PAN2_SOUND: MMAudio track for a FastPAN2 clip (caller holds _gpu). On failure the silent clip is kept. ----
 def _pan2_sound(name, prompt, seed, job, card=None):
-    import subprocess as sp, tempfile, shutil as sh
+    import tempfile, shutil as sh
     try:
         src = os.path.join(OUT_DIR, name); dur = round(_clip_seconds(src), 2)
         comfy_h3.free(); _writer_unload()
@@ -1555,8 +1563,8 @@ def _pan2_sound(name, prompt, seed, job, card=None):
         cmd = [MMA_DIR + "/.venv/bin/python", "demo.py", "--variant", "large_44k_v2", "--video", src, "--prompt", prompt,
                "--negative_prompt", "music, speech, voice", "--duration", str(dur), "--num_steps", "25",
                "--cfg_strength", "4.5", "--seed", str(seed), "--output", tmp]
-        p = sp.run(cmd, cwd=MMA_DIR, capture_output=True, text=True, timeout=1800,
-                   env=(dict(os.environ, CUDA_VISIBLE_DEVICES=card or os.environ["MMA_GPU"]) if (card or os.environ.get("MMA_GPU")) else None))
+        p = _run_for(job, cmd, 1800, cwd=MMA_DIR,   # stopped here, the finished clip is kept without sound
+                     env=(dict(os.environ, CUDA_VISIBLE_DEVICES=card or os.environ["MMA_GPU"]) if (card or os.environ.get("MMA_GPU")) else None))
         out = os.path.join(tmp, os.path.splitext(name)[0] + ".mp4")
         if p.returncode != 0 or not os.path.isfile(out): raise RuntimeError((p.stdout + p.stderr)[-300:])
         new = os.path.splitext(name)[0] + "_sfx.mp4"
@@ -1590,8 +1598,18 @@ def _pan2_negative(secs):
     try: return open(os.path.join(os.path.dirname(__file__), "pan2", "pan2_negative.txt"), encoding="utf-8").read().format(a=float(secs))
     except Exception: return ""
 
+def _run_for(job, cmd, timeout, **kw):
+    """subprocess.run for the program that does a job's work: Stop ends it (job_cancel kills what is in _PROCS), whatever it is doing."""
+    import subprocess as sp
+    p = sp.Popen(cmd, stdout=sp.PIPE, stderr=sp.PIPE, text=True, **kw); _PROCS[job] = p
+    try: out, err = p.communicate(timeout=timeout)
+    except BaseException: p.kill(); p.communicate(); raise
+    finally: _PROCS.pop(job, None)
+    if _is_cancelled(job): raise _Cancelled("cancelled by you")
+    return sp.CompletedProcess(cmd, p.returncode, out, err)
+
 def _video_pan2(r, spec, request=None):
-    import subprocess as sp, tempfile, sys
+    import tempfile, sys
     lk, curl, card = _pan2_slot()   # OMT_TWO_CLIPS
     try:
         _begin(r.job, r.steps)
@@ -1608,8 +1626,7 @@ def _video_pan2(r, spec, request=None):
         _prog.update(phase="rendering (FastPAN2)")
         env = dict(os.environ, PAN2_SIZE=f"{w}x{h}", PAN2_KEEPALIVE="10m")
         if curl: env["COMFY_URL"] = curl
-        pr = sp.run([sys.executable, "-u", os.path.join(os.path.dirname(__file__), "pan2", "backends.py"), "pan2", jf, rf],
-                    capture_output=True, text=True, env=env, timeout=3600)
+        pr = _run_for(r.job, [sys.executable, "-u", os.path.join(os.path.dirname(__file__), "pan2", "backends.py"), "pan2", jf, rf], 3600, env=env)
         row = (json.load(open(rf)).get("rows") or [{}])[0] if os.path.exists(rf) else {}
         if not row.get("ok") or not os.path.exists(outp):
             raise RuntimeError(row.get("error") or (pr.stderr or pr.stdout)[-400:] or "FastPAN2 produced no clip")
@@ -1781,7 +1798,8 @@ def _unchecked():
     def ready(e):
         try: return e.get("job") or e.get("source") or time.time() - os.path.getmtime(os.path.join(OUT_DIR, e["file"])) > 60
         except OSError: return False
-    return [e["file"] for e in _lib_items() if e["kind"] == "video" and not _MARKS.checked(e["file"]) and ready(e)]
+    joined = lambda e: e["file"].startswith("vid_movie_")   # a film or a join: its cuts are on purpose, and its parts were checked one by one
+    return [e["file"] for e in _lib_items() if e["kind"] == "video" and not _MARKS.checked(e["file"]) and not joined(e) and ready(e)]
 def _check_clip(fn):
     import imageio_ffmpeg
     _MARKS.flag(fn, clipcheck.check_file(os.path.join(OUT_DIR, fn), imageio_ffmpeg.get_ffmpeg_exe()))
@@ -1800,11 +1818,11 @@ def _lib_shapes(page):
     return [{**e, **sz[e["file"]], **{k: v for k, v in _MARKS.get(e["file"]).items() if v is not None}} for e in page]   # faults []: checked, nothing found
 
 @app.get("/api/library")
-def library(request: Request, limit: int = 300, offset: int = 0, kind: str = "", mark: str = ""):
+def library(request: Request, limit: int = 300, offset: int = 0, kind: str = "", mark: str = "", files: str = ""):   # files: only these, "a.png|b.mp4"
     un = stacks.unlocked(request); more = {}; full = "_MARKS" in globals()   # (older test stubs exec library without the marks)
     items = [e for e in _lib_items() if not stacks.is_hidden(e["file"], un)]
     if full: more["counts"], items = _lib_marked(items, mark)
-    items = [e for e in items if not kind or e["kind"] == kind]
+    items = [e for e in items if (not kind or e["kind"] == kind) and (not files or e["file"] in files.split("|"))]
     page = items[offset:offset + limit]
     if full: page = _lib_shapes(page)
     if privacy.hiding(request): page = [filmrun.redact_lib(e) for e in page]   # after the stack hiding above; the unlock never reopens a stack
@@ -2164,7 +2182,7 @@ def _lib_render(refs: list, prompt: str, n: int, seed, job, fast=False, request=
 def _lib_stack_add(sid, files, request):
     """Results go into the stack the action came from. Returns a note for the response, or None."""
     if not sid or not files: return None
-    st = stacks._stack_or_404(sid, request)
+    st = stacks._stack_or_404(sid, request) or (stacks.STORE.get(sid) if (getattr(request, "scope", None) or {}).get("omt_into") == sid else None)
     if not st: return "that stack is not available, so the results were not added to it"
     if st["type"] == "cast":   # the cast holds 4: add what fits, skip the rest
         vis = stacks.visible_items(st, stacks.unlocked(request))   # same filter as /api/stacks: never count by hidden names
@@ -3649,7 +3667,7 @@ def out_file(fn: str, request: Request):
     path = os.path.realpath(os.path.join(_OUT_REAL, *parts))
     if os.path.commonpath([path, _OUT_REAL]) != _OUT_REAL or path in _OUT_PRIVATE or not os.path.isfile(path): return JSONResponse({"error": "not found"}, status_code=404)
     name = parts[-1]
-    if parts[0] == "thumbs" and name.endswith(".jpg"): name = name[:-4]   # a thumbnail follows its source file
+    if parts[0] == "thumbs" and name.endswith(".jpg"): name = name[:-4].removesuffix(".big")   # a small copy follows its source file
     if stacks.is_hidden(name, stacks.unlocked(request)): return JSONResponse({"error": "not found"}, status_code=404)
     return FileResponse(path)
 

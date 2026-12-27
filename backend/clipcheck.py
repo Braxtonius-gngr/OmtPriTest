@@ -6,7 +6,7 @@ Measured on 54 real clips: no false alarm; faults planted in them were found 54 
 22 of 54 (something popping in). It can't see wrong lettering, a small object, a face that drifts or a bad hand, so "nothing
 found" is not "fine".
 """
-import subprocess, threading
+import subprocess, threading, time
 import numpy as np
 from . import libmeta
 
@@ -64,13 +64,14 @@ class Worker:
     def poke(self): self._ev.set()
 
     def _run(self):
-        todo, one, idle, every = self._a; left = False
+        todo, one, idle, every = self._a; left = False; later = {}   # later: clips that could not be noted (a full disk), and when to try again
+        ready = lambda: [f for f in todo() if later.get(f, 0) < time.time()]
         while True:
             fresh = self._ev.wait(every if left else None); self._ev.clear()
             try:
-                files = todo(); left = bool(files)
+                files = ready(); left = bool(files or later)
                 while files and (fresh or idle()):
-                    try: one(files[0])
-                    except Exception as e: print("[quick check]", type(e).__name__, e)
-                    fresh = self._ev.is_set(); self._ev.clear(); files = todo(); left = bool(files)
+                    try: one(files[0]); later.pop(files[0], None)
+                    except Exception as e: later[files[0]] = time.time() + 600; print("[quick check]", type(e).__name__, e)
+                    fresh = self._ev.is_set(); self._ev.clear(); files = ready(); left = bool(files or later)
             except Exception as e: print("[quick check] list:", type(e).__name__, e)

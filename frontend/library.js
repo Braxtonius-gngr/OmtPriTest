@@ -19,6 +19,8 @@ async function setMarks(items,mark){const l=items.filter(i=>i&&i.file&&i.server&
  files.forEach(f=>marking.add(f));let r;
  try{r=await post("/api/marks",{files,mark:mark||null});}catch(e){r={ok:false,error:"Can't reach the server. The mark was not saved."};}finally{files.forEach(f=>marking.delete(f));}
  if(r&&r.ok)l.forEach(i=>{i.mark=mark||null;});return r||{ok:false,error:"The mark was not saved."};}
+// Undo after marking several: each gets back the mark it had (was: in the same order)
+async function marksBack(items,was,put){let ok=true;for(const k of["good","bad",null]){const l=items.filter((_,n)=>(was[n]||null)===k);if(l.length){const r=await put(l,k);ok=ok&&(r===true||!!r.ok);}}return ok;}
 /* end marks */
 // every list that holds these files hears about it (the wall, the reel, the count on the Library tab)
 async function mark(items,k){const r=await setMarks(items,k),f=new Set(items.map(i=>i&&i.file));
@@ -238,7 +240,7 @@ async function act(a){const it=V.list[V.i];
   // hidden prompts: the item's prompt goes as a reference; if the server can't give one, say so and add nothing
   // (an item with no stored prompt comes back without a ref: a beat from the picture alone, as before)
   let ref=null;if(OMTPriv.hiding&&isSrv(it)){try{ref=(await OMTPriv.libRefs([it.file]))[it.file]||null;}catch(e){return toast("Not sent to Film: "+(e.message||"could not get the prompt"));}}
-  const beat={title:"from Library",line:"",written:true,prompt:ref?"":(it.prompt||""),...(ref?{prompt_ref:ref}:{}),motion:"",seconds:(state.film&&state.film.clip)||5,image:it.kind==="image"?it.src:null,video:null};
+  const beat={title:"from Library",line:"",written:true,prompt:ref?"":(it.prompt||""),...(ref?{prompt_ref:ref}:{}),motion:"",...beatFrom(it,(state.film&&state.film.clip)||5)};
   try{state.shots.push(beat);save();}
   catch(e){const k=state.shots.indexOf(beat);if(k>=0)state.shots.splice(k,1);return toast("Could not add the beat: "+(e.message||e.name));}
   closeViewer();goTo("film");return;}
@@ -689,7 +691,7 @@ function tagBar(){const show=TG.on&&curRoute()==="library",v=$("#view-library");
 async function onBar(e){const t=e.target.closest("[data-t]");if(!t||t.disabled||TG.busy)return;const k=t.dataset.t,sel=libSelection();
  if(k==="clear"){tagged.clear();tagItems.clear();return paintTags();}
  if(k==="all"){let n=0;for(const it of LB.view)if(it.id!=null){tagSet(it,true);n++;}paintTags();if(n&&!LB.done&&!ST.open)say(`Picked the ${n} that are loaded. More load as you scroll.`);return;}
- if(k==="good"||k==="bad"){const l=sel.filter(isSrv),ok=await busy(`Marking ${l.length}…`,()=>mark(l,k));if(ok){setTag(false);UI.toast(`${l.length} marked ${k}.`,{action:"Undo",run:()=>mark(l,null)});}return;}
+ if(k==="good"||k==="bad"){const l=sel.filter(isSrv),was=l.map(i=>i.mark||null),ok=await busy(`Marking ${l.length}…`,()=>mark(l,k));if(ok){setTag(false);UI.toast(`${l.length} marked ${k}.`,{action:"Undo",run:()=>marksBack(l,was,mark)});}return;}
  if(k==="more")return makeWith(sel);
  return runAct(actsNow().find(x=>x.act===k),sel);}
 async function runAct(a,sel){if(!a)return;const why=a.need&&a.need(sel);if(why)return say(why);
@@ -893,6 +895,11 @@ async function unlockFlow(id){
 async function lockAgain(){
  try{await post("/api/stacks/lock-all",{});}catch(e){return stMsg("Could not lock: "+e.message);}
  await stacksFetch();await refreshLib();reloadLib();stMsg("Locked. Hidden stacks and their items are out of sight again.");}
+
+// an entered PIN lasts 30 minutes. When it has run out (asked once a minute while one is open), what it showed leaves this page as well
+let pins=0;
+document.addEventListener("omt:stacks",()=>{const n=(state.stacks||[]).filter(s=>s.hidden&&!s.locked_out).length,less=n<pins;pins=n;if(!less)return;if(V.el)closeViewer();refreshLib();reloadLib();});
+setInterval(()=>{if(pins&&!document.hidden)stacksFetch();},60000);
 
 // ---- stack actions ----
 async function setCover(file){const r=await stCall("",{cover:file});

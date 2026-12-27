@@ -135,3 +135,25 @@ def test_a_clean_clip_says_it_was_checked(tmp_path):
         old = omt.out / "vid_1700000000_1.mp4"; _write(old, scene()); os.utime(old, (1700000000,) * 2); omt.image()
         item = lambda: next(i for i in omt.get("/api/library")[1]["items"] if i["file"] == old.name)
         omt.wait(lambda: "faults" in item()); assert item()["faults"] == [] and omt.get("/api/library")[1]["counts"]["look"] == 0
+
+
+def test_a_clip_that_cannot_be_filed_does_not_stop_the_others():
+    """A full disk makes every note fail: the check goes on, tries that clip once, and does not spin."""
+    todo, tried = ["a", "b", "c"], []
+    def one(f):
+        tried.append(f)
+        if f == "a": raise OSError("No space left on device")
+        todo.remove(f)
+    cc.Worker(lambda: list(todo), one, lambda: True, every=.05).poke()
+    assert _until(lambda: "c" in tried); time.sleep(.4); assert tried == ["a", "b", "c"]
+
+
+def test_a_joined_clip_is_not_checked_for_cuts(tmp_path):
+    """A film and a join have cuts on purpose."""
+    from backend.tests import fake_app
+    f = scene(); f[40:] = scene(seed=9)[40:] * .6 + 70
+    with fake_app.running(tmp_path / "app") as omt:
+        for n, name in enumerate(("vid_movie_1700000000_ab12.mp4", "vid_movie_1700000000_ab12_sfx5.mp4", "vid_1700000002_1.mp4")): _write(omt.out / name, f); os.utime(omt.out / name, (1700000000 + n,) * 2)
+        omt.image(); by = lambda: {i["file"]: i for i in omt.get("/api/library")[1]["items"]}
+        omt.wait(lambda: by()["vid_1700000002_1.mp4"].get("faults")); time.sleep(.6); d = by()
+        assert "faults" not in d["vid_movie_1700000000_ab12.mp4"] and "faults" not in d["vid_movie_1700000000_ab12_sfx5.mp4"] and omt.get("/api/library")[1]["counts"]["look"] == 1

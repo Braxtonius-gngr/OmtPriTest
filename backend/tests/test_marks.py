@@ -74,3 +74,12 @@ def test_hidden_stack_file_is_not_counted_or_markable(omt):
     after = omt.get("/api/library")[1]["counts"]; assert after["good"] == before["good"] - 1 and after["all"] == before["all"] - 1
     hidden, gone = omt.post("/api/marks", {"files": [f], "mark": "bad"}), omt.post("/api/marks", {"files": ["img_1_1.png"], "mark": "bad"})
     assert hidden[0] == gone[0] and hidden[1]["error"].replace(f, "X") == gone[1]["error"].replace("img_1_1.png", "X")      # hidden and missing look the same
+
+
+def test_the_library_answers_for_named_files(omt):
+    """A page that works with an older picture asks for it by name: the same rows and the same rules as the list, nothing for a hidden or missing one."""
+    a, b, c = (omt.image(seed=n)[1]["file"] for n in (71, 72, 73))
+    r = omt.get(f"/api/library?files={a}|{c}|nope.png|../data/marks.json")[1]; rows = {i["file"]: i for i in omt.get("/api/library")[1]["items"]}
+    assert r["total"] == 2 and r["items"] == [rows[c], rows[a]] and r["items"][0]["w"] == 64
+    st = omt.post("/api/stacks", {"name": "n", "type": "model", "items": [a]})[1]["stack"]; assert omt.post(f"/api/stacks/{st['id']}/pin", {"pin": "2468"})[1]["ok"]
+    assert [i["file"] for i in omt.get(f"/api/library?files={a}|{b}")[1]["items"]] == [b]

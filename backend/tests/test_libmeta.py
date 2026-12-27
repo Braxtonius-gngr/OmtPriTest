@@ -116,3 +116,13 @@ def test_small_pictures_are_never_seen_half_made(tmp_path):
     finally: os.replace = real
     assert seen == [(False, (320, 249))] and Image.open(dst).size == (320, 249) and os.listdir(out) == ["a.jpg"]
     bad = tmp_path / "b.png"; bad.write_bytes(src.read_bytes()[:9000]); assert libmeta.shrink(str(bad), str(out / "b.jpg"), 320, 80) is False and os.listdir(out) == ["a.jpg"]
+
+
+def test_a_hidden_pictures_small_copies_are_hidden_too(tmp_path):
+    from backend.tests import fake_app
+    with fake_app.running(tmp_path / "app") as omt:
+        f = omt.image(seed=4711)[1]["file"]
+        for q in ("", "?big=1"): assert omt.raw(f"/api/thumb/{f}{q}")[0] == 200
+        copies = sorted(x.name for x in (omt.out / "thumbs").glob(f + "*")); assert len(copies) == 2 and all(omt.raw(f"/out/thumbs/{n}")[0] == 200 for n in copies)
+        st = omt.post("/api/stacks", {"name": "s", "type": "model", "items": [f]})[1]["stack"]; assert omt.post(f"/api/stacks/{st['id']}/pin", {"pin": "2468"})[1]["ok"]
+        assert [omt.raw(f"/out/thumbs/{n}")[0] for n in copies] == [404, 404]

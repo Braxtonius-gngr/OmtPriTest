@@ -36,8 +36,13 @@
   return[best[1],best[2]];};
  // n pictures of one shape inside W×H: the number of columns that makes each of them largest
  const columns=(n,ar,W,H)=>{let best=[0,1];for(let c=1;c<=n;c++){const r=Math.ceil(n/c),h=Math.min(H/r,W/c/ar);if(h>best[0]+.01)best=[h,c];}return best[1];};
- // what Stop answers: one answer of the server per job; a job that ended just before the tap is no error
-const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));return bad?UI.plain(bad.error)||"Could not stop it.":l.length&&l.every(r=>!r.ok)?"It had just finished.":"Stopped.";};
+ // what the server says to Stop, one answer per job: what went wrong, or "" when it was told (the page says so once the job has ended);
+ // a job that ended just before the tap is no error
+const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));return bad?UI.plain(bad.error)||"Could not stop it.":l.length&&l.every(r=>!r.ok)?"It had just finished.":"";};
+ // when a stopped batch has ended: n of its pictures were ready
+ const stopped=(n,of)=>n>=of?"It had just finished.":n?`Stopped. ${n} of ${of} ${n===1?"was":"were"} ready.`:"Stopped.";
+ // a batch came out, and this page's list has nothing of it. off: the list could not be read
+ const unseen=(done,off)=>done.some(j=>j.hidden)?" It went into a hidden stack.":off?" It is safe in the Library.":"";
 /* end sums */
 
  // short names for the models this box can have: [name, what it is good for, shown first]. Anything else keeps its own label.
@@ -62,7 +67,7 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
  if(!MODES.some(m=>m[0]===P.mode))P.mode="picture";
 
  // cur: what is centred ("dev" = the render in progress); base: the last picture that was; fresh: what just came out
- const S={cur:null,base:null,told:null,fresh:null,g:null,d:null,at:0,t:null,key:"",up:false,hold:null,landing:false};
+ const S={cur:null,base:null,told:null,fresh:null,g:null,d:null,at:0,t:null,key:"",up:false,hold:null,landing:false,stop:null,away:false,tried:0};
  const PANEL={},el=s=>$("#p-make "+s),on=()=>document.body.dataset.page==="make";
  const isPic=i=>!!i&&i.kind==="image",item=id=>!id||id==="dev"?null:libItem(id),newest=()=>state.library.find(isPic)||null;
  const base=()=>{const c=item(S.cur),b=item(S.base);return isPic(c)?c:isPic(b)?b:newest();};
@@ -75,8 +80,9 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
    if(m)mode(m.dataset.m);else if(x){const w=document.getElementById(x.dataset.clear);OMTPriv.clearRef(w);w.value="";w.dispatchEvent(new Event("input",{bubbles:true}));w.focus();}else if(b&&ACT[b.dataset.do])ACT[b.dataset.do](b);else if(f)tap(f);});
   const r=$(".reel",p);let rt;r.addEventListener("scroll",()=>{clearTimeout(rt);rt=setTimeout(settle,110);},{passive:true});
   r.addEventListener("keydown",e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){e.preventDefault();step(d);}else if(e.key==="Enter"&&e.target===r){e.preventDefault();const f=figure(S.cur);if(f)tap(f);}});
-  r.addEventListener("error",e=>{const f=e.target.closest&&e.target.closest("figure");if(!f||f.dataset.id==="dev")return;   // deleted or hidden since: it leaves the reel
-   if(S.base===lid(f.dataset.id))S.base=null;const was=S.cur===lid(f.dataset.id);f.remove();if(was){const n=$("figure",r);if(n)show(n.dataset.id,"auto");}},true);
+  r.addEventListener("error",e=>{const f=e.target.closest&&e.target.closest("figure");if(f&&f.dataset.id!=="dev")late(e.target);},true);
+  ["load","loadeddata"].forEach(k=>r.addEventListener(k,e=>{const p=e.target;if(!p.dataset.late)return;delete p.dataset.late;
+   if(k==="load")$$("video",r).forEach(v=>{v.poster=v.poster;});},true));   // the pictures of the clips were asked for in the same moment
   // the strip of modes: a tap, a swipe, or the arrow keys
   const md=$(".modes",p);let mt,touch=0;["pointerdown","touchstart"].forEach(k=>md.addEventListener(k,()=>touch=1,{passive:true}));
   md.addEventListener("scroll",()=>{clearTimeout(mt);mt=setTimeout(()=>{if(!touch||wide.matches)return;touch=0;const c=md.getBoundingClientRect(),x=c.left+c.width/2,b=$$("button",md).sort((a,z)=>off(a,x)-off(z,x))[0];if(b)mode(b.dataset.m);},140);},{passive:true});
@@ -88,6 +94,14 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
   document.addEventListener("keydown",e=>{if(e.key!=="Enter"||!(e.ctrlKey||e.metaKey)||!on())return;const b=shutter();if(b&&!b.disabled){e.preventDefault();UI.closeAll();b.click();}});
   addEventListener("resize",()=>{if(!on())return;S.key="";reel("auto");middle("auto");});
   wide.addEventListener("change",()=>UI.closeAll());times();}
+ // a picture that did not arrive: the library is asked once whether it is still there (deleted or hidden, it leaves the reel with that answer),
+ // and the picture itself again, a little later each time. A clip is only fetched when it plays, so the one in the middle is started again
+ function late(p){const n=+p.dataset.late||0;if(!n&&!p.dataset.late&&!(Date.now()-late.t<2000)){late.t=Date.now();refreshLib();}
+  if(n>5||p.dataset.late==="over"){p.dataset.late="over";return;}
+  p.dataset.late=n+1;setTimeout(()=>{if(!p.isConnected)return;if(p.localName!=="video")p.src=p.src;
+   else{p.load();if(p.parentElement.classList.contains("on"))p.play().catch(()=>{});else delete p.dataset.late;}},1500*2**n);}
+ // two quick taps are one: a finger that bounces would hand the same thing in twice
+ function oneTap(c){let last=-1e4;c.addEventListener("click",e=>{if(!e.target.closest("[data-shutter]"))return;if(e.timeStamp-last<700){e.stopImmediatePropagation();e.preventDefault();}else last=e.timeStamp;},true);}
  const off=(e,x)=>{const r=e.getBoundingClientRect();return Math.abs(r.left+r.width/2-x);};
  const middle=how=>{const m=el(".modes"),b=$("#mt-"+P.mode);if(m&&b&&!wide.matches)m.scrollTo({left:b.offsetLeft+b.offsetWidth/2-m.clientWidth/2,behavior:calm.matches?"auto":how||"smooth"});};
  const times=async()=>{try{S.t=await(await fetch("/api/timings",{cache:"no-store"})).json();}catch(e){}if(on())lens();};
@@ -100,7 +114,7 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
   <div class="shoot"><span class="side">${o.left||""}</span>${o.go}<span class="side"><button type="button" class="tun" data-sheet="${o.fine}"><i class="rnd">${ic("tune")}</i><span>Fine tune</span></button></span></div>
   ${o.sheets}</div>`;
  // o: {words, text?, cells, tap?, go, steps, cost, tuned, left?, onLeft?, canvas?, onBase?}: functions read at drawing time
- function panel(m,o){PANEL[m]=o;const c=$("#mk-"+m);$("[data-shutter]",c).innerHTML=`<span class="lens"></span><strong></strong><small></small>`;
+ function panel(m,o){PANEL[m]=o;const c=$("#mk-"+m);oneTap(c);$("[data-shutter]",c).innerHTML=`<span class="lens"></span><strong></strong><small></small>`;
   $$(".cells button",c).forEach((b,i)=>{if(o.tap&&o.tap[i])b.addEventListener("click",()=>o.tap[i](b));});
   const l=$("[data-left]",c);if(l)l.addEventListener("click",()=>o.onLeft());
   ["input","change","click"].forEach(k=>c.addEventListener(k,soon));}
@@ -162,7 +176,7 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
   const f=el(".from"),x=P.mode!=="picture"&&S.up&&!isPic(item(S.cur))&&base();f.hidden=!x;if(x)put(f,`<img src="${esc(x.thumb||x.b64)}" alt="">Starts from this`);}
 
  // ---- the line under it ----
- const OWN=/^(mzqv,\s*|<qma>\s*|Keep the exact composition, camera angle, framing and layout of the first image\.\s*|Using the second image, do this:\s*)+/i;   // what OMT put in front
+ const OWN=/^(mzqv,\s*|<qma>\s*|Keep the exact composition, camera angle, framing and layout of the first image\.\s*|Using the second image, do this:\s*|(?:Image|Reference) \d+ is [^.]*\.\s+(?=\S))+/i;   // what OMT put in front
  const words=it=>it.source==="upload"||/^up_/.test(it.file||"")?"Your own picture":(OMTPriv.unlocked||!OMTPriv.hiding)&&it.prompt?String(it.prompt).replace(OWN,"").split(/[,.\n]/).map(s=>s.trim()).find(s=>s.length>8)||String(it.prompt).trim():short(it.model);
  function cap(){const c=el(".cap"),it=item(S.cur),g=S.g,m=P.mode;if(!c)return;const done=it&&it.id===S.fresh;let h="";
   if(S.cur==="dev"&&g){const [one,w]=DOING[g.mode]||DOING[g.kind==="video"?"clip":g.kind==="extend"?"extend":"picture"],n=g.cells.length,k=g.cells.filter(c=>c.state==="done"||c.state==="fail").length+1,s=remain(g);
@@ -184,9 +198,11 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
  addEventListener("omt:jobs",e=>{const d=S.d=e.detail;S.at=Date.now();if(S.landing)return;let g=group(d,SENT);
   if(S.hold){const b=SENT.find(b=>b.id===S.hold),seen=b&&b.jobs.some(id=>[...d.running,...d.recent].some(j=>j.id===id));   // just sent: this answer may be from before
    if(!b||seen||Date.now()-b.t>20000)S.hold=null;else if(!g||g.id!==b.id)return;}
+  if(state.libOff&&Date.now()-S.tried>4000||S.away&&el(".reel [data-late]")){S.tried=Date.now();S.key="";refreshLib();}S.away=false;   // it could not be reached: ask again for what is missing
   const was=S.g;if(was&&(!g||g.id!==was.id))return land(was);
   S.g=g;if(!on())return;const f=figure("dev");if(!g!==!f||f&&f.querySelectorAll(".cell").length!==g.cells.length){S.key="";reel("auto");}else{beat();cap();lens();}
   if(S.jump&&g){if(g.id===S.jump){S.cur="dev";reel("smooth");}S.jump=null;}});
+ addEventListener("omt:jobs-error",()=>{S.away=true;});
  addEventListener("omt:finished",()=>{if(!S.g&&!S.landing){refreshLib();times();}});
  // it is on the screen already: open in the viewer, or in the Library sheet that made it
  const theirs=g=>{const p=document.body.dataset.page;return p==="activity"||!g.mode&&/^(film|optimize)$/.test(p);};   // Activity lists it; a beat or a Prompt Lab picture says so itself
@@ -194,8 +210,9 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
  async function land(g){S.landing=true;const rec=(S.d.recent||[]).filter(j=>g.cells.some(c=>c.id===j.id)),bad=rec.filter(j=>j.status==="error"||j.status==="interrupted"),done=rec.filter(j=>j.status==="done"),n=done.length,ids=new Set(g.cells.map(c=>c.id));
   try{await refreshLib();}catch(e){}times();S.landing=false;S.g=group(S.d,SENT);const top=state.library.find(i=>i.job&&ids.has(i.job)),m=g.mode||P.mode,clip=g.kind==="video"||g.mode==="clip";
   const text=n?clip?`${n>1?plural(n,"clip"):"Clip"} ready${top&&top.faults&&top.faults.length?", and it needs a look":""}`:`${plural(n,"picture")} ready`:"";
-  if(S.cur==="dev"){S.cur=top?top.id:null;if(top){S.fresh=top.id;if(isPic(top))S.base=top.id;}}else if(n&&top&&!inSight(top,g))UI.toast(text,{action:"Show",run:()=>use(top.id)});
-  if(n&&!top)UI.toast(`${text}. It went into a hidden stack.`);
+  const seen=S.cur==="dev",halt=S.stop===g.id;if(halt){S.stop=null;UI.toast(stopped(n,g.cells.length));}
+  if(seen){S.cur=top?top.id:null;if(top){S.fresh=top.id;if(isPic(top))S.base=top.id;}}else if(n&&top&&!halt&&!inSight(top,g))UI.toast(text,{action:"Show",run:()=>use(top.id)});
+  if(n&&!top)UI.toast(text+"."+unseen(done,state.libOff));
   say(m,bad.length?`${n?`${n} of ${g.cells.length} made. `:"Not made: "}${UI.plain(bad[0].error)||"Something went wrong"}`:"",1);if(bad.length&&!on()&&!theirs(g))UI.toast(clip?"The clip was not made.":"A picture was not made.",{action:"See",run:()=>{location.hash="#/activity";}});
   S.key="";reel("auto");if(clip&&top&&!top.faults)[2500,8000].forEach(ms=>setTimeout(()=>{const i=item(top.id);if(i&&!i.faults)refreshLib();},ms));}   // the quick check reads a new clip in a few seconds
 
@@ -213,8 +230,8 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
  const ACT={
   choose:async()=>{const b=base(),r=await UI.pick({title:"Choose a picture",chosen:b?[b.id]:[]});if(r&&r.length)use(r[0]);},
   prev:()=>step(-1),next:()=>step(1),from:()=>{const b=base();if(b)show(b.id);},upload:()=>$("#mk_up").click(),again:async()=>{await refreshLib();},
-  stop:async()=>{const g=S.g;if(!g)return;const ids=g.cells.filter(c=>c.id&&(c.state==="run"||c.state==="wait")).map(c=>c.id).reverse();UI.toast("Stopping…");   // the waiting ones first, so the next does not start
-   const said=[];for(const id of ids){try{said.push(await post(`/api/jobs/${encodeURIComponent(id)}/cancel`,{}));}catch(e){said.push({ok:false,error:"Can\u2019t reach the server."});}}UI.toast(stopLine(said));if(window.omtJobsKick)omtJobsKick(100);},
+  stop:async()=>{const g=S.g;if(!g)return;const ids=g.cells.filter(c=>c.id&&(c.state==="run"||c.state==="wait")).map(c=>c.id).reverse();S.stop=g.id;UI.toast("Stopping…",{ms:60000});   // the waiting ones first, so the next does not start
+   const said=[];for(const id of ids){try{said.push(await post(`/api/jobs/${encodeURIComponent(id)}/cancel`,{}));}catch(e){said.push({ok:false,error:"Can\u2019t reach the server."});}}const t=stopLine(said);if(t){S.stop=null;UI.toast(t);}if(window.omtJobsKick)omtJobsKick(100);},
   mark:async b=>{const it=item(lid(b.dataset.id)),k=b.dataset.k||null;if(it&&await OMTMark([it],k)){it.mark=k;cap();}}};
 
  // ---- choices ----
@@ -238,11 +255,11 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
   p.dataset.mode=P.mode;$$(".modes button",p).forEach(b=>{const yes=b.dataset.m===P.mode;b.setAttribute("aria-selected",yes);b.tabIndex=yes?0:-1;});
   if(on()){reel("auto");middle();}return P.mode;}
  // work on this one (from the Library, the viewer, an upload): it goes in the middle, however old it is
- async function use(id,m){const it=libItem(id);if(!it)return;if(isPic(it)&&!(it.w>0&&it.h>0)){const d=await imgDims(it.b64);it.w=d.w;it.h=d.h;}
-  S.cur=it.id;S.fresh=null;S.key="";if(isPic(it)){S.base=null;setBase(it);}if(m&&m!==P.mode){P.mode=m;saveP();}
+ async function use(id,m){const it=libItem(id)||(String(id).startsWith("s:")?libGuess(String(id).slice(2)):null);if(!it)return;if(isPic(it)&&!(it.w>0&&it.h>0)){const d=await imgDims(it.b64);it.w=d.w;it.h=d.h;}
+  libKeep(it);S.cur=it.id;S.fresh=null;S.key="";if(isPic(it)){S.base=null;setBase(it);}if(m&&m!==P.mode){P.mode=m;saveP();}
   if(on()){mode(P.mode);}else location.hash="#/";}
  // every visit to the page: route() has shown it and the panels are built
- function visit(){build();mode(P.mode);middle("auto");reel("auto");}
+ function visit(){build();if(el(".reel [data-late]"))S.key="";mode(P.mode);middle("auto");reel("auto");}
  document.addEventListener("omt:library",()=>{S.up=true;if(on()&&!S.landing)reel("auto");});
  document.addEventListener("omt:stacks",()=>{if(on()&&S.up)reel("auto");});
  addEventListener("omt:priv",()=>{if(on()){cap();deck();}});

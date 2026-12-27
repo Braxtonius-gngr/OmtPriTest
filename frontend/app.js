@@ -52,9 +52,10 @@ function fmMirrorRef(el){const x=el&&state.shots.find(z=>z._k===el.dataset.k),f=
 let _db;
 function db(){return _db||(_db=new Promise((ok,no)=>{const q=indexedDB.open("omt",1);
  q.onupgradeneeded=()=>q.result.createObjectStore("lib",{keyPath:"id",autoIncrement:true});
- q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);}));}
-async function idbTx(mode,fn){const d=await db();return new Promise((ok,no)=>{const t=d.transaction("lib",mode);
- const r=fn(t.objectStore("lib"));t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>no(t.error);});}
+ q.onsuccess=()=>{q.result.onclose=()=>{_db=null;};ok(q.result);};q.onerror=()=>no(q.error);}).catch(e=>{_db=null;throw e;}));}
+async function idbTx(mode,fn,again=true){const d=await db();let t;
+ try{t=d.transaction("lib",mode);}catch(e){_db=null;if(again)return idbTx(mode,fn,false);throw e;}   // a phone that slept can lose the connection: open it again
+ return new Promise((ok,no)=>{const r=fn(t.objectStore("lib"));t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>no(t.error);});}
 const idbAll=()=>idbTx("readonly",s=>s.getAll());
 // generated pictures/clips are indexed on the server (shared library); IndexedDB is only a fallback for offline uploads
 const idbPut=it=>(it.kind==="image"||it.kind==="video")&&!it.local?Promise.resolve(null):idbTx("readwrite",s=>s.add({...it,ts:Date.now()}));
@@ -211,7 +212,6 @@ window.castToggle=async id=>{
  let r;try{r=await post(`/api/stacks/${encodeURIComponent(e.st.id)}/${has?"remove":"add"}`,{files:[f]});}catch(x){return{ok:false,error:"Lost connection ("+x.message+")"};}
  if(!r.ok)return{ok:false,error:r.error||"refused"};
  applyStacks(state.stacks.map(s=>s.id===r.stack.id?r.stack:s));return{ok:true,on:!has};};
-const castItem=id=>state.library.find(i=>i.id===id)||(state.libCapped?libItem(id):null);
 // first load after the upgrade: cast entries saved in this browser that are server files move into the cast stack (up to 4), then leave localStorage
 async function castMigrate(){await stacksFetch();
  const leg=state.legacyCast.filter(x=>String(x).startsWith("s:"));if(!leg.length||state.castHidden)return;
@@ -221,22 +221,32 @@ async function castMigrate(){await stacksFetch();
  const done=new Set([...have,...take].map(f=>"s:"+f));
  state.legacyCast=state.legacyCast.filter(x=>!done.has(x));save();}
 
-// the newest 400 items (the reel, the pickers); older ones come with libMore(), and one picked elsewhere through libItem()
+/* library */
+// the newest 400 items (the reel, the pickers); older ones come with libMore(). What a page works with is kept (libKeep), however old it is,
+// and every refresh asks the server for it by name: deleted, or hidden behind a PIN since, it is gone here too
 const libRow=e=>({id:"s:"+e.file,kind:e.kind,b64:"/out/"+e.file,thumb:"/api/thumb/"+encodeURIComponent(e.file),prompt:e.prompt||"",model:e.model||null,seed:e.seed,ts:(e.t||0)*1000,file:e.file,job:e.job||null,source:e.source||null,server:true,
  w:e.w,h:e.h,s:e.s,mark:e.mark||null,faults:e.faults||null});
-const LIB_OLD=new Map();   // items outside the newest 400 that a page is working with
-function libItem(id){id=lid(id);const it=state.library.find(i=>i.id===id)||LIB_OLD.get(id);if(it)return it;
- if(!String(id).startsWith("s:"))return null;const f=String(id).slice(2),x={id,kind:/\.(mp4|webm|mov)$/i.test(f)?"video":"image",b64:"/out/"+f,thumb:"/api/thumb/"+encodeURIComponent(f),prompt:"",model:null,seed:null,ts:0,file:f,server:true};
- LIB_OLD.set(id,x);return x;}
-const libKeep=it=>{if(it&&it.id!=null&&!state.library.some(i=>i.id===it.id))LIB_OLD.set(it.id,{...it,b64:it.b64||it.src});};   // sent from the Library: its size and words come along
+const LIB_KEPT=new Map();
+const libItem=id=>{id=lid(id);return state.library.find(i=>i.id===id)||LIB_KEPT.get(id)||null;},castItem=id=>libItem(id);   // (the pictures of the cast are asked for by name too)
+const libKeep=it=>{if(it&&it.id!=null)LIB_KEPT.set(it.id,{...it,b64:it.b64||it.src});return it;};
+// an item from its name alone, until the server has said more
+const libGuess=f=>({id:"s:"+f,kind:/\.(mp4|webm|mov)$/i.test(f)?"video":"image",b64:"/out/"+f,thumb:"/api/thumb/"+encodeURIComponent(f),prompt:"",model:null,seed:null,ts:0,file:f,server:true});
+async function libNamed(files){const out=[];for(let i=0;i<files.length;i+=50)
+ out.push(...(await(await fetch("/api/library?limit=50&files="+encodeURIComponent(files.slice(i,i+50).join("|")),{cache:"no-store"})).json()).items.map(libRow));return out;}
 async function libMore(){const n=state.library.filter(i=>i.server).length,r=await(await fetch(`/api/library?limit=400&offset=${n}`,{cache:"no-store"})).json();
  const have=new Set(state.library.map(i=>i.id)),add=(r.items||[]).map(libRow).filter(i=>!have.has(i.id));state.library=state.library.concat(add).sort((a,b)=>b.ts-a.ts);state.libCapped=n+add.length<(r.total||0)&&add.length>0;return add.length;}
+let libAsked=0,libShown=0;
 async function refreshLib(){
- const sp=stacksFetch();
- let srv=[];try{const j=await(await fetch("/api/library?limit=400",{cache:"no-store"})).json();srv=j.items.map(libRow);state.counts=j.counts||null;state.libOff=false;}catch(e){state.libOff=true;srv=state.library.filter(i=>i.server);}
- const loc=(await idbAll()).map(x=>({...x,local:true}));
- await sp;state.libCapped=srv.length>=400;state.library=srv.concat(loc).sort((a,b)=>b.ts-a.ts);
+ const n=++libAsked,sp=stacksFetch();
+ let j=null;try{j=await(await fetch("/api/library?limit=400",{cache:"no-store"})).json();}catch(e){}
+ const own=await idbAll().catch(()=>null),loc=(own||[]).map(x=>({...x,local:true}));await sp;   // null: this phone blocks its own store, or lost it
+ const srv=j?j.items.map(libRow):state.library.filter(i=>i.server),have=new Set([...srv,...loc].map(i=>i.id)),ask=[...new Set([...LIB_KEPT.keys(),...state.castIds])].filter(id=>!have.has(id)&&(String(id).startsWith("s:")?j:own));
+ let got=null;try{got=new Map((await libNamed(ask.filter(id=>String(id).startsWith("s:")).map(id=>id.slice(2)))).map(i=>[i.id,i]));}catch(e){}
+ if(n<libShown)return;libShown=n;   // a newer answer is in: this one may still hold what has been hidden or deleted since
+ if(got)for(const id of ask){if(got.has(id))LIB_KEPT.set(id,got.get(id));else LIB_KEPT.delete(id);}
+ state.libOff=!j;if(j)state.counts=j.counts||null;state.libCapped=srv.length>=400;state.library=srv.concat(loc).sort((a,b)=>b.ts-a.ts);
  if(state.counts)UI.tabs({look:state.counts.look||0});document.dispatchEvent(new CustomEvent("omt:library"));}
+/* end library */
 window.libAct=async(id0,a)=>{const id=lid(id0),it=state.library.find(x=>x.id===id);
  if(a==="del"){if(String(id).startsWith("s:")){if(!await UI.ask({title:"Move it to the trash?",text:"It disappears from every device. The file stays on the box, in out/trash.",yes:"Move it"}))return{ok:false,cancelled:true};
    const r=await post("/api/library/delete",{file:String(id).slice(2)});if(!r.ok)return{ok:false,error:r.error||"delete failed"};}
@@ -285,7 +295,7 @@ const picturePanel=()=>OMTMake.panelHTML("picture",{words:"im_words",fine:"im_fi
   <button type="button" class="txt" id="im_own">Back to the model's own settings</button>`,"inl fine")});
 function wirePicture(){
  const m=$("#im_model"),ids={steps:"#im_steps",guidance:"#im_cfg"},md=()=>m.value==="__custom__"?{}:selModel(m),pr=OMTMake.prefs,num=id=>+$(id).value;
- let refs=[];const refItems=()=>refs.map(libItem).filter(Boolean),follows=()=>["edit","ipadapter"].includes(md().ref_mode);
+ let refs=[];const refItems=()=>{refs=refs.filter(id=>libItem(id));return refs.map(id=>libItem(id));},follows=()=>["edit","ipadapter"].includes(md().ref_mode);
  const seeds=()=>OMTMake.seeds($("#im_seed").value,$("#im_batch").value,num("#im_n")),count=()=>$("#im_batch").value.trim()?seeds().length:num("#im_n");
  const shapes=()=>{$("#im_shapes").innerHTML=SHAPES.map(([n,w,h],i)=>UI.optRow({attr:`data-shape="${i}"`,name:n,right:`${w} × ${h}`},num("#im_w")===w&&num("#im_h")===h)).join("");};
  const said=()=>{$("#im_i2wrap").hidden=follows()||!refs.length;$("#im_custwrap").hidden=m.value!=="__custom__";$("#im_guide").textContent=guideText(md());};
@@ -303,8 +313,8 @@ function wirePicture(){
   tap:[()=>OMTMake.chooseModel(m,()=>({w:num("#im_w"),h:num("#im_h")}),"#im_cust"),null,()=>OMTMake.chooseNum($("#im_n"),"How many")],
   go:()=>`Make ${UI.plural(count(),"picture")}`,steps:()=>num("#im_steps"),cost:()=>({model:md().id,w:num("#im_w"),h:num("#im_h"),steps:num("#im_steps"),n:count()}),
   tuned:()=>{const d=md().defaults||{};return d.steps!==undefined&&num("#im_steps")!==d.steps||d.guidance!==undefined&&num("#im_cfg")!==d.guidance||["#im_seed","#im_batch","#im_neg","#im_lora"].some(i=>$(i).value.trim());},
-  left:()=>({label:refs.length?UI.plural(refs.length,"picture"):"Use pictures",items:refItems()}),
-  onLeft:async()=>{const r=await UI.pick({title:"Use pictures",max:4,chosen:refs,note:md().ref_mode==="edit"?"The model keeps the face and look from them. The first one counts most.":md().ref_mode==="ipadapter"?"The model takes style and face from them.":"This model starts from the first one and changes it. How closely it follows is under Fine tune."});if(r){refs=r;said();OMTMake.redraw();}}});
+  left:()=>{const its=refItems();return{label:its.length?UI.plural(its.length,"picture"):"Use pictures",items:its};},
+  onLeft:async()=>{const r=await UI.pick({title:"Use pictures",max:4,chosen:refItems().map(i=>i.id),note:md().ref_mode==="edit"?"The model keeps the face and look from them. The first one counts most.":md().ref_mode==="ipadapter"?"The model takes style and face from them.":"This model starts from the first one and changes it. How closely it follows is under Fine tune."});if(r){refs=r;said();OMTMake.redraw();}}});
  $("#im_go").onclick=async()=>{const btn=$("#im_go"),bad=t=>OMTMake.say("picture",t,1),f=OMTPriv.field($("#im_prompt"));
   state.settings.prefixOn=$("#im_pfx").value=="1";state.settings.rulesOn=$("#im_rules").value=="1";save();
   if(!f.prompt.trim()&&!f.prompt_ref&&final.override()==null){bad("Say what you want to see first.");return OMTMake.openTo("#im_prompt");}
@@ -331,7 +341,7 @@ function handOff(){let snd=null;try{snd=JSON.parse(sessionStorage.getItem("omt_s
   if(snd.prompt_ref){ta.value="";OMTPriv.setRef(ta,snd.prompt_ref,`Prompt from ${from}, sent as it was made`,`Prompt from ${from}`);}
   else if(snd.item){ta.value="";OMTPriv.libRef(snd.item).then(ref=>{if(!ta.value)OMTPriv.setRef(ta,ref,"Prompt from a Library item, sent as it was made","Prompt from a Library item");OMTMake.redraw();})
    .catch(e=>OMTMake.say("picture","Could not take the Library item's prompt: "+e.message,1));}
-  else ta.value=snd.prompt||"";}
+  else{ta.value=snd.prompt||"";if(ta.value)OMTPriv.lend(ta,`Prompt from ${from}, sent as it was made`,`Prompt from ${from}`);}}
  if(snd.to==="extend"&&snd.id)OMTMake.use(snd.id,"extend");
  if(snd.to==="remix"&&snd.id)OMTMake.use(snd.id,"edit");
  if((snd.to==="clip"||snd.to==="angles")&&snd.id)OMTMake.use(snd.id,snd.to);}
@@ -355,7 +365,7 @@ const editPanel=()=>OMTMake.panelHTML("edit",{words:"rx_words",fine:"rx_fine",bu
 function wireEdit(){
  const CAMS=["orbit","elev","frame","focus","face"],sel=$("#rx_model"),keep=$("#rx_keep");let rxSrc=null,wasKeep="1";
  const second=()=>rxSrc!=null?libItem(rxSrc):null,pic=i=>`<span class="thumb sel"><img src="${UI.esc(i.thumb||i.b64)}" alt=""></span>`;
- const pair=()=>{const b=OMTMake.base(),s=second();$("#rx_base").innerHTML=b?pic(b)+"<small>Picture 1 changes</small>":"";$("#rx_two").innerHTML=s?pic(s)+"<small>Picture 2, to take from</small>":"";};
+ let paired="";const pair=()=>{const b=OMTMake.base(),s=second(),k=[b&&b.id,s&&s.id].join();if(k===paired)return;paired=k;$("#rx_base").innerHTML=b?pic(b)+"<small>Picture 1 changes</small>":"";$("#rx_two").innerHTML=s?pic(s)+"<small>Picture 2, to take from</small>":"";};
  // one-click edit presets (fill the instruction box; they combine)
  const RX_PRESETS={nude:"make the person in the first picture completely nude, no clothing, same body and pose",
   zoomout:"reframe the first picture wider so the whole body and more of the surroundings are visible",
@@ -416,7 +426,7 @@ function wireEdit(){
    [cam.length?RX_SAME:"","keeps the person and scene the same while the camera moves"]].filter(f=>f[0]);
   return{parts,fixed};};
  const rxFinal=exactAt("#rx_exact",async()=>{const cam=camParts();if(!$("#rx_what").value.trim()&&!OMTPriv.ref($("#rx_what"))&&!cam.length)return null;
-   const p=rxParts(cam,rxSrc!=null),md=(cam.length&&state.models.find(m=>m.camera==="qma"))||selModel(sel);
+   const p=rxParts(cam,!!second()),md=(cam.length&&state.models.find(m=>m.camera==="qma"))||selModel(sel);
    return{...await OMTPriv.compose(p.parts),fixed:p.fixed,model_id:md.id||null,prefix:pfxText()};},
   {empty:"Say what to change, tap a quick edit or move the camera to see it here.",note:"\u201c4 angles\u201d sends this with each of its four camera views in turn."});
  // ~1 MP at the picture's own shape: below that Qwen-Image 2.1 edit falls back to copying it (no camera move, crunchy look)
@@ -435,8 +445,8 @@ function wireEdit(){
   tap:[()=>{if(camParts().length)return tell("The camera uses its own model. Leave the camera as it is to choose another.");const [w,h]=size(OMTMake.base());OMTMake.chooseModel(sel,()=>({w,h}));},null,
    ()=>{if(camParts().length)return tell("The camera moves, so the framing is free.");OMTMake.flip(keep);wasKeep=keep.value;}],
   go:()=>"Edit it",steps:()=>(mdOf(camParts()).defaults||{}).steps,cost:()=>{const [w,h]=size(OMTMake.base()),md=mdOf(camParts());return{model:md.id,w,h,steps:(md.defaults||{}).steps};},
-  tuned:()=>!!$("#rx_seed").value.trim(),left:()=>{const s=second();return{label:s?"Taking from":"Take from",items:s?[s]:[]};},onBase:pair,
-  onLeft:async()=>{const r=await UI.pick({title:"Take something from",chosen:rxSrc!=null?[rxSrc]:[],note:"Say what to take in your words, like \u201cthe jacket from picture 2\u201d."});if(r){rxSrc=r.length?r[0]:null;pair();rxFinal.refresh();OMTMake.redraw();}}});
+  tuned:()=>!!$("#rx_seed").value.trim(),left:()=>{pair();const s=second();return{label:s?"Taking from":"Take from",items:s?[s]:[]};},onBase:pair,
+  onLeft:async()=>{const r=await UI.pick({title:"Take something from",chosen:second()?[rxSrc]:[],note:"Say what to take in your words, like \u201cthe jacket from picture 2\u201d."});if(r){rxSrc=r.length?r[0]:null;pair();rxFinal.refresh();OMTMake.redraw();}}});
  pair();
  $("#rx_go").onclick=async()=>{const btn=$("#rx_go"),cam=camParts();if(!ready(cam))return;const mk="rx-"+Date.now();btn.disabled=true;begin(mk,cam,1);
   try{await doRemix(cam,{from:btn,mk},rxFinal);}catch(e){OMTMake.say("edit","Not sent: "+e.message,1);}finally{btn.disabled=false;OMTMake.sent(mk);}};
@@ -471,7 +481,7 @@ function wireAngles(){
   tap:[()=>OMTMake.chooseModel(sel,()=>({w:896,h:1152})),()=>OMTMake.flip($("#tr_sheet")),()=>OMTMake.flip($("#tr_mesh"))],
   go:()=>"Make 4 angles",steps:()=>d().steps||30,cost:()=>({model:selModel(sel).id,w:896,h:1152,steps:d().steps||30,n:4}),tuned:()=>$("#tr_seed").value.trim()!=="101",
   left:()=>{const p=photos().slice(1);return{label:p.length?`${UI.plural(p.length,"photo")} more`:"Add photos",items:p};},
-  onLeft:async()=>{const r=await UI.pick({title:"More photos of this person",max:2,chosen:more,note:"Up to 2 more of the same person, from other sides."});if(r){more=r;OMTMake.redraw();}}});
+  onLeft:async()=>{const r=await UI.pick({title:"More photos of this person",max:2,chosen:more.filter(id=>libItem(id)),note:"Up to 2 more of the same person, from other sides."});if(r){more=r;OMTMake.redraw();}}});
  $("#tr_go").onclick=async()=>{const btn=$("#tr_go"),bad=t=>OMTMake.say("angles",t,1),pics=photos(),md=selModel(sel);bad("");if(!pics.length)return bad("Choose a photo of the person first.");if(!md.id)return bad("This box has no model that can do this.");
   const sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv,src=pics.map(i=>i.b64),n=src.length,steps=d().steps||30,bk="tr-"+Date.now(),jobs=[];
   const mini={kind:"image",title:"Four angles",refs:src,refEls:$$("#tr_ref .thumb"),from:btn,batch:bk,expect:TR_POS.length,mk:bk,later:true};
@@ -536,12 +546,12 @@ function wireClip(){
   go:()=>"Make the clip",steps:()=>num("#vd_steps"),cost:()=>({model:md().id,w:num("#vd_w"),h:num("#vd_h"),steps:num("#vd_steps"),frames:num("#vd_nf")}),
   tuned:()=>{const d=def();return num("#vd_steps")!==d.steps||num("#vd_cfg")!==d.guidance||num("#vd_fps")!==d.fps||$("#vd_shape").value!=="like"||["#vd_seed","#vd_neg","#vd_lora"].some(i=>$(i).value.trim());},
   left:()=>{const its=(md().refs?cast:end!=null?[end]:[]).map(libItem).filter(Boolean);return md().refs?{label:its.length?UI.plural(its.length,"picture"):"Use pictures",items:its}:{off:!ends(),label:its.length?"Ends on":"End on",items:its};},
-  onLeft:async()=>{const refs=md().refs,r=await UI.pick(refs?{title:"Pictures of the cast",max:4,chosen:cast,note:"The people in them keep their faces. The clip still starts from the picture in the viewfinder."}:{title:"End on",chosen:end!=null?[end]:[],note:"The clip moves from the first picture to this one."});if(!r)return;if(refs)cast=r;else end=r.length?r[0]:null;OMTMake.redraw();},
+  onLeft:async()=>{const refs=md().refs,r=await UI.pick(refs?{title:"Pictures of the cast",max:4,chosen:cast.filter(id=>libItem(id)),note:"The people in them keep their faces. The clip still starts from the picture in the viewfinder."}:{title:"End on",chosen:end!=null&&libItem(end)?[end]:[],note:"The clip moves from the first picture to this one."});if(!r)return;if(refs)cast=r;else end=r.length?r[0]:null;OMTMake.redraw();},
   onBase:()=>{size();src();}});
  $("#vd_go").onclick=async()=>{const btn=$("#vd_go"),bad=t=>OMTMake.say("clip",t,1),b=OMTMake.base();bad("");if(!b)return bad("Choose a picture to start from first.");size();
   const f=OMTPriv.field($("#vd_prompt"));if(!f.prompt.trim()&&!f.prompt_ref&&final.override()==null){bad("Say what should happen first.");return OMTMake.openTo("#vd_prompt");}
   const body=OMTFinal.apply(vidBody("vd",b.b64),final);delete body._final;if(!body.repo_id){bad("Type the model's Hugging Face name first.");return OMTMake.openTo("#vd_cust");}
-  if(md().refs&&cast.length)body.ref_images=cast.map(libItem).filter(Boolean).map(i=>i.b64);else if(ends()&&end!=null)body.last_image=libItem(end).b64;
+  if(md().refs&&cast.length)body.ref_images=cast.map(libItem).filter(Boolean).map(i=>i.b64);else if(ends()&&end!=null&&libItem(end))body.last_image=libItem(end).b64;
   if(md().id==="fastpan2"&&$("#vd_snd").value==="0")body.sound=false;
   const mk="vd-"+Date.now();btn.disabled=true;OMTMake.batch(mk,"clip",{w:body.width,h:body.height,n:1,sec:OMTMake.secs({model:body.model_id,w:body.width,h:body.height,steps:body.steps,frames:body.num_frames})});
   try{await genVideo(body,null,"",{refs:[b.thumb||b.b64],from:btn,mk,later:true});}
@@ -559,6 +569,10 @@ const movieLine=(shots,still,clip)=>{const n=shots.length,stills=shots.filter(x=
  if(!n)return"Write or add a beat first";if(!clips)return"Every clip is ready: this joins them";
  const min=clip==null||(stills&&still==null)?null:Math.max(1,Math.round((stills*(still||0)+clips*clip)/60));
  return`${n-clips} of ${n} clip${n===1?"":"s"} ready${min==null?"":`, about ${min} minute${min===1?"":"s"} to go`}`;};
+// what a Library item brings to a beat: a picture is its still, a clip is its clip, as long as it is
+const beatFrom=(it,secs)=>({seconds:it.kind==="video"&&it.s>0?Math.round(it.s*10)/10:secs,image:it.kind==="image"?it.src:null,video:it.kind==="video"?it.src:null});
+// Undo after a beat was removed: it goes back where it was, and what was added since stays
+const beatBack=(l,x,i)=>[...l.slice(0,i),x,...l.slice(i)];
 /* end beats */
 let ROUTES=null;
 async function loadRoutes(){if(!ROUTES){try{ROUTES=await(await fetch("/api/routes")).json();}catch(e){ROUTES={routes:{},clip_max:{},frame_rule:{},has_sound:[]};}}return ROUTES;}
@@ -715,7 +729,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
    OMTFinal.attach(at,()=>{const x=X(),f=fmPf(x,true);return String(f.prompt||"").trim()||f.prompt_ref?{...f,what:"video",cast:cast().length,model_id:selModel(vSel).id||null}:null;},{open:false,edit:false,scope,title:"Exact prompt: clip",note});});
   if(window.castLock)castLock.shots(shotsEl);   // Cast Lock: each beat's state chips
   totHint();syncBtns();lookAt();
-  if(typing){const e=$(`[data-k="${typing[0]}"][data-f="${typing[1]}"]`,shotsEl);if(e){e.focus({preventScroll:true});try{e.setSelectionRange(typing[2],typing[3]);}catch(x){}}}};   // a still that arrives does not stop you typing
+  if(typing){const e=$(`[data-k="${typing[0]}"][data-f="${typing[1]}"]`,shotsEl);if(e){e.focus({preventScroll:true});try{e.setSelectionRange(typing[2],typing[3]);}catch(x){}}}UI.grow(shotsEl);};   // a still that arrives does not stop you typing
  const stk=()=>F.stack?{stack:F.stack}:{};   // beats from a Library stack: stills, clips and the movie go back into it
  // reference legend ("Image 1 is the lead. …"): the same helper as a server run, so single beats and runs match
  // pf = {prompt} or {prompt, prompt_ref}: a held prompt goes as its ref and comes back as one ({prompt:"", prompt_ref}); while
@@ -814,8 +828,8 @@ render.film=async part=>{await refreshLib();await loadRoutes();
   save();attachRun(id,null);return true;};
  const runBeat=async(i,act,b)=>{const x=state.shots[i],busy=$("#fm_busy"+i);
   if(act==="fix"){const [id,n]=x.ran.split(":");return OMTShow.open({mode:"film",runId:id,beat:+n});}
-  if(act==="del"){fmSyncRefs();const was=state.shots.slice(),next=state.shots[i+1]||state.shots[i-1];state.shots.splice(i,1);F.at=next?next._k:null;save();titled();drawShots();
-   UI.toast(`Beat ${i+1} removed.`,{action:"Undo",ms:9000,run:()=>{state.shots=was;F.at=x._k;save();titled();drawShots();}});return true;}
+  if(act==="del"){fmSyncRefs();const next=state.shots[i+1]||state.shots[i-1];state.shots.splice(i,1);F.at=next?next._k:null;save();titled();drawShots();
+   UI.toast(`Beat ${i+1} removed.`,{action:"Undo",ms:9000,run:()=>{state.shots=beatBack(state.shots,x,i);F.at=x._k;save();titled();drawShots();}});return true;}
   if(b)b.disabled=true;beatSay(i,"Starting");
   try{if(act==="img"){if(!selModel(iSel).id)throw new Error("Pick a model for the stills first: Idea, Fine tune");
      fmSyncRefs();const sb={...stillBody(x),...stk()};if(!String(sb.prompt||"").trim()&&!sb.prompt_ref)throw new Error("Say what happens in this beat first");
@@ -1228,7 +1242,7 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
   <div><h2>Finished</h2><div id="rn_recent"></div><h2>Log</h2><label class="sw"><span>Only errors and warnings</span><input type="checkbox" id="rn_err" checked></label><div id="rn_log"></div></div></div>`;
  const put=(e,h)=>{if(!e||e._h===h)return false;e._h=h;e.innerHTML=h;return true;},tm=t=>t?new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"";
  const long=x=>x<90?plural(Math.max(1,Math.round(x)),"second"):upFor(x),see=()=>OMTPriv.unlocked||!OMTPriv.hiding,small=f=>`/api/thumb/${encodeURIComponent(f)}`;
- const sizeOf=j=>[j.hidden?"In a hidden stack":jobModel(j.model),j.size?String(j.size).replace("x"," × "):"",j.frames?`${j.frames} pictures`:""].filter(Boolean).join(", ");
+ const sizeOf=j=>[j.hidden?"In a hidden stack":jobModel(j.model),j.size?String(j.size).replace("x","\u00a0×\u00a0"):"",j.frames?`${j.frames} pictures`:""].filter(Boolean).join(", ");
  // ---- being made, and waiting ----
  const card=j=>waitingJob(j)?`<div class="now wait"><span class="w"><b></b><small></small></span><button type="button" class="txt" data-cancel="${esc(j.id)}">Remove</button></div>`
   :`<div class="now"><button type="button" class="pic" data-open="${esc(j.id)}" aria-label="Watch it being made" disabled><span class="pv"></span><span class="g"></span></button><span class="w"><b></b><small></small><small class="do"></small></span>${QUIET.test(j.kind)?"":`<button type="button" class="txt" data-cancel="${esc(j.id)}">Cancel</button>`}<div class="more"></div></div>`;
@@ -1281,6 +1295,9 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
 const waitingJob=j=>/^queued/i.test(j.phase||""),QUIET=/^(direct|write|rewrite|evolve|order|describe|fable|meld-write)$/;   // QUIET: the AI writers, seconds long
 addEventListener("omt:jobs",e=>{const run=e.detail.running.filter(j=>!QUIET.test(j.kind));UI.tabs({job:run.find(j=>!waitingJob(j))||null,waiting:run.filter(waitingJob).length});});
 addEventListener("omt:jobs-error",()=>UI.tabs({job:null,waiting:0}));
+
+// back after a while: another device may have made, marked, hidden or deleted something
+let leftAt=0;document.addEventListener("visibilitychange",()=>{if(document.hidden)leftAt=Date.now();else if(leftAt&&Date.now()-leftAt>10000)refreshLib();});
 
 // ---- boot ----
 (async()=>{load();try{state.models=await(await fetch("/api/models",{cache:"no-store"})).json();}catch(e){state.models=[];}

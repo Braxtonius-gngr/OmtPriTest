@@ -55,6 +55,18 @@ def test_background_failure_is_on_the_job(omt):
     j = omt.done("bg-broken"); assert j["status"] == "error" and "the pretend card broke" in j["error"]
 
 
+def test_a_render_over_at_once_is_answered_like_any_other():
+    """The answer says whether the job got its place in line, however fast it ended after that; a refusal comes back as it is."""
+    import functools, threading, types
+    src = (fake_app.ROOT / "backend" / "app.py").read_text(encoding="utf-8")
+    ns = dict(functools=functools, _BG=types.SimpleNamespace(), _err=lambda e, prog=True: {"ok": False, "error": str(e)},
+              threading=types.SimpleNamespace(Event=threading.Event, Thread=lambda target, daemon: types.SimpleNamespace(start=target)))      # over before anyone looks
+    exec(src[src.index("def _detached(w):"):src.index("_SYS = {")], ns); r = types.SimpleNamespace(background=True, job="j1")
+    def breaks(r): ns["_BG"].ev.set(); raise RuntimeError("the card broke")
+    assert ns["_detached"](breaks)(r) == {"ok": True, "job": "j1", "background": True}
+    assert ns["_detached"](lambda r: {"ok": False, "error": "no such picture"})(r) == {"ok": False, "error": "no such picture"}
+
+
 def test_without_background_nothing_changes(omt):
     status, r = omt.image(job="plain-1")
     assert status == 200 and set(r) == {"ok", "image", "file", "seed", "job"} and r["image"].startswith("data:image/png;base64,") and r["seed"] == 5
@@ -115,3 +127,43 @@ def test_again_makes_one_picture_not_another_sheet(omt):
     omt.wait(lambda: len([x for x in _sheets(omt) if x["job"] == "one-2"]) == 1); n = len(_sheets(omt))
     assert omt.post("/api/jobs/one-2/again?job=one-3&background=1")[1]["ok"]; assert omt.done("one-3")["status"] == "done"
     time.sleep(.3); assert len(_sheets(omt)) == n
+
+
+# ---- a render for a PIN stack that waits longer than the PIN stays entered ----
+def _pin_stack(omt, items=()):
+    st = omt.post("/api/stacks", {"name": "s", "type": "model", "items": list(items)})[1]["stack"]
+    assert omt.post(f"/api/stacks/{st['id']}/pin", {"pin": "2468"})[1]["ok"]; return st["id"]
+
+
+def _enter(omt, sid):
+    code, body, head = omt.raw(f"/api/stacks/{sid}/unlock", {"pin": "2468"}); assert code == 200, body
+    return {"Cookie": next(v for k, v in head.items() if k.lower() == "set-cookie").split(";")[0]}
+
+
+def _items(omt, sid, who): return next(s for s in omt.get("/api/stacks", headers=who)[1]["stacks"] if s["id"] == sid)["items"]
+
+
+def test_a_render_reaches_its_pin_stack_after_the_pin_ran_out(tmp_path):
+    with fake_app.running(tmp_path / "app", FAKE_UNLOCK_MIN=.034) as omt:      # two seconds
+        sid = _pin_stack(omt); who = _enter(omt, sid); _busy(omt, "hold-2", steps=70)
+        body = dict(repo_id="x/y", model_id="zimage-turbo", prompt="a red fox", width=64, height=64, steps=2, guidance=0, seed=5, stack=sid, background=True)
+        assert omt.post("/api/image", dict(body, job="late-1"), headers=who)[1]["background"]
+        omt.done("hold-2", 15); omt.wait(lambda: not omt.get("/api/jobs")[1]["running"]); f = omt.wait(lambda: [x.name for x in omt.out.glob("img_*_5.png")])
+        assert "locked" in str(omt.get("/api/stacks", headers=who)[1]) and not [i for i in omt.get("/api/library")[1]["items"] if i["file"] in f and i["job"] == "late-1"]      # the PIN has run out: nobody sees it
+        kept = _items(omt, sid, _enter(omt, sid)); assert len(kept) == 1 and kept[0] in f
+
+
+def test_a_stack_nobody_opened_gets_nothing(omt):
+    sid = _pin_stack(omt); status, r = omt.image(job="no-1", stack=sid, background=True); assert status == 404 and r["error"] == "no such stack"
+    assert _items(omt, sid, _enter(omt, sid)) == []
+
+
+def test_stop_ends_a_fastpan2_clip(omt):
+    """FastPAN2 runs in a program of its own, four minutes long: Stop ends that program whatever it is doing, and the card is free."""
+    (omt.folder / "backend" / "pan2" / "backends.py").write_text("import json, sys, time\nj = json.load(open(sys.argv[2]))[0]\ntime.sleep(float(j['prompt'].split()[0]))\nopen(j['out'], 'wb').write(b'a clip')\njson.dump({'rows': [{'ok': True}]}, open(sys.argv[3], 'w'))\n")
+    pic = "/out/" + omt.image(seed=81)[1]["file"]; ask = lambda jid, secs: omt.post("/api/video", dict(repo_id="x/y", model_id="fastpan2", prompt=f"{secs} seconds of walking", image=pic, width=64, height=64, num_frames=24, fps=24, steps=8, seed=9, job=jid, sound=False, background=True))[1]
+    assert ask("pan-1", 6)["background"]; omt.wait(lambda: (omt.job("pan-1") or {}).get("phase") == "rendering (FastPAN2)"); time.sleep(.3)
+    t0 = time.time(); assert omt.post("/api/jobs/pan-1/cancel")[1]["ok"]
+    j = omt.done("pan-1", 9); assert j["status"] == "cancelled" and j["file"] is None and time.time() - t0 < 2
+    assert not list(omt.out.glob("vid_*_9.mp4"))
+    assert ask("pan-2", 0)["background"]; j = omt.done("pan-2"); assert j["status"] == "done" and (omt.out / j["file"]).read_bytes()[:6] == b"a clip"      # the next one is made as before

@@ -104,7 +104,7 @@
   const wall=$(".pk-w",d),chips=$(".chips",d),file=$("input[type=file]",d),bd=$(".bd",d);
   const stacks=()=>(state.stacks||[]).filter(s=>!s.locked_out&&(s.items||[]).some(x=>!String(x).startsWith("note:")&&!/\.(mp4|webm|mov)$/i.test(x)));
   const list=()=>{if(!f)return state.library.filter(i=>i.kind==="image");const s=(state.stacks||[]).find(x=>x.id===f);
-   return(s?s.items:[]).filter(x=>!String(x).startsWith("note:")&&!/\.(mp4|webm|mov)$/i.test(x)).map(x=>libItem("s:"+x)).filter(Boolean);};
+   return(s?s.items:[]).filter(x=>!String(x).startsWith("note:")&&!/\.(mp4|webm|mov)$/i.test(x)).map(x=>libItem("s:"+x)||libGuess(x));},find=id=>list().find(i=>key(i.id)===key(id));
   const draw=()=>{const l=list(),W=wall.clientWidth||d.clientWidth;
    chips.innerHTML=`<button type="button" data-f="" aria-pressed="${!f}">Newest</button>${stacks().map(s=>`<button type="button" data-f="${esc(s.id)}" aria-pressed="${f===s.id}">${esc(s.name||"Stack")}</button>`).join("")}<button type="button" data-up>${ic("up")}Upload</button>${max===1&&chosen.length?`<button type="button" data-none>Use none</button>`:""}`;
    wall.innerHTML=l.length?rows(l.slice(0,shown),W,Math.min(150,rowH()),x=>{const i=sel.findIndex(s=>key(s)===key(x.id));
@@ -114,21 +114,25 @@
    if(f||!state.libCapped||!window.libMore)return;busy=true;try{await libMore();shown+=120;}catch(e){}busy=false;if(d.isConnected)draw();};
   const near=()=>{if(bd.scrollTop+bd.clientHeight>bd.scrollHeight-500)more();};bd.addEventListener("scroll",near,{passive:true});
   let lp=null,held=false;
-  wall.addEventListener("pointerdown",e=>{const t=e.target.closest(".tile");held=false;clearTimeout(lp);if(!t)return;lp=setTimeout(()=>{held=true;const it=libItem(lid(t.dataset.id));if(it)peek(it.b64);},500);});
+  wall.addEventListener("pointerdown",e=>{const t=e.target.closest(".tile");held=false;clearTimeout(lp);if(!t)return;lp=setTimeout(()=>{held=true;const it=find(t.dataset.id);if(it)peek(it.b64);},500);});
   ["pointerup","pointercancel","pointerleave"].forEach(k=>wall.addEventListener(k,()=>clearTimeout(lp)));bd.addEventListener("scroll",()=>clearTimeout(lp),{passive:true});
   wall.addEventListener("contextmenu",e=>e.preventDefault());
-  wall.addEventListener("click",e=>{const b=e.target.closest(".tile");if(!b||held){held=false;return;}const id=lid(b.dataset.id),i=sel.findIndex(s=>key(s)===key(id));
+  wall.addEventListener("click",e=>{const b=e.target.closest(".tile");if(!b||held){held=false;return;}const id=lid(b.dataset.id),i=sel.findIndex(s=>key(s)===key(id));libKeep(find(id));
    if(max===1){out=[id];return d.close();}
    if(i>=0)sel.splice(i,1);else if(sel.length<max)sel.push(id);else return toast(`Up to ${max} pictures. Tap one to drop it.`);
    const y=bd.scrollTop;draw();bd.scrollTop=y;const n=$(`.tile[data-id="${CSS.escape(String(id))}"]`,wall);if(n)n.focus({preventScroll:true});});
   chips.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;if("up"in b.dataset)return file.click();
    if("none"in b.dataset){out=[];return d.close();}f=b.dataset.f;shown=120;bd.scrollTop=0;draw();});
   file.onchange=async()=>{const n=file.files.length;if(!n)return;toast(`Uploading ${plural(n,"picture")}…`,{ms:60000});
-   const ids=await uploadFiles(file.files);file.value="";toast(ids.length?`${plural(ids.length,"picture")} uploaded.`:"Nothing was uploaded.");
+   const ids=await uploadFiles(file.files);file.value="";toast(ids.length?`${plural(ids.length,"picture")} uploaded.`:"Nothing was uploaded.");ids.forEach(id=>libKeep(libItem(id)));
    if(max===1&&ids.length){out=[ids[0]];return d.close();}for(const id of ids)if(sel.length<max)sel.push(id);f="";draw();};
   const re=()=>draw();addEventListener("resize",re);const off=()=>{removeEventListener("resize",re);clearTimeout(lp);};
   draw();});}
 
  $$("a.back").forEach(b=>b.insertAdjacentHTML("afterbegin",ic("back")));
- window.UI={$,$$,esc,plain,calm,wide,plural,clock,about,day,ic,ring,small,tabs,open,sheet,sheetHTML,ask,askText,toast,choices,choose,optRow,ar,rows,rowH,peek,pick,isOpen:()=>up().length>0,closeAll:()=>up().reverse().forEach(d=>d.close())};
+ // boxes as tall as their words. `field-sizing` does it in the style file; a browser without it (an older iPhone) gets it from here, also when
+ // a box that was out of sight is shown
+ const tall=el=>{el.style.height="auto";el.style.height=el.scrollHeight+"px";},GROW=window.ResizeObserver&&!CSS.supports("field-sizing","content")?new ResizeObserver(l=>l.forEach(({target:t})=>{const w=t.clientWidth;if(w&&t.__w!==w){t.__w=w;tall(t);}})):null;
+ const grow=root=>{if(GROW)$$("textarea",root).forEach(t=>{GROW.observe(t);t.addEventListener("input",()=>tall(t));});};
+ window.UI={$,$$,esc,plain,grow,calm,wide,plural,clock,about,day,ic,ring,small,tabs,open,sheet,sheetHTML,ask,askText,toast,choices,choose,optRow,ar,rows,rowH,peek,pick,isOpen:()=>up().length>0,closeAll:()=>up().reverse().forEach(d=>d.close())};
 })();

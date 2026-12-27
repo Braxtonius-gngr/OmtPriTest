@@ -145,6 +145,9 @@ details.tp summary,.fp summary{min-height:48px;font:600 16px/1.2 var(--cond);col
 .reel figure.on{opacity:1}
 .reel figure>img,.reel figure>video{display:block;width:100%;height:100%;object-fit:cover;-webkit-touch-callout:none}
 .reel figure.smk>*{filter:blur(26px) brightness(.62)}
+.reel figure>[data-late]{opacity:0}
+.reel figure:has(>[data-late])::after{content:"Not here yet. Asking again.";position:absolute;inset:0;display:grid;place-items:center;padding:16px;text-align:center;color:var(--mut)}
+.reel figure:has(>[data-late=over])::after{content:"It did not arrive."}
 .reel.off{visibility:hidden}
 .reel .dev{display:grid;grid-template-columns:repeat(var(--c,1),1fr);gap:3px;background:#000}
 .dev .cell{display:block;min-width:0;min-height:0;overflow:hidden;background:var(--low)}

@@ -20,7 +20,7 @@
  const fill=line.querySelector("i"),list=dr.querySelector(".act-list");
 
  // ---- state ----
- let cancelling={},last=null,fails=0,timer=null,flash=null,flashT=null,fadeT=null,prevRun=new Map(),samples={},etaHeld={},announced="";
+ let cancelling={},last=null,fails=0,timer=null,flash=null,flashT=null,fadeT=null,prevRun=new Map(),known=null,samples={},etaHeld={},announced="";
  const say=t=>{if(t&&t!==announced){announced=t;sr.textContent=t;}};
  const pickActive=run=>{const live=run.filter(j=>!queued(j));return live.find(j=>!LLM.test(j.kind))||live[0]||null;};
  const eta=j=>{if(!(j.step>=3&&j.total>0))return"";const s=(samples[j.id]||[]);if(s.length<2)return"";
@@ -92,7 +92,9 @@
  function finished(d){const now=d.now,ids=new Set(d.running.map(j=>j.id));const ended=[];
   prevRun.forEach((j,id)=>{if(!ids.has(id)){const r=(d.recent||[]).find(x=>x.id===id);if(r)ended.push(r);}});
   prevRun=new Map(d.running.map(j=>[j.id,j]));Object.keys(cancelling).forEach(k=>{if(!ids.has(k))delete cancelling[k];});
-  if(!ended.length)return;dispatchEvent(new CustomEvent("omt:finished",{detail:ended}));
+  // quick ones nobody saw running, another device's, and those that ended while this page was away: they count, without a flash
+  const quick=known?(d.recent||[]).filter(j=>!known.has(j.id)&&!ended.includes(j)):[];known=new Set([...d.running,...(d.recent||[])].map(j=>j.id));
+  if(ended.length+quick.length)dispatchEvent(new CustomEvent("omt:finished",{detail:[...ended,...quick]}));if(!ended.length)return;
   const err=ended.find(j=>j.status==="error"&&!LLM.test(j.kind)&&!(window.OMTMake&&OMTMake.follows(j)));   // a writer says it at its box, Make says it for pictures and clips
   if(err){const m=hidden(err)?"A hidden item failed":UI.plain(err.error)||"Something went wrong";setFlash({err:true,ids:[err.id],msg:m.length>60?m.slice(0,57)+"…":m,full:m.slice(0,400)},6000);say(`${label(err.kind)} failed`);return;}
   // no "Done" flash for quick writer calls (spec: suppressed for jobs under 2 s; writer jobs show only while running)

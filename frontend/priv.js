@@ -55,6 +55,14 @@
  P.libRef=async file=>{const j=await postJ("/api/library/prompt_ref",{file});if(!j.ok)throw new Error(j.error||"no prompt for that item");return j.prompt_ref;};
  P.libRefs=async files=>{if(!files.length)return{};const j=await postJ("/api/library/prompt_ref",{files});if(!j.ok)throw new Error(j.error||"could not get the prompts");return j.prompt_refs||{};};
 
+ // words that are only lent to a box (taken from a Library item or the Prompt Lab while prompts could be read). Once prompts are hidden again,
+ // by locking or when the 30 minutes are over, the box holds them as a reference: still sent, no longer read. Words changed since are the person's own.
+ const lent=new Map();
+ P.lend=(el,text,ph)=>{if(el)lent.set(el,{words:el.value,text,ph});};
+ addEventListener("omt:priv",()=>{if(!P.hiding)return;for(const [el,l] of [...lent]){lent.delete(el);if(!el.isConnected||el.value!==l.words)continue;
+  el.value="";el.dispatchEvent(new Event("input",{bubbles:true}));
+  postJ("/api/prompt_ref/compose",{parts:[l.words],sep:""}).then(j=>{if(j.ok&&!el.value){P.setRef(el,j.prompt_ref,l.text,l.ph);el.dispatchEvent(new Event("change",{bubbles:true}));}}).catch(()=>{});}});
+
  // typing in a box drops its reference (and the tag): from then on the box's words are sent
  document.addEventListener("input",e=>{const el=e.target;if(el&&el.dataset&&el.dataset.promptRef&&el.value!==el.dataset.promptRefFor)P.clearRef(el);},true);
  // an expired reference (410 "prompt reference expired: make it again"): drop it from every box that sent it; the page
