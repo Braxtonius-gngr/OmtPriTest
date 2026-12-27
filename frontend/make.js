@@ -9,7 +9,8 @@
  const waits=j=>/^queued/i.test(j.phase||"");
  const dims=s=>{const m=/^(\d+)\s*[x×]\s*(\d+)$/.exec(s||"");return m?[+m[1],+m[2]]:null;};
  // what the viewfinder follows: a batch this device sent, else the picture or clip on the card (films have their own page)
- const group=(d,sent)=>{const run=(d.running||[]).filter(j=>/^(image|video|extend)$/.test(j.kind)&&!/^film-/.test(j.id));if(!run.length)return null;
+ const follows=j=>/^(image|video|extend)$/.test(j.kind)&&!/^film-/.test(j.id);   // what develops here; Make also tells how it ended
+ const group=(d,sent)=>{const run=(d.running||[]).filter(follows);if(!run.length)return null;
   const by=Object.fromEntries([...(d.recent||[]),...run].map(j=>[j.id,j])),on=run.find(j=>!waits(j)),has=(b,j)=>!!j&&b.jobs.includes(j.id);
   const b=sent.find(b=>has(b,on))||sent.find(b=>run.some(j=>has(b,j))),lead=b?run.find(j=>has(b,j)&&!waits(j)):on||run[0];
   const size=b&&b.w?[b.w,b.h]:dims(lead&&lead.size),cells=(b?b.jobs:[lead.id]).map(id=>{const j=by[id];
@@ -186,13 +187,14 @@
   if(S.jump&&g){if(g.id===S.jump){S.cur="dev";reel("smooth");}S.jump=null;}});
  addEventListener("omt:finished",()=>{if(!S.g&&!S.landing){refreshLib();times();}});
  // it is on the screen already: open in the viewer, or in the Library sheet that made it
- const inSight=(it,g)=>{const v=window.vwCurrent&&vwCurrent();return!!(v&&v.id===it.id)||!!document.querySelector(".mk-back")&&g.cells.some(c=>/^mk/.test(c.id||""));};
+ const theirs=g=>{const p=document.body.dataset.page;return p==="activity"||!g.mode&&/^(film|optimize)$/.test(p);};   // Activity lists it; a beat or a Prompt Lab picture says so itself
+ const inSight=(it,g)=>{const v=window.vwCurrent&&vwCurrent();return theirs(g)||!!(v&&v.id===it.id)||!!document.querySelector(".mk-back")&&g.cells.some(c=>/^mk/.test(c.id||""));};
  async function land(g){S.landing=true;const rec=(S.d.recent||[]).filter(j=>g.cells.some(c=>c.id===j.id)),bad=rec.filter(j=>j.status==="error"||j.status==="interrupted"),done=rec.filter(j=>j.status==="done"),n=done.length,ids=new Set(g.cells.map(c=>c.id));
   try{await refreshLib();}catch(e){}times();S.landing=false;S.g=group(S.d,SENT);const top=state.library.find(i=>i.job&&ids.has(i.job)),m=g.mode||P.mode,clip=g.kind==="video"||g.mode==="clip";
   const text=n?clip?`${n>1?plural(n,"clip"):"Clip"} ready${top&&top.faults&&top.faults.length?", and it needs a look":""}`:`${plural(n,"picture")} ready`:"";
   if(S.cur==="dev"){S.cur=top?top.id:null;if(top){S.fresh=top.id;if(isPic(top))S.base=top.id;}}else if(n&&top&&!inSight(top,g))UI.toast(text,{action:"Show",run:()=>use(top.id)});
   if(n&&!top)UI.toast(`${text}. It went into a hidden stack.`);
-  say(m,bad.length?`${n?`${n} of ${g.cells.length} made. `:"Not made: "}${bad[0].error||"something went wrong"}`:"",1);if(bad.length&&!on())UI.toast(clip?"The clip was not made.":"A picture was not made.",{action:"See",run:()=>{location.hash="#/activity";}});
+  say(m,bad.length?`${n?`${n} of ${g.cells.length} made. `:"Not made: "}${UI.plain(bad[0].error)||"Something went wrong"}`:"",1);if(bad.length&&!on()&&!theirs(g))UI.toast(clip?"The clip was not made.":"A picture was not made.",{action:"See",run:()=>{location.hash="#/activity";}});
   S.key="";reel("auto");if(clip&&top&&!top.faults)[2500,8000].forEach(ms=>setTimeout(()=>{const i=item(top.id);if(i&&!i.faults)refreshLib();},ms));}   // the quick check reads a new clip in a few seconds
 
  // ---- handing a batch in: batch() before the first job, add() for each, sent() when the last one is in ----
@@ -243,6 +245,6 @@
  document.addEventListener("omt:stacks",()=>{if(on()&&S.up)reel("auto");});
  addEventListener("omt:priv",()=>{if(on()){cap();deck();}});
 
- window.OMTMake={visit,mode,use,base:id=>id===undefined?base():(show(id),base()),running:()=>S.g,watching:()=>on()&&!!S.g,panel,panelHTML,say,batch,add,swap,drop,sent,chooseModel,chooseNum,flip,openTo,firstModel,nameOf,short,seeds,clipSize,
-  secs:(o,n=1)=>secs(S.t&&{...S.t,warm:o.model},o,n),prefs:P,save:saveP,redraw:()=>{if(on()){S.key="";reel("auto");}},see};
+ window.OMTMake={visit,follows,mode,use,base:id=>id===undefined?base():(show(id),base()),running:()=>S.g,watching:()=>on()&&!!S.g,panel,panelHTML,say,batch,add,swap,drop,sent,chooseModel,chooseNum,flip,openTo,firstModel,nameOf,short,seeds,clipSize,
+  secs:(o,n=1)=>secs(S.t&&{...S.t,warm:o.model},o,n),timed:times,left:j=>S.t?left(S.t,j,nowS()):null,words,prefs:P,save:saveP,redraw:()=>{if(on()){S.key="";reel("auto");}},see};
 })();

@@ -1,89 +1,60 @@
-/* Writer prompts card (Models & Settings). Dark, --acc green, 8 px grid, 12 px radius; stacks on phones. */
-.wp .wp-grid{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:16px;margin-top:16px;align-items:start}
-.wp .wp-list{display:flex;flex-direction:column;gap:8px;max-height:72vh;overflow:auto;padding-right:4px}
-.wp .wp-list>*{flex:none}   /* rows keep their height inside the scrolling list */
-.wp .wp-area{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin:8px 0 0}
-.wp .wp-area:first-child{margin-top:0}
-.wp .wp-row{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:44px;margin:0;padding:8px 12px;
- text-align:left;background:#0e1014;color:var(--tx);border:1px solid var(--line);border-radius:12px;font-weight:500}
-.wp .wp-row:hover,.wp .wp-row:focus-visible{border-color:var(--acc)}
-.wp .wp-row.on{border-color:var(--acc);box-shadow:inset 3px 0 0 var(--acc)}
-.wp .wp-l{font-size:14px}
-.wp .wp-w{font-size:12px;color:var(--mut);font-weight:400;line-height:1.35}
-.wp .wp-badge{display:inline-block;margin-left:4px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;line-height:18px;
- color:#06281c;background:var(--acc);vertical-align:1px}
-.wp .wp-badge.wp-unsaved{background:transparent;color:#e0b86a;border:1px solid #e0b86a}
-.wp .wp-detail{min-width:0}
-.wp .wp-head h3{margin:0 0 4px;font-size:17px}
-.wp .wp-head code{font-size:12px}
-.wp .wp-when{margin-top:8px;min-height:1.5em}
-.wp #wp_text{min-height:calc(8 * 1.5em + 20px);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.wp .wp-wc,.wp .wp-state{color:var(--mut);font-weight:400}
-.wp .wp-state.wp-dirty{color:#e0b86a}
-.wp .wp-notes{margin-top:8px}
-.wp .wp-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.wp .wp-acts button,.wp .wp-try>button{min-height:44px}
-.wp .wp-acts button[hidden]{display:none}
-.wp .wp-msg{min-height:1.5em;margin-top:8px;font-size:13px;color:var(--acc)}
-.wp .wp-msg.err{color:#e07a7a}
-.wp .wp-err{color:#e07a7a;font-size:13px}
-.wp .wp-try{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
-.wp .wp-try h4{margin:0;font-size:15px}
-.wp .wp-tg{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.wp .wp-tg label{margin-top:8px}
-.wp .wp-out{min-height:calc(5 * 1.5em + 20px);max-height:50vh;overflow:auto;white-space:pre-wrap;word-break:break-word;padding:9px 11px;
- background:#0e1014;border:1px solid var(--line);border-radius:8px;font-size:14px}
-.wp .wp-out.err{color:#e07a7a}
-@media (max-width:760px){
- .wp .wp-grid{grid-template-columns:1fr}
- .wp .wp-list{max-height:none;overflow:visible}
- .wp .wp-tg{grid-template-columns:1fr}
- .wp .wp-acts button{flex:1 1 140px}
-}
+/* The Settings page (writers.js and render.settings): the switches in groups, the Troubleshooting PIN and the writers' own prompts.
+   The ground, type, buttons and switch rows come from omt.css. */
 
-/* Settings page: section buttons, the switches in groups, the save row */
-.st-jump{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
-.st-jump button{margin:0;min-height:44px;padding:8px 14px;font-size:14px}
+/* one part by itself (#/settings/models), or the whole page with buttons to jump to a part */
+#view-settings[data-part=pin]>:not([data-part~=pin]),#view-settings[data-part=switches]>:not([data-part~=switches]),#view-settings[data-part=helpers]>:not([data-part~=helpers]),
+#view-settings[data-part=runtime]>:not([data-part~=runtime]),#view-settings[data-part=models]>:not([data-part~=models]),#view-settings[data-part=writers]>:not([data-part~=writers]){display:none}
+#view-settings:not([data-part=""])>.card{border-top:0;padding-top:4px}
+#view-settings:not([data-part=""])>.card>h2:first-child{display:none}   /* the page's own title says it already */
+#view-settings{max-width:760px}
+#view-settings[data-part=writers],#view-settings[data-part=""]{max-width:none}
+#view-settings[data-part=""]>.card:not(.wp){max-width:760px}
 #view-settings>.card{scroll-margin-top:16px}
 #view-settings h2:focus{outline:none}
+.st-jump{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin:0 -14px 8px;padding:0 14px}
+.st-jump button{flex:none;margin:0;padding:0 14px;border:0;background:var(--low2)}
 .st-save{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:0 0 24px}
-.st-save button{margin:0;min-height:44px}
-#view-settings .wp-tog{display:flex;gap:10px;align-items:flex-start;min-height:28px;margin:0;font-size:15px;line-height:1.4;color:var(--tx);cursor:pointer}
-#view-settings .wp-tog b{font-weight:600}
-#view-settings .wp-tog input{flex:0 0 auto;width:20px;height:20px;margin:0}
-#view-settings summary{display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}
-#view-settings summary::before{content:"";flex:none;width:7px;height:7px;border-right:2px solid var(--acc);border-bottom:2px solid var(--acc);transform:rotate(-45deg)}
-#view-settings summary::-webkit-details-marker{display:none}
-#view-settings details[open]>summary::before{transform:rotate(45deg)}
-.sw .sw-g{border-top:1px solid var(--line)}
-.sw .sw-g>summary{font-size:16px}
-.sw .sw-n{margin-left:auto;white-space:nowrap;color:var(--mut);font-size:13px;font-weight:400}
-.sw .sw-row{padding:8px 0 12px}
-.sw .sw-row .hint{margin:2px 0 0 30px}
-.sw .sw-row .sw-long{margin-left:30px}
-.sw .sw-row .sw-long .hint{margin-left:0}
-.sw .sw-long>summary{color:var(--acc);font-size:14px}
-.sw .sw-num{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:4px 0}
-.sw .sw-num label{margin:0;font-size:14px;line-height:1.4}
-.sw .sw-num input{flex:0 0 96px;width:96px;margin:0}
-.sw .sw-msg{min-height:1.5em;font-size:13px;color:var(--acc)}
-.sw .sw-msg.err{color:#e07a7a}
+.st-save button{margin:0}
+.sw-g>summary,.wp .fold>summary{min-height:56px;font:600 18px/1.2 var(--cond);color:var(--ink)}
+.sw-g{border-top:1px solid var(--hair)}
+.sw-n{margin-left:auto;color:var(--mut);font:400 15px/1 Barlow,system-ui,sans-serif}
 
-/* Troubleshooting card (hidden prompts): PIN, unlock for 30 minutes, lock now. Phone: full-width controls, 44 px targets */
-.tb .tb-state{margin-top:8px;font-size:14px;color:var(--tx)}
-.tb .tb-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:8px}
-.tb .tb-row[hidden],.tb .tb-old[hidden]{display:none}
-.tb .tb-row label{width:100%;margin:0}
-.tb .tb-row input{flex:1 1 160px;max-width:240px;margin:0}
-.tb button{min-height:44px}
-.tb .tb-set{margin-top:12px}
-.tb .tb-set summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--acc)}
-.tb .tb-setf{display:flex;flex-direction:column;gap:4px;max-width:280px}
-.tb .tb-setf button{margin-top:8px;align-self:flex-start}
-.tb .tb-msg{min-height:1.5em;margin-top:8px;font-size:13px;color:var(--acc)}
-.tb .tb-msg.err{color:#e07a7a}
-@media (max-width:600px){.tb .tb-row input,.tb .tb-setf{max-width:none}}
-.tb .tb-rem{display:flex;gap:8px;align-items:flex-start;width:100%;margin:4px 0 0;font-size:13px;line-height:1.4;cursor:pointer}
-.tb .tb-rem input{flex:0 0 auto;width:20px;height:20px;max-width:none;margin:1px 0 0}
-.tb .tb-hide{margin-top:16px}
-.tb .tb-hide .hint{margin:2px 0 0 30px}
+/* the writers' prompts: the list left, the text right; one above the other on a phone */
+.wp-grid{display:grid;grid-template-columns:minmax(240px,320px) minmax(0,1fr);gap:0 32px;margin-top:12px;align-items:start}
+.wp-list{display:grid;max-height:78vh;overflow:auto}
+.wp-area{margin:18px 0 4px;font:600 16px/1.2 var(--cond);color:var(--mut)}.wp-area:first-child{margin-top:0}
+.wp .wp-row{display:block;width:100%;min-height:56px;margin:0;padding:9px 12px;border-radius:12px;background:none;text-align:left}
+.wp .wp-row.on{background:var(--low2)}
+.wp-l{display:block;font:600 17px/1.25 var(--cond)}
+.wp-w{display:block;font:400 14px/1.35 Barlow,system-ui,sans-serif;color:var(--mut)}
+.wp-badge{margin-left:6px;padding:2px 8px;border-radius:9px;background:var(--ink);color:#000;font:600 13px/1.2 var(--cond)}
+.wp-badge.wp-unsaved{background:var(--gold)}
+.wp-detail{min-width:0}
+.wp-head h3{margin:0 0 4px;font-size:20px}
+.wp-head code{font-size:14px}
+.wp-when{margin-top:8px}
+.wp #wp_text{min-height:260px;font:400 15px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.wp-wc,.wp-state{color:var(--mut)}.wp-state.wp-dirty{color:var(--gold)}
+.wp-notes{margin-top:8px}
+.wp-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.wp-acts button{margin:0}
+.wp-msg{min-height:1.5em;margin-top:8px;font-size:15px}.wp-msg.err,.wp-err{color:var(--bad)}
+.wp-try{margin-top:16px;padding-top:16px;border-top:1px solid var(--hair)}
+.wp-try h4{margin:0;font:600 18px/1.2 var(--cond)}
+.wp-tg{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.wp-out{min-height:120px;max-height:50vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 14px;border-radius:14px;background:var(--low);font-size:16px}
+.wp-out.err{color:var(--bad)}
+@media (max-width:760px){.wp-grid,.wp-tg{grid-template-columns:minmax(0,1fr)}.wp-list{max-height:none;margin-bottom:20px}}
+
+/* Troubleshooting: the PIN, unlock for half an hour or remember this device, lock now */
+.tb-state{margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--low);line-height:1.4}
+.tb-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:8px}
+.tb-row label:not(.tb-rem){width:100%;margin:4px 0 0}
+.tb-row input:not([type=checkbox]){flex:1 1 160px;max-width:260px;margin:0}
+.tb-row button{margin:0}
+.tb-rem{display:flex;gap:12px;align-items:center;width:100%;min-height:44px;margin:4px 0 0;color:var(--ink);line-height:1.35;cursor:pointer}
+.tb-rem input{flex:none;width:24px;height:24px;margin:0}
+.tb-hide{margin-top:16px}
+.tb-set{border-top:1px solid var(--hair)}.tb-set summary{min-height:52px;font:600 17px/1 var(--cond)}
+.tb-setf{display:grid;gap:4px;max-width:320px;padding-bottom:12px}.tb-setf button{justify-self:start}
+.tb-msg{min-height:1.5em;margin-top:8px;font-size:15px}.tb-msg.err{color:var(--bad)}
+@media (max-width:600px){.tb-row input:not([type=checkbox]),.tb-setf{max-width:none}}

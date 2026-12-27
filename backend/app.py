@@ -661,6 +661,8 @@ def _sys():
         v["ram"] = dict(total=mi["MemTotal"] // 1024, avail=mi["MemAvailable"] // 1024,
                         swap_total=mi["SwapTotal"] // 1024, swap_used=(mi["SwapTotal"] - mi["SwapFree"]) // 1024)
     except Exception: v["ram"] = None
+    try: v["up"] = int(float(open("/proc/uptime").read().split()[0]))   # how long the machine itself is on (_BOOT: only OMT)
+    except Exception: v["up"] = None
     v["writer_up"] = _writer_up()
     try: urllib.request.urlopen(comfy_h3.COMFY_URL + "/system_stats", timeout=1.5); v["comfy_up"] = True
     except Exception: v["comfy_up"] = False

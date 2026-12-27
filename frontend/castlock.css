@@ -1,132 +1,45 @@
-/* OMT Cast Lock (Film page): lock card, review window, beat state chips, Pro modal.
-   House style: dark surfaces, --acc green, 8 px grid, 12 px radius, transform/opacity only, 120-200 ms ease-out. */
-#fm_lock{position:relative}
-#fm_lock .cl-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-#fm_lock .cl-head h2{margin:0;font-size:20px}
-#fm_lock .cl-count{font:600 14px/1.2 system-ui,sans-serif;color:var(--acc)}
-.cl-lede{margin:8px 0 0;color:var(--mut);font-size:14px}
-.cl-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px}
-.cl-btn{margin:0;min-height:40px;padding:8px 16px;border-radius:8px;transition:transform .12s ease-out,opacity .16s ease-out}
-.cl-btn:active:not(:disabled){transform:scale(.97)}
-.cl-btn.cl-small{min-height:32px;padding:4px 12px;font-size:13px}
-.cl-btn.cl-big{min-height:48px;padding:12px 24px;font-size:16px}
-.cl-btn.cl-icon{min-width:40px;padding:4px 8px;font-size:16px;line-height:1}
-.cl-btn:focus-visible,.cl-chip:focus-visible,.cl-sum:focus-visible,.cl-mi:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-.cl-warn{margin-top:8px;padding:8px 12px;border-radius:8px;background:#2b1f12;border:1px solid #5a4020;color:#f5c26b;font-size:13px}
-.cl-msg{margin-top:8px}
+/* Cast lock: its card under Film's cast, the looks of each person, and the looks used in a beat (castlock.js). */
+#fm_lock{margin-top:22px;padding:18px 14px 24px;border-top:1px solid var(--hair);max-width:900px}
+.cl-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+#fm_lock .cl-head h2{margin:0 0 6px}
+.cl-head span{color:var(--mut);font:600 16px/1 var(--cond);font-variant-numeric:tabular-nums}
+#fm_lock .bar{margin:12px 0}
+#fm_lock h3,.cl-mbody h3{margin:18px 0 8px}
+.cl-est{margin:10px 0 0}.cl-est b{display:block;font:600 18px/1.3 var(--cond)}.cl-est small{font-size:15px;color:var(--mut)}
+.cl-looks{margin:10px 0 0;padding:0;list-style:none}.cl-looks li{padding:8px 0;border-top:1px solid var(--hair)}
+.cl-mbody .sw,#fm_lock .sw{margin-top:0}.cl-mbody>.sw:last-of-type,#fm_lock .sw:last-of-type{margin-top:12px}
 
-/* estimate + review window */
-.cl-est{margin-top:16px;padding:12px 16px;border-radius:12px;background:#0e1014;border:1px solid var(--line)}
-.cl-est-main{font:600 16px/1.4 system-ui,sans-serif;color:var(--tx)}
-.cl-flags{margin-top:16px}
-.cl-sub{font:600 14px/1.4 system-ui,sans-serif;margin-bottom:8px}
-.cl-flags ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.cl-flag{display:flex;gap:12px;align-items:flex-start;margin:0;padding:8px 12px;min-height:44px;border-radius:8px;border:1px solid var(--line);
- background:#15181d;color:var(--tx);font-size:14px;cursor:pointer}
-.cl-flag input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:var(--acc)}
-.cl-flag .cl-why{display:block}
-.cl-flag .cl-fix{display:block;color:var(--acc);font-size:13px}
-.cl-flag .cl-fix em{color:var(--mut);font-style:normal}
-.cl-flag:has(input:not(:checked)) .cl-fix{color:var(--mut)}
-.cl-toggle{display:flex;align-items:center;gap:8px;margin:16px 0 0;min-height:44px;color:var(--tx);font-size:14px;cursor:pointer}
-.cl-toggle input{width:20px;height:20px;margin:0;accent-color:var(--acc)}
+/* every look one picture, with the beats it is in */
+.cl-states{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:3px}
+.cl-states figure{margin:0;min-width:0}
+.cl-states img,.cl-states .cl-ph{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;background:var(--low)}
+.cl-states figcaption{padding:7px 4px 12px 2px}.cl-states b{display:block;font:600 16px/1.2 var(--cond);overflow-wrap:anywhere}.cl-states small{display:block;margin-top:2px;font-size:14px;line-height:1.3;color:var(--mut)}
+/* a picture fades in once it is there */
+.cl-dev{opacity:0;transition:opacity .18s ease-out}.cl-dev.on{opacity:1}.cl-dev.cl-bad{opacity:.3}
 
-/* 20 s countdown */
-.cl-cd{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px;padding:8px 12px 12px;border-radius:8px;
- background:#12251e;border:1px solid #23493a;font-size:14px;overflow:hidden}
-.cl-cd .cl-cd-t{flex:1 1 200px}
-.cl-cd b{color:var(--acc);font-variant-numeric:tabular-nums}
-.cl-cd.paused{background:#15181d;border-color:var(--line);color:var(--mut)}
-.cl-cdbar{position:absolute;left:0;right:0;bottom:0;height:3px;background:#0000}
-.cl-cdbar i{position:absolute;inset:0;background:var(--acc);transform-origin:0 50%;transition:transform 1s linear}
-.cl-cd.paused .cl-cdbar i{opacity:.35}
+/* the finished lock, folded */
+#fm_lock .cl-sum{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:0;text-align:left}
+.cl-sum>span:last-child{flex:1;min-width:0}.cl-sum b{display:block;font:600 18px/1.25 var(--cond)}.cl-sum small{font-size:15px;color:var(--mut)}
+.cl-sum::after{content:"";flex:none;width:9px;height:9px;margin:0 4px;border:solid var(--mut);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
+.cl-sum[aria-expanded=true]::after{transform:translateY(2px) rotate(-135deg)}
+.cl-thumbs{display:flex;flex:none}.cl-thumbs>*{width:44px;height:56px;border-radius:5px;outline:2px solid #000;object-fit:cover;background:var(--low)}.cl-thumbs>*+*{margin-left:-14px}
+.cl-stale{display:grid;gap:10px;justify-items:start;margin:12px 0 4px;padding:14px 16px;border-radius:14px;background:var(--low)}.cl-stale p{margin:0;line-height:1.4}.cl-stale .chip{background:var(--low2)}
 
-/* analysing / running */
-.cl-busy{display:flex;align-items:center;gap:12px;margin-top:16px;font-size:14px}
-.cl-spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--acc);animation:cl-rot .8s linear infinite;flex:none}
-@keyframes cl-rot{to{transform:rotate(360deg)}}
-.cl-shim,.cl-bar{position:relative;height:4px;margin-top:12px;border-radius:2px;background:var(--line);overflow:hidden}
-.cl-shim i{position:absolute;top:0;bottom:0;left:0;width:30%;background:var(--acc);animation:cl-shim 1.4s linear infinite}
-@keyframes cl-shim{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
-.cl-bar i{position:absolute;inset:0;background:var(--acc);transform-origin:0 50%;transition:transform .2s ease-out}
-.cl-bar.ind i{width:30%;transform:none;animation:cl-shim 1.4s linear infinite}
+/* starts by itself in 20 seconds, unless you say otherwise */
+#cl_why{margin-top:10px}
+.cl-cd{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;margin-top:16px;padding:6px 0 10px}
+.cl-cd-t{flex:1 0 220px;min-height:44px;display:flex;align-items:center;gap:.3em;font-variant-numeric:tabular-nums}
+#fm_lock .cl-cd .bar,.cl-cd .bar{flex:1 0 100%;margin:4px 0 0}
+.cl-cd .bar i,#fm_lock .bar i,.cl-mbody .bar i{transform-origin:0 50%;transition:transform .4s linear}
+.bar.ind i{width:30%;animation:cl-go 1.4s linear infinite}
+@keyframes cl-go{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
 
-/* people and their looks */
-.cl-people{display:grid;gap:12px;margin-top:16px}
-.cl-pname{font:600 14px/1.4 system-ui,sans-serif;margin-bottom:8px}
-.cl-states{display:flex;flex-wrap:wrap;gap:8px}
-.cl-state{display:flex;align-items:center;gap:8px;padding:8px;border-radius:12px;border:1px solid var(--line);background:#15181d;min-width:0;max-width:100%}
-.cl-stxt{display:flex;flex-direction:column;min-width:0;font-size:14px}
-.cl-stxt b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cl-stxt .hint{font-size:12px}
-.cl-sthumb{width:48px;height:64px;border-radius:8px;object-fit:cover;flex:none;background:#0e1014}
-.cl-ph{display:inline-block;flex:none;border-radius:8px;background:#0e1014;border:1px dashed var(--line)}
-.cl-ph.cl-sthumb{width:48px;height:64px}.cl-ph.cl-mini{width:32px;height:32px}.cl-ph.cl-cthumb{width:24px;height:24px}
-/* a thumbnail "develops" in as it finishes: opacity + slight scale, no layout shift */
-.cl-dev{opacity:0;transform:scale(.96);transition:opacity .18s ease-out,transform .18s ease-out}
-.cl-dev.on{opacity:1;transform:none}
-.cl-dev.cl-bad{opacity:.3}
-
-/* locked summary (collapsed by default) */
-.cl-sum{display:flex;align-items:center;gap:12px;width:100%;margin:0;min-height:48px;padding:8px 12px;border-radius:12px;background:#15181d;
- color:var(--tx);border:1px solid var(--line);text-align:left;font:600 16px/1.3 system-ui,sans-serif}
-.cl-sum .cl-sum-t{flex:1 1 auto;min-width:0}
-.cl-thumbs{display:flex;gap:4px;flex:none}
-.cl-mini{width:32px;height:32px;border-radius:50%;object-fit:cover;border:1px solid var(--line)}
-.cl-chev{color:var(--mut);transition:transform .16s ease-out;flex:none}
-.cl-sum[aria-expanded="true"] .cl-chev{transform:rotate(180deg)}
-.cl-detail{margin-top:8px}
-#fm_lock.cl-locked{padding:12px}
-.cl-stale{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:8px 12px;border-radius:8px;
- background:#2b1f12;border:1px solid #5a4020;color:#f5c26b;font-size:14px}
-.cl-stale .hint{display:block}
-
-/* beat state chips */
-.cl-bchips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px;position:relative}
-.cl-blab{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
-.cl-chip{display:inline-flex;align-items:center;gap:8px;margin:0;min-height:36px;padding:4px 12px 4px 4px;border-radius:999px;background:#15181d;
- color:var(--tx);border:1px solid var(--line);font:500 13px/1.2 system-ui,sans-serif;transition:transform .12s ease-out,opacity .16s ease-out}
-.cl-chip:not(:disabled):hover{border-color:var(--acc)}
-.cl-chip:active:not(:disabled){transform:scale(.97)}
-.cl-chip:disabled{opacity:.7;cursor:default}
-.cl-chip.cl-more{padding:4px 12px;font-size:16px}
-.cl-cthumb{width:24px;height:24px;border-radius:50%;object-fit:cover;flex:none}
-.cl-bchips.cl-dim .cl-chip{opacity:.55}
-.cl-swapped{font-size:12px}
-.cl-menu{position:absolute;top:100%;left:0;z-index:50;margin-top:4px;min-width:240px;max-width:min(360px,calc(100vw - 32px));padding:8px;border-radius:12px;
- background:var(--card);border:1px solid var(--line);box-shadow:0 8px 24px #0009;animation:cl-pop .16s ease-out}
-@keyframes cl-pop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
-.cl-mhead{font-size:13px;color:var(--mut);padding:4px 8px 8px}
-.cl-mi{display:flex;align-items:center;gap:8px;width:100%;margin:0;min-height:44px;padding:8px;border-radius:8px;background:transparent;color:var(--tx);
- border:0;text-align:left;font:500 14px/1.3 system-ui,sans-serif}
-.cl-mi:hover,.cl-mi:focus-visible{background:#22262e}
-.cl-mi.cur{color:var(--acc)}
-.cl-mfoot{padding:8px 8px 4px;font-size:12px}
-
-/* Pro modal: "Lock the cast first?" */
-.cl-ov{position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;padding:16px;background:#000000b8;opacity:0;transition:opacity .16s ease-out}
-.cl-ov.on{opacity:1}
-.cl-dlg{width:100%;max-width:560px;max-height:calc(100vh - 32px);overflow:auto;padding:16px;border-radius:12px;background:#15181d;border:1px solid var(--line);
- color:var(--tx);transform:translateY(8px) scale(.98);transition:transform .2s ease-out}
-.cl-ov.on .cl-dlg{transform:none}
-.cl-dlg h3{margin:0;font-size:20px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cl-rec{font:600 12px/1 system-ui,sans-serif;color:#06281c;background:var(--acc);padding:4px 8px;border-radius:999px}
-
-@media (pointer:coarse){
- .cl-btn,.cl-btn.cl-small,.cl-chip,.cl-sum{min-height:44px}
- .cl-btn.cl-icon{min-width:44px}
-}
-@media (max-width:600px){
- .cl-ov{align-items:flex-end;padding:0}
- .cl-dlg{max-width:none;border-radius:12px 12px 0 0;max-height:90vh}
- .cl-actions .cl-btn{flex:1 1 auto}
- .cl-state{flex:1 1 100%}
- .cl-menu{left:0;right:0;min-width:0;max-width:none}
-}
-@media (prefers-reduced-motion:reduce){
- .cl-btn,.cl-chip,.cl-chev,.cl-dev,.cl-bar i,.cl-cdbar i,.cl-ov,.cl-dlg{transition:none}
- .cl-dev{transform:none}
- .cl-menu{animation:none}
- .cl-spin{animation:none;border-top-color:var(--acc)}
- .cl-shim i,.cl-bar.ind i{animation:none;width:40%;opacity:.6;transform:none}
-}
+/* the looks used in a beat, and picking another one */
+.cl-bchips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.cl-bchips .chip{padding-left:5px}.cl-bchips .chip:disabled{opacity:1}
+.cl-bchips .chip:not(:disabled)::after{content:"";width:7px;height:7px;margin-left:4px;border:solid var(--mut);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
+.cl-bchips img,.cl-bchips .cl-ph{flex:none;width:34px;height:34px;border-radius:50%;object-fit:cover;object-position:50% 15%;background:var(--low)}
+.cl-bchips .sub{flex:1 0 100%;margin:0}
+.opt .cl-dev,.opt .cl-ph{flex:none;width:54px;height:72px;border-radius:4px;object-fit:cover;background:var(--low)}
+@media (min-width:700px){#fm_lock{padding-left:22px;padding-right:22px}.cl-states{grid-template-columns:repeat(auto-fill,minmax(130px,150px))}}
+@media (prefers-reduced-motion:reduce){.bar.ind i{width:100%;opacity:.4}}

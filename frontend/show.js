@@ -424,7 +424,7 @@ function bar(m,u){const st=m.stage||{},idx=Math.max(0,Math.min(4,+st.index||0)),
   const t=STAGES[i]+(i===1&&noLock?": no lock":"")+(c==="d"?" (done)":c==="a"?" (now)":c==="s"?" (stopped here)":" (to do)");if(d.title!==t){d.title=t;d.setAttribute("aria-label",t);}});
  const n=(m.changes||[]).length,pill=Q(".sh-pill");pill.hidden=!n;setText(pill,n?`${n} change${n>1?"s":""}`:"");pill.setAttribute("aria-expanded",V.flagsOn?"true":"false");
  setText(Q(".sh-min"),u.closeWord||"Minimise");Q(".sh-cx").hidden=!u.active;if(!u.active&&V.cxAsk){V.cxAsk=false;drawCx();}
- const note=Q(".sh-note");setText(note,u.note||"");note.hidden=!u.note;note.className="sh-note"+(u.noteKind?" sh-n-"+u.noteKind:"");}
+ const note=Q(".sh-note");setText(note,(u.note||"").replace("the Running tab","Activity"));note.hidden=!u.note;note.className="sh-note"+(u.noteKind?" sh-n-"+u.noteKind:"");}
 function drawFlags(){const el=Q(".sh-flags"),cs=(V.model&&V.model.changes)||[];el.hidden=!V.flagsOn||!cs.length;
  setHTML(el,`<div class="sh-over sh-warn">Changed for you</div><ul>${cs.map(c=>`<li>${esc(c.text)}</li>`).join("")}</ul><div class="sh-row"><button type="button" class="sh-btn sh-sm sh-ghost" data-sh="flags-x">Close</button></div>`);
  Q(".sh-pill").setAttribute("aria-expanded",V.flagsOn?"true":"false");}
@@ -509,6 +509,7 @@ function playMovie(){const pv=Q(".sh-pv"),v=pv.querySelector("video");if(!v)retu
 function autoSel(bs){if(!bs.length)return null;let i=bs.findIndex(b=>b&&(b.state==="attention"||b.state==="error"));if(i>=0)return i;
  i=bs.findIndex(b=>b&&b.state==="rendering");if(i>=0)return i;i=bs.findIndex(b=>b&&b.state!=="done");return i>=0?i:0;}
 function beats(m,u){const bs=m.beats||[],list=Q(".sh-list");
+ if(V.want!=null&&V.want<bs.length){V.sel=V.want;V.want=null;V.selAuto=false;if(PHONE()||!CAN_HOVER())Q(".sh-bp").classList.add("open");}
  if(V.selAuto||V.sel==null||V.sel>=bs.length)V.sel=autoSel(bs);
  const unit=u.unit||"beat",total=Math.round(bs.reduce((n,b)=>n+(+(b&&b.seconds)||0),0));
  setText(Q(".sh-short"),`${bs.length} ${unit}${bs.length===1?"":"s"}`);
@@ -1042,6 +1043,7 @@ window.OMTShow={
   if(MR.isOpen()&&MS.cur)mPark(MS.cur);   // the film takes the screen: a mini panel parks on the pill
   if(SRC.id!==id){setRun(id);V.sel=null;V.selAuto=true;V.ask=null;V.tool=null;V.pvKey="";V.sigs={};V.stageSay="";V.flagsOn=false;V.moreOn=false;V.moreByClick=false;V.cxAsk=false;V.cxMsg="";
    if(V.root){Q(".sh-media").innerHTML="";Q(".sh-pv").__playing=false;Q(".sh-list").innerHTML="";Q(".sh-slots").innerHTML="";}}
+  if(opts.beat!=null)V.want=+opts.beat;   // opened from one beat (Film's "Fix this beat"): beats() picks it once the run is here
   // the run is already going: start polling first, the build-up (if any) only decorates the opening
   SRC.live=true;if(opts.from)startBuild(opts);push();stopPoll();poll();return true;},
  minimise(){if(MR.isOpen())mPark(MS.cur);stopBuild();SRC.live=false;stopPoll();hide();if(window.omtJobsKick)window.omtJobsKick(100);},

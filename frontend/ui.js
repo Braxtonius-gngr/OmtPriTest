@@ -11,6 +11,9 @@
  const day=ts=>{const d=new Date(ts),n=new Date(),k=Math.round((new Date(n.getFullYear(),n.getMonth(),n.getDate())-new Date(d.getFullYear(),d.getMonth(),d.getDate()))/864e5);
   return k<=0?"Today":k===1?"Yesterday":k<7?d.toLocaleDateString(undefined,{weekday:"long"}):d.toLocaleDateString(undefined,{day:"numeric",month:"long",...(d.getFullYear()!==n.getFullYear()?{year:"numeric"}:{})});};
 
+ // an error as a sentence: Python's class names say nothing to the person reading it (the log keeps them)
+ const plain=t=>{t=String(t??"").replace(/(?:[\w.]+\.)?\w*(?:Error|Exception): /g,"").trim();return t?t[0].toUpperCase()+t.slice(1):"";};
+
  const IC={
   make:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>',library:'<path d="M3 4h9v7H3zM15 4h6v7h-6zM3 14h5v6H3zM11 14h10v6H11z"/>',
   film:'<path d="M4 4h16v16H4zM8 4v16M16 4v16M4 9.3h4M4 14.6h4M16 9.3h4M16 14.6h4"/>',activity:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
@@ -58,6 +61,12 @@
   d.dispatchEvent(new CustomEvent("sheet:open",{bubbles:true}));return d;}
  function sheet({title="",body="",cls="",done,after}={}){const d=document.createElement("dialog");d.className="sheet "+cls;d.setAttribute("aria-label",title);d.innerHTML=inside(title,body,done);
   document.body.append(d);d.addEventListener("close",()=>{if(box&&d.contains(box))last().append(box);d.remove();if(after)after();});return open(d);}
+ // a yes or no in the page's own look: resolves true only for yes
+ const ask=({title,text="",yes="Yes",no="Cancel"})=>new Promise(ok=>{let v=false;const d=sheet({title,done:no,after:()=>ok(v),body:`<p>${esc(text)}</p><div class="btns"><button type="button" class="chip" data-yes>${esc(yes)}</button></div>`});
+  $("[data-yes]",d).onclick=()=>{v=true;d.close();};});
+ // a few words from you: resolves to the text, or null
+ const askText=({title,label,value="",yes="Save",no="Cancel",max=60})=>new Promise(ok=>{let v=null;const d=sheet({title,done:no,after:()=>ok(v),body:`<label for="ask_t">${esc(label)}</label><input id="ask_t" maxlength="${max}" value="${esc(value)}" autocomplete="off"><div class="btns"><button type="button" class="chip" data-yes>${esc(yes)}</button></div>`});
+  const i=$("#ask_t",d),go=()=>{const t=i.value.trim();if(!t)return i.focus();v=t;d.close();};$("[data-yes]",d).onclick=go;i.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();go();}};i.focus();i.select();});
  let down=null;document.addEventListener("pointerdown",e=>{down=e.target;},true);
  document.addEventListener("click",e=>{const t=e.target;if(!t||!t.closest)return;
   const o=t.closest("[data-sheet]");if(o&&!o.disabled){open(o.dataset.sheet);return;}
@@ -120,5 +129,6 @@
   const re=()=>draw();addEventListener("resize",re);const off=()=>{removeEventListener("resize",re);clearTimeout(lp);};
   draw();});}
 
- window.UI={$,$$,esc,calm,wide,plural,clock,about,day,ic,ring,small,tabs,open,sheet,sheetHTML,toast,choices,choose,optRow,ar,rows,rowH,peek,pick,isOpen:()=>up().length>0,closeAll:()=>up().reverse().forEach(d=>d.close())};
+ $$("a.back").forEach(b=>b.insertAdjacentHTML("afterbegin",ic("back")));
+ window.UI={$,$$,esc,plain,calm,wide,plural,clock,about,day,ic,ring,small,tabs,open,sheet,sheetHTML,ask,askText,toast,choices,choose,optRow,ar,rows,rowH,peek,pick,isOpen:()=>up().length>0,closeAll:()=>up().reverse().forEach(d=>d.close())};
 })();

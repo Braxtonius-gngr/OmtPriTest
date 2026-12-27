@@ -64,3 +64,11 @@ def test_a_running_job_says_since_when_it_has_the_card(tmp_path):
         j = omt.wait(lambda: {x["id"]: x for x in omt.get("/api/jobs?preview=0")[1]["running"] if x["id"] == "on-2"} and [x for x in omt.get("/api/jobs?preview=0")[1]["running"] if x.get("began")])
         assert [x["id"] for x in j] == ["on-1"] and j[0]["began"] >= j[0]["started"]                 # the one in line has no such time
         assert omt.done("on-2") and not any("began" in x or "drew" in x for x in omt.get("/api/jobs")[1]["recent"])
+
+
+def test_how_long_the_machine_has_been_on(tmp_path):
+    """The page says how long the box has been on (and billing). `boot` is only when OMT itself started."""
+    from backend.tests import fake_app
+    with fake_app.running(tmp_path / "app") as omt:
+        up = omt.get("/api/jobs")[1]["sys"]["up"]; real = float(open("/proc/uptime").read().split()[0])
+        assert isinstance(up, int) and abs(up - real) < 60

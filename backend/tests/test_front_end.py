@@ -186,3 +186,234 @@ def test_every_library_action_is_still_there():
     for a in ("tag", "remix", "extend", "recursify", "fester", "describe", "send-image", "send-film", "delete", "prev", "next", "info", "close"): assert f'a==="{a}"' in js, "viewer: " + a
     for a in ("join", "delete", "stack", "cast", "describe", "fable", "meld", "frankenstein", "stir", "recursify", "fester", "unstack", "cover"): assert re.search(rf'act:"{a}"|"{a}"', js), "select: " + a
     for a in ("back", "rename", "cover", "nocover", "adjust", "lock", "hide", "smoke", "color", "rip", "lockall", "drop", "arrange", "addnote", "create"): assert re.search(rf'data-sa="{a}"|\["{a}",', js), "stack: " + a
+
+
+# ---- More ----
+def _find(script):
+    """the search of More with the page's own list of switches (between the comments in writers.js and more.js)"""
+    if not shutil.which("node"): pytest.skip("needs node")
+    cut = lambda name, k: (lambda js: js[js.index(f"/* {k} */"):js.index(f"/* end {k} */")])(read(name))
+    r = subprocess.run(["node", "-e", "const S={data:{floor:'',canon:'',ltx_negative:''}};" + cut("writers.js", "switches") + cut("more.js", "find")
+                        + ";console.log(JSON.stringify((()=>{" + script + "})()))"], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_search_covers_every_switch():
+    """Every switch can be found by its own name, by one long word of it, and it says which group it is in."""
+    from backend import writerprompts as wp
+    l = _find("return switches().map(s=>[s.key,s.name,s.group])"); assert len({k for k, _, _ in l}) == len(l)
+    assert {k for k, _, _ in l} == {k for k, v in wp.SETTINGS_DEFAULTS.items() if isinstance(v, bool)} | {"omt_bigshow"}
+    assert all(name and group for _, name, group in l)
+    qs = [[k, name, max(re.findall(r"[A-Za-z]+", name), key=len)] for k, name, _ in l]
+    miss = _find("return " + json.dumps(qs) + ".flatMap(([k,...q])=>q.filter(x=>!find(x,switches()).switches.some(s=>s.key===k)).map(x=>[k,x]))"); assert not miss, miss
+    for q, k in (("trigger", "auto_trigger"), ("SAFETY", "safety_line"), ("zoom", "push_in"), ("face match", "check_face"), ("match face", "check_face"), ("hide prompts", "hide_prompts")):
+        assert k in _find(f"return find({json.dumps(q)},switches()).switches.map(s=>s.key)"), q
+    assert _find("return [find('  ',switches()),find('zebra',switches())]") == [None, {"tools": [], "switches": []}]
+
+
+def test_search_covers_every_tool():
+    """Everything the pages can do is found by the name it has on the page, and the hit opens it."""
+    lib, make = read("library.js"), read("make.js")
+    names = re.findall(r'\br\("[\w-]+","([A-Z][^"]+)"', lib) + re.findall(r'\["([A-Z][a-z]+)","[^"]+"\]', re.search(r"const MK_INFO=\{(.*?)\};", lib, re.S).group(1))
+    names += [t for _, t in re.findall(r'\["(\w+)","(\w+)"\]', re.search(r"const MODES=\[(.*?)\];", make).group(1))]
+    names += ["Join", "Upload", "Arrange", "Needs a look", "Prompt Lab", "Captions", "Writer prompts", "Models", "Runtime", "Cast lock", "Make the movie", "Box tools", "Log", "Troubleshooting", "PIN", "LoRA", "Seed", "Restart", "Sleep", "Negative prompt"]
+    assert len(names) > 35
+    miss = _find("return " + json.dumps(sorted(set(names))) + ".filter(n=>!find(n,switches()).tools.length)"); assert not miss, miss
+    app = read("app.js"); table = dict(re.findall(r'(\w+):"(\w+)"', re.search(r"const PAGE=\{([^}]*)\}", app).group(1)))
+    for href in _find("return TOOLS.map(t=>t[2])"): m = re.fullmatch(r"#/(\w+)(?:/[\w-]+)?", href); assert m and m.group(1) in table, href
+
+
+def test_every_place_is_listed():
+    """Where everything went: one line for each of the nine pages there used to be."""
+    l = _find("return WENT"); assert [x[0] for x in l] == ["Image", "Image→Video", "Library", "Film", "Prompt Lab", "Models & Settings", "Captions", "Running", "Box"]
+    app = read("app.js"); table = dict(re.findall(r'(\w+):"(\w+)"', re.search(r"const PAGE=\{([^}]*)\}", app).group(1)))
+    for old, now, href in l: assert now and table[re.match(r"#/(\w+)", href).group(1)], old
+
+
+# ---- Film ----
+def _film(code):
+    if not shutil.which("node"): pytest.skip("needs node")
+    js = read("app.js"); block = js[js.index("/* beats */"):js.index("/* end beats */")]
+    r = subprocess.run(["node", "-e", block + ";console.log(JSON.stringify(" + code + "))"], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_each_beat_says_what_it_is():
+    s = lambda x, it=None: _film(f"beatState({json.dumps(x)},{json.dumps(it)})")
+    assert s({}) == ["none", "Not started"] and s({"image": "/out/a.png"}) == ["still", "Still ready"] and s({"image": "a", "video": "/out/a.mp4"}) == ["clip", "Clip ready"]
+    clip = {"image": "a", "video": "/out/a.mp4"}
+    assert s(clip, {"faults": [["freeze", 1.2]], "mark": None}) == ["look", "Needs a look"] and s(clip, {"faults": []}) == ["clip", "Clip ready"]
+    assert s(clip, {"faults": [["cut", 1]], "mark": "good"}) == ["clip", "Clip ready"] and s(clip, {"faults": [], "mark": "bad"}) == ["look", "Marked bad"]
+
+
+def test_what_the_movie_button_says():
+    """Counts what is there, and says how long the rest takes only when this box has timed both models."""
+    s = lambda *a: _film(f"movieLine({','.join(json.dumps(x) for x in a)})")
+    none, still, clip = {}, {"image": "a"}, {"image": "a", "video": "b"}
+    assert s([none], 6, 200) == "0 of 1 clip ready, about 3 minutes to go" and s([clip, clip, still, none, none], 6, 200) == "2 of 5 clips ready, about 10 minutes to go"
+    assert s([clip, none], None, 200) == "1 of 2 clips ready" and s([clip, still], None, 200) == "1 of 2 clips ready, about 3 minutes to go"
+    assert s([clip, clip], 6, 200) == "Every clip is ready: this joins them" and s([], 6, 200) == "Write or add a beat first"
+
+
+# ---- the words on every page ----
+def _shown(p):
+    """a page script without its comments"""
+    return re.sub(r"(?m)(^\s*|\s)//.*$", "", re.sub(r"/\*.*?\*/", "", p.read_text(encoding="utf-8"), flags=re.S))
+
+
+def test_no_question_boxes_anywhere():
+    """alert(), confirm() and prompt() stop a phone's page and hide what they talk about: the pages say it, or ask it, in place"""
+    found = [f"{p.name}: {m.group(0)}" for p in PAGES for m in re.finditer(r"(?<![\w.$])(?:alert|confirm|prompt)\([^)]{0,50}", _shown(p))]
+    assert not found, found
+
+
+def test_icons_are_drawn():
+    """no emoji, arrows or tick marks as icons: they look different on every device and a screen reader reads their names out"""
+    icon = re.compile("[\u2190-\u21ff\u2700-\u27bf\u2900-\u297f\u2b00-\u2bff\U0001f000-\U0001ffff]")
+    found = []
+    for p in PAGES:
+        if p.name in ("show.js", "show-build.js", "priv.js"): continue      # the film show has its own look; test_privacy.py pins the mark on held words
+        found += [f"{p.name}: {t[max(0, m.start() - 30):m.end() + 20]}" for t in [_shown(p).replace("Image\u2192Video", "")] for m in icon.finditer(t)]
+    assert not found, found
+
+
+# ---- Prompt Lab and Captions ----
+def _block(name, code):
+    if not shutil.which("node"): pytest.skip("needs node")
+    js = read("app.js"); block = js[js.index(f"/* {name} */"):js.index(f"/* end {name} */")]
+    r = subprocess.run(["node", "-e", block + ";console.log(JSON.stringify(" + code + "))"], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_a_prompt_lab_picture_survives_a_reload():
+    """each prompt remembers the job of its picture: what was finished while the phone was locked is found in the library again"""
+    pop = [{"job": "i1"}, {"job": "i2", "file": "small.png", "jobFull": True}, {"file": "c.png"}, {"job": "i4"}, {}]
+    lib = [{"job": "i1", "file": "a.png"}, {"job": "i2", "file": "large.png"}, {"job": None, "file": "z.png"}, {"file": "y.png"}]
+    n, got = _block("lab", f"(()=>{{const p={json.dumps(pop)},n=labFill(p,{json.dumps(lib)});return[n,p]}})()")
+    assert n == 2 and got == [{"file": "a.png", "full": False}, {"file": "large.png", "full": True}, {"file": "c.png"}, {"job": "i4"}, {}]
+
+
+def test_captions_say_what_each_picture_still_needs():
+    f = [{"name": "state"}, {"name": "size"}]; full = {"state": "a", "size": "b"}
+    s = lambda it: _block("captions", f"capState({json.dumps(it)},{json.dumps(f)})")
+    assert s({"labels": {}}) == ["none", "No labels yet"] and s({"labels": {"state": "a"}, "reviewed": True}) == ["look", "Missing: size"]
+    assert s({"labels": full}) == ["draft", "Not reviewed"] and s({"labels": full, "reviewed": True}) == ["ok", "Reviewed"]
+
+
+def test_captions_go_on_to_the_next_one_to_review():
+    items = [{"file": x, "reviewed": x in "bd"} for x in "abcde"]; s = lambda at: _block("captions", f"capNext({json.dumps(items)},{json.dumps(at)})")
+    assert [s(x) for x in (None, "a", "b", "c", "e")] == ["a", "c", "c", "e", "a"]
+    assert _block("captions", 'capNext([{file:"a",reviewed:true}],"a")') is None and _block("captions", 'capNext([{file:"a"}],"a")') is None
+
+
+# ---- Activity ----
+def _act(code):
+    if not shutil.which("node"): pytest.skip("needs node")
+    js = read("app.js"); block = js[js.index("/* activity */"):js.index("/* end activity */")]
+    r = subprocess.run(["node", "-e", block + ";console.log(JSON.stringify(" + code + "))"], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_every_kind_of_job_has_words():
+    src = "".join((FRONT.parent / "backend" / f).read_text(encoding="utf-8") for f in ("app.py",))
+    kinds = set(re.findall(r'_tracked\("([\w-]+)"\)', src)) | set(re.findall(r'_job_open\("([\w-]+)"', src)); assert len(kinds) > 18
+    words = _act("Object.fromEntries(" + json.dumps(sorted(kinds)) + ".map(k=>[k,jobWords({kind:k,id:'x'})]))")
+    for k, (now, was) in words.items(): assert now[0].isupper() and was[0].isupper() and " " in now and k not in (now, was) and "-" not in now + was, (k, now, was)
+    assert _act("jobWords({kind:'something-new',id:'x'})") == ["Working: something new", "Something new"]
+    assert _act("jobWords({kind:'image',id:'film-ab12.3'})") == ["Making a still for the film", "Film still"] and _act("jobWords({kind:'video',id:'film-ab12.4'})") == ["Making a clip for the film", "Film clip"]
+
+
+def test_what_a_job_is_doing_in_words():
+    d = lambda j: _act(f"jobDoing({json.dumps(j)})")
+    assert d({"phase": "queued: waiting for the GPU"}) == "Waiting for the card" and d({"phase": "queued: waiting for the film run ahead"}) == "Waiting for the film ahead of it"
+    assert d({"phase": "loading"}) == "Loading the model" and d({"phase": "denoising", "step": 3, "total": 8}) == "Step 3 of 8" and d({"phase": "decoding"}) == "Finishing the picture"
+    assert d({"phase": "writing (LLM)"}) == "Writing" and d({"phase": "Film: beat 2/6 clips", "kind": "film"}) == "Beat 2/6 clips" and d({}) == "Starting"
+
+
+def test_the_log_shows_only_real_errors_in_red():
+    ev = [["error", "image FAILED after 1s: no card"], ["error", "image CANCELLED after 3s: cancelled by you"], ["warning", "disk almost full"], ["info", "image finished after 9s"]]
+    assert _act(json.dumps(ev) + ".map(([level,msg])=>realError({level,msg}))") == [True, False, False, False]
+
+
+def test_a_writer_is_named_in_short():
+    names = ["writer: huihui_ai/qwen3.5-abliterated:27b-q8_0", "writer: gemma", "qwen-mzqv-v41-t8", None]
+    assert _act("(globalThis.OMTMake={short:m=>m?'['+m+']':''}," + json.dumps(names) + ".map(jobModel))") == ["qwen3.5-abliterated", "gemma", "[qwen-mzqv-v41-t8]", ""]
+
+
+def test_how_long_the_machine_is_on():
+    assert _act("[59,60,3599,3600,15120,90000,180000].map(upFor)") == ["less than a minute", "1 min", "59 min", "1 h", "4 h 12 min", "1 day 1 h", "2 days 2 h"]
+
+
+def test_text_you_can_read_everywhere():
+    """the rule of test_no_small_type for the sheets of the older parts, and for sizes written into the pages"""
+    small = []
+    for f in ("omt.css", "library.css", "extend.css", "castlock.css", "writers.css", "activity.css", "rewrite.css", "terms.css", "pages.css", "show.css"):
+        css = re.sub(r"/\*.*?\*/", "", read(f), flags=re.S)
+        small += [f + ": " + m.group(0) for m in re.finditer(r"font(?:-size)?:[^;}]*?(\d+(?:\.\d+)?)px", css) if float(m.group(1)) < 13]
+        small += [f + ": " + m.group(0) for m in re.finditer(r"font(?:-size)?:[^;}]*?(0?\.\d+)(?:r?em)", css) if float(m.group(1)) * 16 < 13]
+    for p in PAGES:
+        small += [p.name + ": " + m.group(0) for m in re.finditer(r"font-size:(\d+)px", p.read_text(encoding="utf-8")) if int(m.group(1)) < 13]
+    assert not small, small
+
+
+def test_a_failure_is_told_once():
+    """Make tells how pictures and clips ended; the pill tells the rest: a film (its steps belong to it), a tool of the Library."""
+    jobs = '[["image","a"],["video","b"],["extend","c"],["image","film-9.1"],["film","film-9"],["stir","d"]]'
+    assert _node(jobs + ".map(([kind,id])=>follows({kind,id}))") == [True, True, True, False, False, False]
+    line = next(l for l in read("activity.js").splitlines() if "const err=ended.find(" in l); assert "!(window.OMTMake&&OMTMake.follows(j))" in line
+
+
+def test_errors_are_shown_without_python_names():
+    if not shutil.which("node"): pytest.skip("needs node")
+    line = re.search(r"^ const plain=.*$", read("ui.js"), re.M); assert line
+    say = ["RuntimeError: writer: chat machine is asleep", "film: ValueError: the picture is gone", "torch.cuda.OutOfMemoryError: CUDA out of memory", "", None, "Error 503"]
+    r = subprocess.run(["node", "-e", line.group(0) + ";console.log(JSON.stringify(" + json.dumps(say) + ".map(plain)))"], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == ["Writer: chat machine is asleep", "Film: the picture is gone", "CUDA out of memory", "", "", "Error 503"]
+
+
+def test_a_library_link_opens_its_filter():
+    """More links to #/library/look and #/library/stacks: the second half of the address is a filter of the Library."""
+    keys = set(re.findall(r'\["(\w+)","[^"]+"\]', re.search(r"const FILTERS=(\[.*?\]\]);", read("library.js")).group(1)))
+    links = set(re.findall(r"#/library/(\w+)", "".join(p.read_text(encoding="utf-8") for p in PAGES))); assert links and links <= keys, links - keys
+    body = read("library.js").split("render.library=async part=>{", 1)[1][:1200]; assert "FILTERS.some(([k])=>k===part)" in body and "LB.filter=part" in body
+
+
+def test_writers_say_where_they_are_used_today():
+    """The list of writer prompts names the pages as they are now, and so do the notes under the switches."""
+    from backend import rewrite_util as ru
+    text = {"rewrite." + k: w[1] for k, w in ru.REWRITE_WRITERS.items()} | {"rewrite": ru._RW_NOTES}
+    for f in (FRONT.parent / "backend").glob("*.py"):
+        text |= {k: where for k, where in re.findall(r'_wp\.register\(\s*"([\w.]+)",\s*"[^"]*",\s*"([^"]*)"', f.read_text(encoding="utf-8"))}
+    assert {"describe", "lab.seed", "film.split"} <= set(text)
+    text |= {k: n for k, n in _find("return switches().map(s=>[s.key,s.name+' '+s.note])")}
+    old = {k: t for k, t in text.items() if re.search(r"\btabs?\b|Remix|Image to Video|Image page|Models & Settings|on this page|generation|Library makers|Running", t)}
+    assert not old, old
+
+
+def test_a_message_leaves_the_last_button_free():
+    """A message lies over the end of a page for seconds: the page gets room to scroll what is under it, and the big panel stays on top."""
+    css = re.sub(r"/\*.*?\*/", "", read("omt.css"), flags=re.S)
+    room = {k: int(v) for k, v in re.findall(r"(body:has\(#toast\.on\)[^{]*)\{padding-bottom:(\d+)px\}", css)}; assert room and min(room.values()) >= 76, room
+    assert any("data-page=film" in k and ".ft" in k and ".lab" in k for k in room), "Film and Prompt Lab need the room above their own bar, or the bar moves"
+    under = re.search(r"body:has\(\.show:not\(\[hidden\]\)\) #toast\{z-index:(\d+)\}", css); assert under
+    panel = [int(z) for z in re.findall(r"z-index:(\d+)", read("show.css")) if int(z) > 900]; assert panel and int(under.group(1)) < min(panel), panel
+
+
+def test_the_idea_of_a_film_is_kept_while_it_is_typed():
+    """A phone may close the page before the box is left, and the cast lock reads the kept idea to see that it is out of date."""
+    line = next((l for l in read("app.js").splitlines() if '"#fm_idea"' in l and '"input"' in l), ""); assert '"#fm_style"' in line and "persist()" in line
+
+
+def test_lab_words_open_with_the_keyboard():
+    tile = read("app.js").split(" function tile(x)", 1)[1][:3000]; assert re.search(r'<button type="button" class="w"[^>]*aria-expanded="false"', tile) and 'setAttribute("aria-expanded"' in tile
+
+
+def test_captions_go_on_with_the_arrow_keys():
+    one = read("app.js").split(" function openOne(file)", 1)[1][:5200]; assert 'ArrowLeft:"-1"' in one and 'ArrowRight:"1"' in one
+
+
+def test_no_message_names_a_page_that_is_gone():
+    """The big panel's own words are pinned by its test; what it shows says "Activity". The button that sets a first PIN opens the PIN page."""
+    line = next(l for l in read("show.js").splitlines() if 'const note=Q(".sh-note")' in l); assert '.replace("the Running tab","Activity")' in line
+    left = [p.name + ": " + m.group(0) for p in PAGES if p.name != "show.js" for m in re.finditer(r"[^`'\"\n]{0,30}\b(?:Running|Box|Image|Image→Video) (?:tab|page)\b", _shown(p))]; assert not left, left
+    assert 'location.hash="#/settings/pin"' in read("final.js")

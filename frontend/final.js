@@ -10,7 +10,7 @@
  let ids=0;
  function drawLock(body){if(body.querySelector(".fp-pin"))return;   // a PIN being typed stays
   if(OMTPriv.ready&&!OMTPriv.hasPin){body.innerHTML=`<div class="hint">Prompts are hidden on this box and no PIN is set yet.</div><button type="button" class="ghost fp-setpin">Set a PIN to see the full prompt</button>`;
-   body.querySelector(".fp-setpin").onclick=()=>{location.hash="#/settings";let n=0;const iv=setInterval(()=>{const c=document.getElementById("tb_card");
+   body.querySelector(".fp-setpin").onclick=()=>{location.hash="#/settings/pin";let n=0;const iv=setInterval(()=>{const c=document.getElementById("tb_card");
     if(c&&c.offsetParent){clearInterval(iv);c.scrollIntoView({block:"start"});c.querySelector("#tb_new").focus({preventScroll:true});}else if(++n>40)clearInterval(iv);},100);};return;}
   body.innerHTML=`<div class="hint">The full prompt is hidden on this device.</div><button type="button" class="ghost fp-unlock">Unlock to see the full prompt</button>`;
   body.querySelector(".fp-unlock").onclick=()=>{const id="fp_pin"+(++ids);

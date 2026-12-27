@@ -70,17 +70,19 @@ a{color:var(--ink)}
 .live img{border:0;border-radius:4px}
 
 /* ---------- parts the new pages share ---------- */
-:where(#tabs,#toast,.finder,.cap,.deck,.wallbar,.wall,.rv,dialog.sheet) button{min-height:44px;margin:0;padding:0;border-radius:0;background:none;color:inherit;font:inherit}
+:where(#tabs,#toast,.finder,.cap,.deck,.wallbar,.wall,.rv,dialog.sheet,#view-film,#view-running,#view-more,#view-optimize,#view-captions) button{min-height:44px;margin:0;padding:0;border-radius:0;background:none;color:inherit;font:inherit}
 .sub{font-size:15px;color:var(--mut);margin:0}
 .txt{min-width:44px;padding:0 6px;font:600 16px/1 var(--cond)}
 .chips{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:2px 0 8px}
 .chips::-webkit-scrollbar{display:none}
 .chips.wrap{flex-wrap:wrap}
-.chips button{flex:none;display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 14px;border-radius:22px;font:600 16px/1 var(--cond);color:var(--mut)}
+.chips button{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;height:44px;padding:0 14px;border-radius:22px;font:600 16px/1 var(--cond);color:var(--mut)}
 .chips button .ic{width:19px;height:19px}
 .chips button[aria-pressed=true]{background:var(--ink);color:#000}
 .chip{display:inline-flex;align-items:center;gap:7px;height:44px;padding:0 15px;border-radius:22px;background:var(--low2);font:600 16px/1 var(--cond);white-space:nowrap}
 .chip .ic{width:19px;height:19px}
+/* a button may draw itself again while it is pressed (a field that loses the focus tells the page): the press stays with the button */
+:where(.shutter,.chip,.big,.txt,.gb,.cells button)>*{pointer-events:none}
 .big{height:54px;padding:0 26px;border-radius:27px;background:var(--gold);color:#000;font:600 18px/1 var(--cond)}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .none{padding:48px 20px;color:var(--mut);text-align:center;max-width:36ch;margin:auto}
@@ -114,8 +116,8 @@ a{color:var(--ink)}
 .rw-wrap .rw-pop .rw-pc{justify-self:start;margin-top:4px;border:0;padding:0;color:var(--mut)}
 details.tp,.fp{margin:8px 0 0;padding:0;border:0;border-top:1px solid var(--hair);border-radius:0;background:none}
 details.tp summary,.fp summary{min-height:48px;font:600 16px/1.2 var(--cond);color:var(--ink)}
-.tp summary::after,.fp summary::after,.fold summary::after{content:"";width:9px;height:9px;margin:0 4px 0 auto;border:solid var(--mut);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);flex:none}
-.tp[open] summary::after,.fp[open] summary::after,.fold[open] summary::after{transform:translateY(2px) rotate(-135deg)}
+.tp summary::after,.fp summary::after,.fold summary::after,.did summary::after{content:"";width:9px;height:9px;margin:0 4px 0 auto;border:solid var(--mut);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);flex:none}
+.tp[open] summary::after,.fp[open] summary::after,.fold[open] summary::after,.did details[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
 .tp-n,.fp-n{font:400 15px/1.2 Barlow,system-ui,sans-serif;color:var(--mut);opacity:1}
 .tp-hint,.fp .hint{font-size:15px;color:var(--mut);margin:0 0 8px}
 .tp-row{gap:6px;margin:10px 0}.tp-k{width:100%;font-size:15px;color:var(--mut)}
@@ -178,8 +180,8 @@ details.tp summary,.fp summary{min-height:48px;font:600 16px/1.2 var(--cond);col
 .say span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3}
 .say.empty{color:var(--mut)}
 .cells{display:grid;grid-template-columns:1.75fr 1fr 1.08fr;margin:6px 0 2px}
-.deck .cells button{display:grid;align-content:center;gap:2px;min-width:0;min-height:54px;padding:4px 6px 4px 12px;text-align:left;border-left:1px solid var(--line)}
-.deck .cells button:first-child{border-left:0;padding-left:14px}
+.cells button{display:grid;align-content:center;gap:2px;min-width:0;min-height:54px;padding:4px 6px 4px 12px;text-align:left;border-left:1px solid var(--line)}
+.cells button:first-child{border-left:0;padding-left:14px}
 .cells small{font-size:14px;line-height:1.1;color:var(--mut)}
 .cells b{font:600 18px/1.3 var(--cond);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .busy{margin:2px 0 4px;font-size:15px;line-height:1.3;color:var(--mut);text-align:center}.busy:empty{display:none}.busy.bad{color:var(--bad)}
@@ -218,7 +220,7 @@ dialog.sheet{width:100%;max-width:none;max-height:88dvh;margin:auto 0 0;border:0
 dialog.sheet::backdrop{background:rgba(0,0,0,.66)}
 dialog.sheet.tall{height:88dvh}
 .sh{display:flex;flex-direction:column;max-height:88dvh;height:100%;padding-bottom:var(--under)}
-.sh>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px 4px 18px}
+.sh>header{border:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px 4px 18px}
 .sh>header h2{margin:0;font-size:20px}
 .bd{overflow-y:auto;padding:4px 18px 24px;overscroll-behavior:contain}
 .bd>.chips{margin:0 -18px;padding-left:10px;padding-right:10px}.bd>.pk-w{margin:0 -18px}
@@ -257,7 +259,11 @@ dialog.sheet.tall{height:88dvh}
  dialog.inl.fine:not([open])>.sh>.bd{order:6;padding:0;overflow:visible}
 }
 @media (max-width:999px){[data-page=make] #toast{top:calc(8px + env(safe-area-inset-top,0px));bottom:auto;transform:translate(-50%,-20px)}[data-page=make] #toast.on{transform:translate(-50%,0)}}
-/* Make shows the render itself: the thin line and the pill of the activity bar would say it twice */
-[data-page=make] #act-line,[data-page=make] #act-pill:not(.off){display:none}
+:is([data-page=film],[data-page=optimize]) #toast{bottom:calc(var(--tabs) + var(--under) + 92px)}   /* clear of Film's gold button */
+[data-page=film]:has(.fbar #fm_batch:not(:empty)) #toast{bottom:calc(var(--tabs) + var(--under) + 124px)}
+body:has(.show:not([hidden])) #toast{z-index:980}   /* behind the big panel, which says what happens itself */
+/* room to scroll what a message would cover at the end of a page */
+body:has(#toast.on):is([data-page=film],[data-page=optimize]) :is(.ft,.lab){padding-bottom:84px}
+body:has(#toast.on):not([data-page=film],[data-page=optimize],[data-page=make]) .page.on{padding-bottom:100px}
 
 @media (prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

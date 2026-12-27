@@ -307,18 +307,18 @@ def build_prompt(goal, text, safety, model_label=None, guidance=None, keep_prefi
 
 # ---- writer prompts: every goal is an editable writer; GOALS above stay the built-in defaults ("Pro Concise") ----
 REWRITE_WRITERS = {   # goal: (label, where it is used, sample for Try it)
-    "image": ("Image prompt", "Image tab prompt box; Film beat still prompts", "dude on a rooftop at night neon vibes epic"),
-    "edit": ("Edit instruction", "Remix 'what to change'; Library Fester", "make him wear a black leather jacket and put him in a bar, keep his face"),
-    "motion": ("Motion prompt", "Image to Video prompt box; Film beat motion boxes", "he turns toward the window and smiles, camera moves in"),
-    "negative": ("Negative prompt", "Image tab negative box; Prompt Lab avoid box", "don't make it blurry and no bad hands or text"),
-    "camera": ("Camera move (QMA)", "Remix camera-move box", "show him from behind and a bit above, far away"),
-    "story": ("Film idea", "Film idea box; Library Fable idea", "guy returns home after a long time"),
-    "style": ("Style notes", "Film style box; Prompt Lab style box", "make it look like an old movie, cool, artsy"),
-    "idea": ("Prompt Lab idea", "Prompt Lab describe box", "a man reading on a sunny balcony"),
-    "prefix": ("Auto-prefix", "Models & Settings auto-prefix box", "soft natural light, film look"),
-    "nudge": ("One small change", "Library Recursify change box", "warmer light"),
+    "image": ("Image prompt", "Make, Picture: your words. Film, a beat: the still", "dude on a rooftop at night neon vibes epic"),
+    "edit": ("Edit instruction", "Make, Edit: what should change. Library: Fester", "make him wear a black leather jacket and put him in a bar, keep his face"),
+    "motion": ("Motion prompt", "Make, Clip: your words. Film, a beat: what moves", "he turns toward the window and smiles, camera moves in"),
+    "negative": ("Negative prompt", "Make, Fine tune: leave out. Prompt Lab: what to avoid", "don't make it blurry and no bad hands or text"),
+    "camera": ("Camera move (QMA)", "Make, Edit: your own camera move", "show him from behind and a bit above, far away"),
+    "story": ("Film idea", "Film: the idea. Library: the idea for Fable", "guy returns home after a long time"),
+    "style": ("Style notes", "Film: style notes. Prompt Lab: the style", "make it look like an old movie, cool, artsy"),
+    "idea": ("Prompt Lab idea", "Prompt Lab: what you want", "a man reading on a sunny balcony"),
+    "prefix": ("Auto-prefix", "Prompt helpers: the auto-prefix", "soft natural light, film look"),
+    "nudge": ("One small change", "Library, Recursify: what to change", "warmer light"),
 }
-_RW_NOTES = ("After this prompt the server adds only what the switches on this page allow (model notes, keep-the-subject rule, mzqv rule, "
+_RW_NOTES = ("After this prompt the server adds only what the switches allow (model notes, keep-the-subject rule, mzqv rule, "
              "word limit, reference labels, safety line), plus the reply format (plain text, or JSON for several versions).")
 for _g, (_label, _where, _sample) in REWRITE_WRITERS.items():
     _wp.register("rewrite." + _g, _label, _where, GOALS[_g], notes=_RW_NOTES, area="Rewrite", sample=_sample,

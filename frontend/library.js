@@ -6,7 +6,7 @@ const RM=matchMedia("(prefers-reduced-motion: reduce)");
 const SNAP=250,EASE="cubic-bezier(.22,1,.36,1)",GAP=24;   // swipe snap: 250 ms, soft curve, no overshoot
 const fileOf=src=>{const s=String(src||""),k=s.indexOf("/out/");if(k<0)return null;const f=s.slice(k+5).split(/[?#]/)[0];
  try{return decodeURIComponent(f);}catch(e){return f;}};
-const curRoute=()=>location.hash.replace(/^#\/?/,"")||"image";
+const curRoute=()=>location.hash.replace(/^#\/?/,"").split("/")[0]||"image";
 // hidden prompts (Task 8): the names of the stacks an item is in (Library search matches file, model and stack names)
 const stackNames=it=>it&&it.file?(state.stacks||[]).filter(s=>!s.locked_out&&(s.items||[]).includes(it.file)).map(s=>s.name||""):[];
 // what the quick check (backend/clipcheck.py) finds in a clip, in words. OMTFault(["cut",2.08]) -> "Jumps to another scene at 2.1 s"
@@ -325,17 +325,17 @@ window.vwCurrent=()=>V.el?V.list[V.i]:null;   // for the later tasks' actions (T
 // results, Prompt Lab tiles, film stills/clips, Running previews: media marked [data-vw]; a list is every [data-vw] in the group
 function openFrom(el){const grp=el.closest("[data-vw-group]")||el.closest(".grid")||el.parentElement;
  const els=$$("[data-vw]",grp);
- openViewer(els.map(m=>({src:m.getAttribute("src")||m.currentSrc,kind:m.tagName==="VIDEO"?"video":"image",
+ openViewer(els.map(m=>({src:m.dataset.full||m.getAttribute("src")||m.currentSrc,kind:m.tagName==="VIDEO"?"video":"image",
   prompt:m.dataset.prompt||m.closest("[data-prompt]")?.dataset.prompt||""})),Math.max(0,els.indexOf(el)),{from:el});}
 document.addEventListener("click",e=>{if(e.defaultPrevented||e.target.closest("#vw"))return;
  const x=e.target.closest(".vw-x");
  if(x){const m=x.parentElement.querySelector("[data-vw]");if(m){e.preventDefault();openFrom(m);}return;}
  const im=e.target.closest("img[data-vw]");if(im)openFrom(im);});
 
-// pickers: a tap still selects; the ⤢ corner icon or a 500 ms long-press opens the viewer
+// pickers: a tap still selects; the corner button or a 500 ms long-press opens the viewer
 function wrapPick(img){const p=img.parentElement;if(!p||p.classList.contains("pk"))return;
  const w=document.createElement("span");w.className="pk";img.before(w);w.append(img);
- const b=document.createElement("button");b.type="button";b.className="pk-x";b.setAttribute("aria-label","Open in viewer");b.textContent="⤢";w.append(b);}
+ const b=document.createElement("button");b.type="button";b.className="pk-x";b.setAttribute("aria-label","Open in viewer");b.innerHTML=UI.ic("extend");w.append(b);}
 function openPick(img){const box=img.closest(".pk")?.parentElement||img.parentElement,ims=$$("img.thumb",box);
  openViewer(ims.map(t=>{const id=t.dataset.id??t.dataset.tid??t.dataset.rid??t.dataset.cid;
   const it=id!=null&&state.library.find(x=>String(x.id)===String(id));return it?{...it}:{src:t.src,kind:"image"};}),ims.indexOf(img),{from:img});}
@@ -384,7 +384,7 @@ const near=()=>{const s=lbq(".lb-more");return !!s&&s.getBoundingClientRect().to
 const early=()=>state.library.filter(i=>i.server&&FITS[LB.filter](i)).slice(0,60).map(i=>({...i,src:i.b64,t:i.ts/1000}));
 function merged(){if(!LB.off&&LB.loading)return early();const l=LB.items,last=l.length?l[l.length-1].ts:Infinity;
  return l.concat(LB.local.filter(x=>FITS[LB.filter](x)&&(LB.done||x.ts>=last))).sort((a,b)=>b.ts-a.ts);}
-const NOTHING={all:"Nothing here yet. What you make lands here, and Upload adds pictures of your own.",image:"No pictures yet.",video:"No clips yet.",look:"Every clip with a fault has been marked.",good:"What you mark good lands here.",bad:"What you mark bad lands here."};
+const NOTHING={all:"Nothing here yet. What you make lands here, and Upload adds pictures of your own.",image:"No pictures yet.",video:"No clips yet.",look:"Nothing needs a look.",good:"What you mark good lands here.",bad:"What you mark bad lands here."};
 function foot(){const c=lbq(".lb-count");if(!c)return;const st=ST.open;   // one line under the wall
  c.innerHTML=LB.filter==="stacks"?"":LB.err?`<span>Can't reach the server.</span><button type="button" class="chip" data-lb="again">Try again</button>`:LB.loading?"Loading…":LB.done&&LB.view.length>9&&!LB.q&&!st?plural(LB.view.length,LB.filter==="video"?"clip":LB.filter==="image"?"picture":"item"):"";}
 function paintLook(){const b=lbq('.lb-f[data-f="look"]'),n=state.counts?state.counts.look||0:0;if(b){b.textContent="Needs a look"+(n?" "+n:"");b.classList.toggle("hot",n>0);}}
@@ -651,12 +651,12 @@ function openMake(act,items,opts={}){closeMake();if(V.el)closeViewer();
   try{r=await post("/api/lib/"+(MK_API[act]||act),{...base,...b,job});}catch(e){lost=e instanceof TypeError;r={ok:false,error:lost?"lost connection. The job may still be running: see Activity":"the server answered with an error"};}
   if(mini&&!lost)safeShow(()=>OMTShow.settle(job,r));
   stop();MK.busy=false;MK.job=null;if(!MK.el)return;go.disabled=false;
-  if(!r.ok&&!(r.files&&r.files.length)){err.textContent=(r.cancelled?"Cancelled.":"Failed: "+String(r.error||"unknown error").replace(/^[A-Za-z]*Error: /,""));inView(err);return;}
+  if(!r.ok&&!(r.files&&r.files.length)){err.textContent=(r.cancelled?"Cancelled.":"Failed: "+(UI.plain(r.error)||"unknown error"));inView(err);return;}
   const again=spec.done(r);if(again==="again")return;inView(out.lastElementChild);
   err.textContent=[r.cancelled?`Cancelled: ${r.files.length} finished before that.`:"",!r.ok&&!r.cancelled?`Failed: ${r.error||"unknown error"}. The ${r.files.length} that finished were kept.`:"",r.note?r.note+".":"",r.stack_note?r.stack_note+".":""].filter(Boolean).join(" ");
   if(r.files&&r.files.length){try{await refreshLib();}catch(_){}try{await stacksFetch();}catch(_){}if(lbq(".lb-grid"))reloadLib();}};
  back.addEventListener("click",async e=>{if(e.target===back&&!MK.busy)return closeMake();const b=e.target.closest("[data-mk]");if(!b)return;
-  if(b.dataset.mk==="close"){if(MK.busy&&!confirm("Close this sheet? The job keeps running (see Activity)."))return;MK.busy=false;return closeMake();}
+  if(b.dataset.mk==="close"){if(MK.busy&&!await UI.ask({title:"Close this?",text:"The job keeps running. You can follow it in Activity.",yes:"Close it",no:"Stay"}))return;MK.busy=false;return closeMake();}
   if(b.dataset.mk==="go")return run();
   if(b.dataset.mk==="cancel"&&MK.job){b.disabled=true;b.textContent="Cancelling…";try{const r=await post(`/api/jobs/${encodeURIComponent(MK.job)}/cancel`,{});if(!r.ok){b.textContent=r.error||"Could not cancel";}}catch(_){b.textContent="Could not cancel";}}});
  MK.key=e=>{if(e.key!=="Escape"||V.el||!MK.el)return;if(document.querySelector(".adj-back"))return;e.preventDefault();e.stopImmediatePropagation();if(!MK.busy)closeMake();};
@@ -717,8 +717,8 @@ async function doJoin(sel){const vids=sel[0].kind==="video",n=sel.length;
 
 // ---- Delete: one confirm with the count; locked-stack items are refused by the server, skipped and listed ----
 async function doDelete(sel){const n=sel.length,onScr=new Set(LB.view.map(x=>x.id)),off=sel.filter(x=>!onScr.has(x.id)).length;
- if(!confirm(`Move ${n} item${n>1?"s":""} to the server trash (out/trash)? ${n>1?"They disappear":"It disappears"} from every device. Items in a locked stack are skipped.`
-  +(off?` ${off} of the ${n} picked ${off>1?"are":"is"} not on this screen (picked in the viewer).`:"")))return;
+ if(!await UI.ask({title:`Move ${plural(n,"item")} to the trash?`,yes:n>1?"Move them":"Move it",text:`${n>1?"They disappear":"It disappears"} from every device. The files stay on the box, in out/trash. Items in a locked stack are skipped.`
+  +(off?` ${off} of the ${n} ${off>1?"are":"is"} not on this screen (picked in the viewer).`:"")}))return;
  const res=await busy(`Deleting ${n}…`,async()=>{const out={done:[],locked:[],fail:[]};
   for(const it of sel){
    try{if(isSrv(it)){const r=await post("/api/library/delete",{file:it.file});
@@ -912,7 +912,7 @@ async function hideStack(st){
  const now=state.stacks.find(s=>s.id===st.id);   // say "Hidden" only when the server really shows it locked out
  stMsg(now&&now.locked_out?"Hidden. Tap its Hidden card and enter the PIN to open it."+(others?" Other unlocked hidden stacks were locked too.":""):"Hidden, but could not lock. Use Lock again.");}
 async function dropStack(st){if(st.locked)return stMsg("Unlock it first. A locked stack can't be dropped.");const n=fileCount(st),nn=countOf(st)-n;
- if(!confirm(`Drop the stack "${st.name}" and move its ${n} item${n===1?"":"s"} to the server trash (out/trash)? They disappear from every device. Items that are also in another locked or hidden stack are kept.`+(nn?` Its ${nn} note${nn===1?" is":"s are"} deleted too.`:"")))return;
+ if(!await UI.ask({title:`Drop "${st.name}"?`,yes:"Drop it",text:(n?`Its ${plural(n,"item")} ${n===1?"goes":"go"} to the trash on the box (out/trash) and ${n===1?"disappears":"disappear"} from every device. Items that are also in another locked or hidden stack are kept.`:"There is nothing in it.")+(nn?` Its ${plural(nn,"note")} ${nn===1?"is":"are"} deleted too.`:"")}))return;
  const r=await stCall("/drop",{});if(!r.ok)return stMsg("Not dropped: "+(r.error||"refused"));
  ST.open=null;ST.pick=false;ST.items=[];resetTags();
  await stacksFetch();await refreshLib();reloadLib();stMsg(`Dropped "${st.name}". ${(r.trashed||[]).length} item${(r.trashed||[]).length===1?"":"s"} moved to the trash.`);}
@@ -1088,7 +1088,7 @@ async function stackAct(a){const st=curStack();
  if(a==="new")return newStack();if(a==="lockall")return lockAgain();
  if(!st)return;
  if(a==="menu")return stackMenu(st);
- if(a==="rename"){const n=prompt("Rename the stack",st.name);if(n==null)return;const nm=n.trim();if(!nm)return stMsg("A stack needs a name.");
+ if(a==="rename"){const nm=await UI.askText({title:"Rename the stack",label:"Name",value:st.name,yes:"Rename"});if(!nm)return;
   const r=await stCall("",{name:nm});if(!r.ok)return stMsg("Not renamed: "+(r.error||"refused"));applyStacks(state.stacks.map(s=>s.id===r.stack.id?r.stack:s));return stMsg("Renamed.");}
  if(a==="cover"){ST.pick=true;draw();return;}
  if(a==="pickdone"){ST.pick=false;return draw();}
@@ -1163,9 +1163,9 @@ function undo(){if(!RV.i)return;const it=RV.list[--RV.i];it.mark=null;card();
  setMarks([it],null).then(()=>{document.dispatchEvent(new CustomEvent("omt:marked",{detail:{files:[it.file],mark:null}}));refreshLib();});}
 
 const seekWord=()=>(OMTPriv.unlocked||!OMTPriv.hiding)?"Search your library":"Search models, stacks";
-render.library=async()=>{const v=$("#view-library"),gen=++LB.gen;
+render.library=async part=>{const v=$("#view-library"),gen=++LB.gen;
  Object.assign(LB,{items:[],ids:new Set(),local:[],off:0,total:null,done:false,loading:false,err:"",tiles:new Map(),view:[]});
- const pend=ST.pending;ST.pending=null;ST.open=null;ST.pick=false;ST.items=[];if(pend)LB.filter="stacks";else if(tagged.size)LB.filter="all";   // arriving with something picked in the viewer: show the wall
+ const pend=ST.pending;ST.pending=null;ST.open=null;ST.pick=false;ST.items=[];if(pend)LB.filter="stacks";else if(FILTERS.some(([k])=>k===part))LB.filter=part;else if(tagged.size)LB.filter="all";   // arriving with something picked in the viewer: show the wall
  v.innerHTML=`<header class="top lb-top"><h1 class="sr">Library</h1><label class="find">${ic("search")}<input class="lb-search" type="search" placeholder="${seekWord()}" aria-label="${seekWord()}" value="${esc(LB.q)}" enterkeyhint="search"></label>
    <label class="upl rnd" title="Upload pictures">${ic("up")}<span class="sr">Upload pictures</span><input type="file" accept="image/*" multiple></label><button type="button" class="txt lb-tagit" data-act="tagit" aria-pressed="false">Select</button></header>
   <div class="chips lb-filters" role="group" aria-label="Show">${FILTERS.map(([k,t])=>`<button type="button" class="lb-f" data-f="${k}" aria-pressed="${LB.filter===k}">${t}</button>`).join("")}</div>
@@ -1176,6 +1176,7 @@ render.library=async()=>{const v=$("#view-library"),gen=++LB.gen;
   LB.filter=b.dataset.f;$$(".lb-f",v).forEach(x=>x.setAttribute("aria-pressed",String(x===b)));b.scrollIntoView({block:"nearest",inline:"center",behavior:RM.matches?"auto":"smooth"});
   if(LB.filter==="stacks"){resetTags();stacksFetch();return draw();}
   fresh0();LB.view=[];applyTagUI();pruneTags();more();});
+ const at=$('.lb-f[aria-pressed="true"]',v),row=at.parentElement;row.scrollLeft=at.offsetLeft+at.offsetWidth/2-row.clientWidth/2;   // a link can open a filter that is out of sight
  let qt;$(".lb-search",v).oninput=e=>{clearTimeout(qt);qt=setTimeout(()=>{LB.q=e.target.value;draw();pruneTags();if(!LB.done&&near())more();},150);};
  $(".lb-tagit",v).onclick=()=>setTag(!TG.on);
  const up=$(".upl input",v);up.onchange=async()=>{const n=up.files.length;if(!n)return;UI.toast(`Uploading ${plural(n,"picture")}…`,{ms:60000});const ids=await uploadFiles([...up.files]);up.value="";
