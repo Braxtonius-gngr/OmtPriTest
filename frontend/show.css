@@ -214,7 +214,7 @@
 @media (min-width:601px){
  .show.sh-film .sh-bp.wide .sh-list{flex:0 1 auto;min-height:0}
  .show.sh-film .sh-bp.wide .sh-list .sh-brow{min-height:18px}
- .show.sh-film .sh-bp.wide .sh-list.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);flex:1 1 0;column-gap:8px;row-gap:6px}
+ .show.sh-film .sh-bp.wide .sh-list.grid{display:grid;margin:0;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);flex:1 1 0;column-gap:8px;row-gap:6px}
  .show.sh-film .sh-bp.wide .sh-list.grid .sh-brow{grid-template-columns:60px minmax(0,1fr);gap:8px;height:100%;max-height:56px;min-height:0;align-self:center}
  .show.sh-film .sh-bp.wide .sh-list.grid .sh-th{width:60px;height:100%}
  .show.sh-film .sh-bp.wide .sh-list.grid .sh-inf b{font-size:13px}
@@ -297,10 +297,19 @@
  .show.sh-film .sh-bp.open .sh-th{width:100px;height:56px}
  .show.sh-film .sh-bp.open .sh-inf{display:block;opacity:1}
 }
-/* a short PC window: smaller slots and beat rows still fit */
+/* a short window, such as a phone held sideways: smaller slots, and rows you can tap. The list scrolls (show.js keeps the chosen beat in
+   view); opened, it stands beside the details of the beat, so that both are in view, and part of the preview stays free */
 @media (max-height:560px) and (min-width:601px){
  .show.sh-film{gap:10px;padding:10px}
  .show.sh-film .sh-slot{min-height:48px}
+ .show.sh-film .sh-list,.show.sh-film .sh-bp.wide .sh-list,.show.sh-film .sh-bp.wide .sh-list.grid{display:flex;flex:1 1 0;gap:6px;margin:0;overflow:auto;overscroll-behavior:contain}
+ .show.sh-film .sh-brow,.show.sh-film .sh-bp.wide .sh-list .sh-brow,.show.sh-film .sh-bp.wide .sh-list.grid .sh-brow{flex:none;height:44px;min-height:44px;align-self:stretch}
+ .show.sh-film .sh-bp.wide .sh-in{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,5fr);grid-template-rows:auto minmax(0,1fr);gap:8px 14px;width:min(480px,62vw)}
+ .show.sh-film .sh-bp.wide .sh-hd{grid-column:1/-1}
+ .show.sh-film .sh-bp.wide .sh-list .sh-inf small{display:none}
+ .show.sh-film .sh-bp.wide .sh-det{width:auto;min-height:0;border-top:0;padding-top:0}
+ .show.sh-film .sh-bp.wide .sh-list .sh-brow,.show.sh-film .sh-bp.wide .sh-list.grid .sh-brow{grid-template-columns:72px minmax(0,1fr);gap:10px}
+ .show.sh-film .sh-bp.wide .sh-list .sh-th,.show.sh-film .sh-bp.wide .sh-list.grid .sh-th{width:72px;height:100%}
 }
 /* reduced motion: no scan sweep, no developing blur, no sliding panel; the static rim and the look stay */
 @media (prefers-reduced-motion:reduce){

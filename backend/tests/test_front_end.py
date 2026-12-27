@@ -311,6 +311,31 @@ def _film(code):
     return json.loads(r.stdout)
 
 
+# as much of a page as goOn() asks for: elements with classes and data-*, in a tree
+DOM = """class E{constructor(cls,data){this.cls=cls.split(' ');this.dataset=data||{};this.kids=[];this.up=null;this.id='';this.disabled=false;this.classList={contains:c=>this.cls.includes(c)};}
+add(...l){l.forEach(e=>{e.up=this;this.kids.push(e);});return this;}out(){if(this.up){this.up.kids=this.up.kids.filter(e=>e!==this);this.up=null;}}
+get nextElementSibling(){const k=this.up?this.up.kids:[];return k[k.indexOf(this)+1]||null;}
+replaceWith(n){n.out();const u=this.up;u.kids[u.kids.indexOf(this)]=n;n.up=u;this.up=null;}after(n){n.out();const k=this.up.kids;k.splice(k.indexOf(this)+1,0,n);n.up=this.up;}
+is(q){const m=/^(?:\\.(\\w+))?(?:\\[data-(\\w+)(?:="(.*?)")?\\])?$/.exec(q);return(!m[1]||this.cls.includes(m[1]))&&(!m[2]||m[2] in this.dataset&&(m[3]==null||this.dataset[m[2]]===m[3]));}
+querySelectorAll(q){return this.kids.flatMap(e=>[...(e.is(q)?[e]:[]),...e.querySelectorAll(q)]);}querySelector(q){return this.querySelectorAll(q)[0]||null;}}
+const page=(...keys)=>new E('').add(...keys.map((k,i)=>{const fb=new E('fb');fb.id='fm_busy'+i;return new E('shot',{b:k}).add(new E('screen').add(fb),...['img','vid','del'].map(act=>new E('chip',{act})));}));
+const line=(p,k)=>{const f=p.querySelector(`.shot[data-b="${k}"]`).querySelector('.fb'),n=f.nextElementSibling;return[f.id,f.textContent||'',n?n.cls[0]:''];},off=(p,k)=>p.querySelector(`.shot[data-b="${k}"]`).querySelectorAll('[data-act]').filter(b=>b.disabled).map(b=>b.dataset.act).join();
+"""
+
+
+def test_what_is_being_made_stays_when_the_beats_are_drawn_again():
+    """Another beat's still gets ready, a beat is added, the page is left and opened again: the beats are drawn anew. The one that goes on keeps its line, its picture and its Cancel."""
+    if not shutil.which("node"): pytest.skip("needs node")
+    js = read("app.js"); block = js[js.index("/* beats */"):js.index("/* end beats */")]
+    start = "let p=page('a','b');const l=p.querySelectorAll('.fb')[1];l.textContent='Step 3 of 8';l.after(new E('live'));GOING.set('b',{line:l,on:true});goOn(p);"
+    run = lambda s: _run(DOM + block + ";console.log(JSON.stringify((()=>{" + start + s + "})()))")
+    assert run("return[line(p,'b'),off(p,'b'),off(p,'a')]") == [["fm_busy1", "Step 3 of 8", "live"], "img,vid", ""]      # its own buttons wait, Remove does not
+    assert run("p=page('n','a','b');goOn(p);return[line(p,'b'),off(p,'b'),line(p,'a'),off(p,'a')]") == [["fm_busy2", "Step 3 of 8", "live"], "img,vid", ["fm_busy1", "", ""], ""]
+    assert run("goOn(page('a'));p=page('b','a');goOn(p);return line(p,'b')") == ["fm_busy0", "Step 3 of 8", "live"]      # removed, then brought back with Undo
+    assert run("l.nextElementSibling.out();l.textContent='no card';GOING.set('b',{line:l,on:false});p=page('a','b');goOn(p);return[line(p,'b'),off(p,'b')]") == [["fm_busy1", "no card", ""], ""]      # it failed: that stays too, and can be tried again
+    assert run("GOING.delete('b');p=page('a','b');goOn(p);return[line(p,'b'),off(p,'b')]") == [["fm_busy1", "", ""], ""]
+
+
 def test_each_beat_says_what_it_is():
     s = lambda x, it=None: _film(f"beatState({json.dumps(x)},{json.dumps(it)})")
     assert s({}) == ["none", "Not started"] and s({"image": "/out/a.png"}) == ["still", "Still ready"] and s({"image": "a", "video": "/out/a.mp4"}) == ["clip", "Clip ready"]
@@ -379,11 +404,32 @@ def test_captions_go_on_to_the_next_one_to_review():
     assert _block("captions", 'capNext([{file:"a",reviewed:true}],"a")') is None and _block("captions", 'capNext([{file:"a"}],"a")') is None
 
 
+def test_beats_can_be_tapped_on_a_phone_held_sideways():
+    """There the big panel is a hand high. Its list used to squeeze the rows to 18 px and cut off beats 7 and 8: now it scrolls, beside the details when it is open."""
+    css = re.sub(r"/\*.*?\*/", "", read("show.css"), flags=re.S); at = css.index("@media (max-height:560px) and (min-width:601px){"); short = css[at:css.index("\n}", at)]
+    rules, f = {}, ".show.sh-film "
+    for sel, v in re.findall(r"([^{}]+)\{([^{}]*)\}", short[short.index("{") + 1:]):
+        for k in sel.split(","): rules[k.strip()] = rules.get(k.strip(), "") + ";" + v
+    for sel in (".sh-list", ".sh-bp.wide .sh-list", ".sh-bp.wide .sh-list.grid"): assert "overflow:auto" in rules[f + sel] and "display:flex" in rules[f + sel], sel
+    for sel in (".sh-brow", ".sh-bp.wide .sh-list .sh-brow", ".sh-bp.wide .sh-list.grid .sh-brow"): assert int(re.search(r"min-height:(\d+)px", rules[f + sel]).group(1)) >= 44 and "flex:none" in rules[f + sel], sel
+    assert "grid-template-columns" in rules[f + ".sh-bp.wide .sh-in"]
+
+
+def test_the_chosen_beat_is_in_view():
+    """The list that scrolls follows the beat being made, and stays where it is while the chosen one can be seen (so it does not move under your finger)."""
+    js = read("show.js"); a = js.index("function keepSeen("); fn = js[a:js.index("\n", js.index("list.scrollTop", a))]
+    s = "const box=(t,h)=>({getBoundingClientRect:()=>({top:t,bottom:t+h})}),list=(at,h=200)=>({...box(100,h),clientHeight:h,scrollTop:at});const t=(l,r)=>{const ok=keepSeen(l,r);return[ok,l.scrollTop];};"
+    assert _run(fn + s + "console.log(JSON.stringify([t(list(0),box(150,44)),t(list(0),box(400,44)),t(list(300),box(20,44)),t(list(0,0),box(0,0)),t(list(10),undefined)]))") == [[True, 0], [True, 144], [True, 220], [False, 0], [False, 10]]
+    assert "keepSeen(list,list.children[V.sel])" in js
+
+
 # ---- Activity ----
+def _activity(): js = read("app.js"); return js[js.index("/* activity */"):js.index("/* end activity */")]
+
+
 def _act(code):
     if not shutil.which("node"): pytest.skip("needs node")
-    js = read("app.js"); block = js[js.index("/* activity */"):js.index("/* end activity */")]
-    r = subprocess.run(["node", "-e", block + ";console.log(JSON.stringify(" + code + "))"], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+    r = subprocess.run(["node", "-e", _activity() + ";console.log(JSON.stringify(" + code + "))"], capture_output=True, text=True); assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 
 
@@ -401,6 +447,20 @@ def test_what_a_job_is_doing_in_words():
     assert d({"phase": "queued: waiting for the GPU"}) == "Waiting for the card" and d({"phase": "queued: waiting for the film run ahead"}) == "Waiting for the film ahead of it"
     assert d({"phase": "loading"}) == "Loading the model" and d({"phase": "denoising", "step": 3, "total": 8}) == "Step 3 of 8" and d({"phase": "decoding"}) == "Finishing the picture"
     assert d({"phase": "writing (LLM)"}) == "Writing" and d({"phase": "Film: beat 2/6 clips", "kind": "film"}) == "Beat 2/6 clips" and d({}) == "Starting"
+
+
+def test_waiting_rows_can_be_told_apart():
+    """Which one goes next, and which one is which: its first words where they may be seen, else when it was handed in."""
+    q, words = "queued: waiting for the GPU", "globalThis.OMTPriv={unlocked:%s,hiding:true};globalThis.OMTMake={short:m=>m||'',words:it=>it.prompt.split(',')[0]};"
+    l = [{"id": "a", "kind": "image", "phase": "denoising", "prompt": "a tram"}, {"id": "b", "kind": "image", "phase": q, "prompt": "a tram in the rain, dusk", "model": "Turbo", "size": "832x1216", "started": 7},
+         {"id": "film-1", "kind": "film", "phase": "queued: waiting for the film run ahead", "prompt": "", "started": 8}, {"id": "c", "kind": "video", "phase": q, "prompt": "a tram in the rain, dusk", "model": "Wan", "frames": 81, "started": 9},
+         {"id": "d", "kind": "image", "phase": q, "prompt": "secret, words", "hidden": True, "started": 10}]
+    rows = lambda seen: _run(words % seen + _activity() + f";console.log(JSON.stringify([...waitRows({json.dumps(l)},t=>'14:0'+t)]))")
+    size = "832\u00a0×\u00a01216"
+    assert rows("true") == [["b", ["a tram in the rain", f"Next in line. Picture, Turbo, {size}"]], ["film-1", ["Film", "Waiting for the film ahead of it. Handed in 14:08"]],
+                            ["c", ["a tram in the rain", "2nd in line. Clip, Wan, 81 pictures"]], ["d", ["Picture", "3rd in line. In a hidden stack. Handed in 14:010"]]]
+    assert rows("false")[0] == ["b", ["Picture", f"Next in line. Turbo, {size}. Handed in 14:07"]] and "tram" not in json.dumps(rows("false"))
+    assert _act("[1,2,3,4,11,12,13,21,22,23,101,111].map(nth)") == ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st", "111th"]
 
 
 def test_the_log_shows_only_real_errors_in_red():
@@ -522,7 +582,7 @@ def test_a_beats_words_are_never_cut():
 
 
 def test_a_size_stays_on_one_line():
-    line = next(l for l in read("app.js").splitlines() if " const sizeOf=" in l); assert "\\u00a0\u00d7\\u00a0" in line or "\u00a0\u00d7\u00a0" in line
+    line = next(l for l in read("app.js").splitlines() if l.startswith("const jobSize=")); assert "\\u00a0\u00d7\\u00a0" in line or "\u00a0\u00d7\u00a0" in line
 
 
 # ---- what the page knows of the library ----

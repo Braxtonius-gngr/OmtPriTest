@@ -601,6 +601,12 @@ const movieLine=(shots,still,clip)=>{const n=shots.length,stills=shots.filter(x=
 const beatFrom=(it,secs)=>({seconds:it.kind==="video"&&it.s>0?Math.round(it.s*10)/10:secs,image:it.kind==="image"?it.src:null,video:it.kind==="video"?it.src:null});
 // Undo after a beat was removed: it goes back where it was, and what was added since stays
 const beatBack=(l,x,i)=>[...l.slice(0,i),x,...l.slice(i)];
+// what is being made here, by beat. The beats are drawn anew when another one gets ready, when one is added, and when you come back to Film: then
+// its line moves along, with the picture and Cancel behind it, and its buttons wait. on false: it failed, and the line says why until it is tried again
+const GOING=new Map();   // beat key -> {line, on}
+const goOn=root=>GOING.forEach((g,k)=>{const s=root.querySelector(`.shot[data-b="${k}"]`),to=s&&s.querySelector(".fb");if(!to)return;
+ if(to!==g.line){const box=g.line.nextElementSibling;g.line.id=to.id;to.replaceWith(g.line);if(box&&box.classList.contains("live"))g.line.after(box);}
+ if(g.on)s.querySelectorAll("[data-act]").forEach(b=>{if(b.dataset.act!=="del")b.disabled=true;});});
 /* end beats */
 let ROUTES=null;
 async function loadRoutes(){if(!ROUTES){try{ROUTES=await(await fetch("/api/routes")).json();}catch(e){ROUTES={routes:{},clip_max:{},frame_rule:{},has_sound:[]};}}return ROUTES;}
@@ -751,7 +757,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
   if(!shotsEl.__fmUndo){shotsEl.__fmUndo=true;   // ↶ Undo of a ✨ rewrite on a beat box: the beat follows the box (back to the earlier ref, or none)
    shotsEl.addEventListener("click",e=>{const u=e.target.closest(".rw-undo"),w=u&&u.closest(".rw-wrap"),el=w&&w.querySelector("textarea[data-f][data-k]");if(el)setTimeout(()=>fmMirrorRef(el),0);});}
   $$("[data-act]",shotsEl).forEach(b=>b.onclick=()=>runBeat(+b.dataset.i,b.dataset.act,b));
-  if(F.activeRunId)$$("[data-act]",shotsEl).forEach(b=>{b.disabled=true;b.title="Waiting for the film to finish";});
+  if(F.activeRunId)$$("[data-act]",shotsEl).forEach(b=>{b.disabled=true;b.title="Waiting for the film to finish";});goOn(shotsEl);
   $$(".fp-at",shotsEl).forEach(at=>{const X=()=>state.shots.find(z=>z._k===at.dataset.k)||{},scope=at.closest(".shot"),note="Change the words in the boxes above. With a cast lock, a whole-film run names that beat\u2019s own looks; every beat lists what was sent afterwards.";
    OMTFinal.attach(at,()=>{const x=X(),f=fmPf(x);return String(f.prompt||"").trim()||f.prompt_ref?{...f,cast:cast().length,model_id:selModel(iSel).id||null,prefix:pfxText()}:null;},{open:false,edit:false,scope,title:"Exact prompt: still",note});
    OMTFinal.attach(at,()=>{const x=X(),f=fmPf(x,true);return String(f.prompt||"").trim()||f.prompt_ref?{...f,what:"video",cast:cast().length,model_id:selModel(vSel).id||null}:null;},{open:false,edit:false,scope,title:"Exact prompt: clip",note});});
@@ -809,7 +815,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
     if(!r.ok){e.target.disabled=false;return say("Not started: "+(r.error||"the server refused it"),true);}
     state.shots.forEach((z,k)=>z.runKey=r.run.id+":"+k);   // finishRun removed the tags; the retried run writes to the same beats
     F.activeRunId=r.run.id;save();say("");attachRun(r.run.id,r.run);};}};
- const attachRun=(id,first)=>{clearTimeout(FM_RUN.t);const gen=++FM_RUN.gen,box=$("#fm_run");if(!box)return;
+ const attachRun=(id,first)=>{clearTimeout(FM_RUN.t);const gen=++FM_RUN.gen,box=$("#fm_run");if(!box)return;GOING.forEach((g,k)=>g.on||GOING.delete(k));   // the run says what goes wrong now
   box.innerHTML=`<div class="frun"><button type="button" class="shutter row" id="fm_run_pv"><span class="lens" id="fm_run_bar">${UI.small(0,0)}</span><span><strong id="fm_run_st">Starting</strong><small id="fm_run_left">Tap to watch, or close the page.</small></span></button><button type="button" class="txt" id="fm_run_cx">Cancel</button></div>`;drawShots();
   $("#fm_run_pv").onclick=()=>{if(window.OMTShow)OMTShow.open({mode:"film",runId:id});};   // reopen: straight to built, no build-up
   $("#fm_run_cx").onclick=async e=>{e.target.disabled=true;let r;
@@ -858,11 +864,13 @@ render.film=async part=>{await refreshLib();await loadRoutes();
   if(act==="fix"){const [id,n]=x.ran.split(":");return OMTShow.open({mode:"film",runId:id,beat:+n});}
   if(act==="del"){fmSyncRefs();const next=state.shots[i+1]||state.shots[i-1];state.shots.splice(i,1);F.at=next?next._k:null;save();titled();drawShots();
    UI.toast(`Beat ${i+1} removed.`,{action:"Undo",ms:9000,run:()=>{state.shots=beatBack(state.shots,x,i);F.at=x._k;save();titled();drawShots();}});return true;}
-  if(b)b.disabled=true;beatSay(i,"Starting");
+  GOING.set(x._k,{line:busy,on:true});goOn(shotsEl);beatSay(i,"Starting");
+  // a film run, a redraw or another visit to this page may have come in between: the page as it stands now is drawn
+  const over=()=>{const f=window.FILM_API;save();f.drawShots();return f;};
   try{if(act==="img"){if(!selModel(iSel).id)throw new Error("Pick a model for the stills first: Idea, Fine tune");
      fmSyncRefs();const sb={...stillBody(x),...stk()};if(!String(sb.prompt||"").trim()&&!sb.prompt_ref)throw new Error("Say what happens in this beat first");
      {const lp=await refLabel(fmPf(sb),sb.model_id,cast().length,"image");delete sb.prompt_ref;Object.assign(sb,lp);}
-     const r=await genImage(sb,busy,"Making the still",false);if(!r){if(b)b.disabled=false;return false;}x.sent=sb.prompt_ref?{}:{img:sb.prompt};
+     const r=await genImage(sb,busy,"Making the still",false);if(!r){GOING.delete(x._k);over();return false;}x.sent=sb.prompt_ref?{}:{img:sb.prompt};
      x.image=r.file?"/out/"+r.file:r.image;x.video=null;x.imageId=null;if(x.sent)delete x.sent.vid;  /* a server link: survives reloads, works on every device */}
    else if(act==="sfx"){fmSyncRefs();const r=await addSound(x.video,fmPf(x,true),busy,F.stack||null);x.video=r.video;
      await idbPut({kind:"video",b64:r.video,prompt:(x.motion||"")+" [+sound]"});}
@@ -870,8 +878,9 @@ render.film=async part=>{await refreshLib();await loadRoutes();
      fmSyncRefs();const vb={...clipBody(x,i),...stk()};
      if(vb.ref_images&&vb.ref_images.length){const lp=await refLabel(fmPf(vb),vb.model_id,vb.ref_images.length,"video");delete vb.prompt_ref;Object.assign(vb,lp);}
      const r=await genVideo(vb,busy,"Making the clip",false);x.video=r.video;x.sent={...(x.sent||{})};if(vb.prompt_ref)delete x.sent.vid;else x.sent.vid=vb.prompt;await idbPut({kind:"video",b64:r.video,prompt:x.motion,seed:r.seed});}
-   save();drawShots();fresh();return true;}
-  catch(e){beatSay(state.shots.indexOf(x),e.message,true);syncBtns();if(b)b.disabled=false;return false;}};
+   GOING.delete(x._k);over().fresh();return true;}
+  catch(e){const mine=e.message==="stopped";   // you cancelled it: said once, and not as a fault
+   if(mine)GOING.delete(x._k);else GOING.set(x._k,{line:busy,on:false});over();beatSay(state.shots.indexOf(x),mine?"Cancelled":e.message,!mine);return false;}};
  const runAll=async act=>{const list=state.shots.map((x,i)=>i).filter(i=>act==="img"?!state.shots[i].image:(state.shots[i].image&&!state.shots[i].video));let force=false;
   if(!list.length){const w=act==="img"?"still":"clip";
    if(!await UI.ask({title:`Every beat has a ${w}`,text:`Make all of them again? The ${w}s you have stay in the Library.`,yes:"Make them again",no:"Keep them"}))return;force=true;}
@@ -928,7 +937,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
  $("#fm_cast").onclick=e=>{const b=e.target.closest("[data-see],[data-out]");if(!b)return;if(b.dataset.out)return castSwap([lid(b.dataset.out)]);openViewer(cast(),+b.dataset.see,{from:b.querySelector("img")});};
  $("#fm_who").onclick=async()=>{const had=state.castIds.slice(),now=await UI.pick({title:"Who is in the film?",max:4,chosen:had});if(now)castSwap([...had.filter(x=>!now.some(y=>String(y)===String(x))),...now.filter(x=>!had.some(y=>String(y)===String(x)))]);};
  window.redrawCast=()=>drawCast(true);drawCast();
- window.FILM_API={startRun,drawShots,say,chainBody,followRun,showFrom,recheck,seen:()=>JSON.stringify(seen())!==shotsEl.__seen&&drawShots()};if(window.castLock)castLock.mount();   // Cast Lock card (frontend/castlock.js)
+ window.FILM_API={startRun,drawShots,fresh,say,chainBody,followRun,showFrom,recheck,seen:()=>JSON.stringify(seen())!==shotsEl.__seen&&drawShots()};if(window.castLock)castLock.mount();   // Cast Lock card (frontend/castlock.js)
  // hand-off from the Library's Arrange screen: sessionStorage "omt_send" = {to:"film", shots:[...], autoMovie:bool, title, arrKey}
  const askHandoff=n=>new Promise(res=>{let v=null;   // "replace" | "add" | null = change nothing
   const d=UI.sheet({title:`This film already has ${plural(n,"beat")}`,done:"Cancel",after:()=>res(v),body:UI.optRow({attr:'data-h="replace"',name:n===1?"Replace it":`Replace all ${n}`,note:"What they made stays in the Library"})+UI.optRow({attr:'data-h="add"',name:"Add the new ones after them"})});
@@ -1250,6 +1259,14 @@ const jobDoing=j=>{const p=String(j.phase||"");if(/^queued/.test(p))return/film 
 const upFor=s=>{const m=Math.floor(s/60),h=Math.floor(m/60),d=Math.floor(h/24);
  return!m?"less than a minute":!h?`${m} min`:!d?`${h} h${m%60?` ${m%60} min`:""}`:`${d} day${d>1?"s":""}${h%24?` ${h%24} h`:""}`;};
 const jobModel=m=>{const w=/^writer: (?:.*\/)?([^:]+)/.exec(String(m||""));return w?w[1]:OMTMake.short(m);};
+// under a job's name: which model, how large
+const jobSize=j=>[j.hidden?"In a hidden stack":jobModel(j.model),j.size?String(j.size).replace("x","\u00a0×\u00a0"):"",j.frames?`${j.frames} pictures`:""].filter(Boolean).join(", ");
+// its first words, where prompts may be seen
+const jobSaid=j=>(OMTPriv.unlocked||!OMTPriv.hiding)&&!j.hidden&&j.prompt?OMTMake.words({prompt:j.prompt,model:j.model}):"";
+const waitingJob=j=>/^queued/i.test(j.phase||""),nth=n=>n+(n%100>10&&n%100<14?"th":["th","st","nd","rd"][n%10]||"th");
+// the jobs in line, told apart: id -> [name, what stands under it]. First come, first served, so the list is the line. at: a time in words
+const waitRows=(l,at)=>{let n=0;return new Map(l.filter(waitingJob).map(j=>{const said=jobSaid(j),name=jobWords(j)[1],place=/film run/.test(j.phase)?jobDoing(j):++n===1?"Next in line":nth(n)+" in line",what=[said?name:"",jobSize(j)].filter(Boolean).join(", ");
+ return[j.id,[said||name,[place,what,said?"":`Handed in ${at(j.started)}`].filter(Boolean).join(". ")]];}));};
 const realError=e=>e.level==="error"&&!/ CANCELLED after /.test(String(e.msg));   // a cancel is written down as an error, but nothing went wrong
 /* end activity */
 const _so=window._sentOpen||(window._sentOpen=new Set());   // the open "What was sent" folds, by job
@@ -1270,15 +1287,15 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
   <div><h2>Finished</h2><div id="rn_recent"></div><h2>Log</h2><label class="sw"><span>Only errors and warnings</span><input type="checkbox" id="rn_err" checked></label><div id="rn_log"></div></div></div>`;
  const put=(e,h)=>{if(!e||e._h===h)return false;e._h=h;e.innerHTML=h;return true;},tm=t=>t?new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"";
  const long=x=>x<90?plural(Math.max(1,Math.round(x)),"second"):upFor(x),see=()=>OMTPriv.unlocked||!OMTPriv.hiding,small=f=>`/api/thumb/${encodeURIComponent(f)}`;
- const sizeOf=j=>[j.hidden?"In a hidden stack":jobModel(j.model),j.size?String(j.size).replace("x","\u00a0×\u00a0"):"",j.frames?`${j.frames} pictures`:""].filter(Boolean).join(", ");
  // ---- being made, and waiting ----
- const card=j=>waitingJob(j)?`<div class="now wait"><span class="w"><b></b><small></small></span><button type="button" class="txt" data-cancel="${esc(j.id)}">Remove</button></div>`
+ const card=j=>waitingJob(j)?`<div class="now wait"><span class="w"><b data-cut></b><small></small></span><button type="button" class="txt" data-cancel="${esc(j.id)}">Remove</button></div>`
   :`<div class="now"><button type="button" class="pic" data-open="${esc(j.id)}" aria-label="Watch it being made" disabled><span class="pv"></span><span class="g"></span></button><span class="w"><b></b><small></small><small class="do"></small></span>${QUIET.test(j.kind)?"":`<button type="button" class="txt" data-cancel="${esc(j.id)}">Cancel</button>`}<div class="more"></div></div>`;
  const drawNow=d=>{const steps=d.running.filter(j=>/^film-\w+\./.test(j.id)),l=d.running.filter(j=>!steps.includes(j)||!d.running.some(u=>j.id.startsWith(u.id+"."))).sort((a,b)=>waitingJob(a)-waitingJob(b)),box=$("#rn_now");
   const key=l.map(j=>j.id+waitingJob(j)).join();if(box._k!==key){box._k=key;box.innerHTML=l.map(card).join("")||`<div class="now idle"><p>Nothing is being made.</p><a class="chip" href="#/">Make something</a></div>`;}
-  l.forEach((j,i)=>{const c=box.children[i],[name]=jobWords(j),on=steps.find(x=>x.id.startsWith(j.id+".")&&!waitingJob(x))||j,film=j.kind==="film";put($(".w b",c),esc(waitingJob(j)?jobWords(j)[1]:name));
-   if(waitingJob(j))return put($(".w small",c),esc([jobDoing(j),j.hidden?"":jobModel(j.model)].filter(Boolean).join(". ")));
-   put($(".w small",c),esc(film?jobDoing(j):sizeOf(j)));put($(".do",c),esc(film&&on!==j?`${jobWords(on)[0]}: ${jobDoing(on).toLowerCase()}`:film?"":jobDoing(j)));
+  const wait=waitRows(l,tm);
+  l.forEach((j,i)=>{const c=box.children[i],[name]=jobWords(j),on=steps.find(x=>x.id.startsWith(j.id+".")&&!waitingJob(x))||j,film=j.kind==="film",w=wait.get(j.id);put($(".w b",c),esc(w?w[0]:name));
+   if(w)return put($(".w small",c),esc(w[1]));
+   put($(".w small",c),esc(film?jobDoing(j):jobSize(j)));put($(".do",c),esc(film&&on!==j?`${jobWords(on)[0]}: ${jobDoing(on).toLowerCase()}`:film?"":jobDoing(j)));
    const s=OMTMake.left(on),n=on.total||8;put($(".g",c),ring(Math.min(50,n),on.total?on.step||0:0,9)+(s!=null?`<b>${clock(s)}</b>`:""));if(on.preview)put($(".pv",c),`<img src="${esc(on.preview)}" alt="" data-vw>`);
    const b=$(".pic",c);b.disabled=!(film||on.preview);
    const quiet=d.now-(on.heartbeat||on.started),stuck=(on.phase==="denoising"&&quiet>180)||(on.phase==="loading"&&quiet>900)||(/ComfyUI/.test(on.phase||"")&&quiet>240)||(on.phase==="decoding"&&quiet>600);
@@ -1300,10 +1317,10 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
  const SOME=10,bad=j=>j.status!=="done",ENDED={error:"Failed",interrupted:"Cut off by a restart",cancelled:"Cancelled"};
  const drawDone=d=>{const l=d.recent,shown=ACT.all?l:l.slice(0,SOME),box=$("#rn_recent");
   const h=shown.map(j=>{const it=j.file&&state.library.find(i=>i.file===j.file),look=it&&(it.faults||[]).length&&!it.mark,name=jobWords(j)[1],took=j.finished?long(j.finished-(j.began||j.started)):"";
-    const words=(OMTPriv.unlocked||!OMTPriv.hiding)&&!j.hidden&&j.prompt?OMTMake.words({prompt:j.prompt,model:j.model}):"";
+    const words=jobSaid(j);
     return`<div class="did${bad(j)?" bad":""}">${j.file?`<button type="button" class="pic" data-file="${esc(j.file)}" aria-label="Open this ${esc(name.toLowerCase())}"><img src="${small(j.file)}" alt="" loading="lazy"></button>`:`<span class="pic">${ic(j.status==="error"?"flag":bad(j)?"x":"ok")}</span>`}
      <details data-fin="${esc(j.id)}"${ACT.open.has(j.id)?" open":""}><summary><span><b data-cut>${esc(words||name)}</b><small>${esc([ENDED[j.status]||"",words?name:"",j.hidden?"":jobModel(j.model)].filter(Boolean).join(", "))}</small></span>${look?`<i class="why">${ic("flag")}<span class="sr">Needs a look</span></i>`:""}</summary>
-      <p class="sub">${esc([`${UI.day(j.started*1000)}, ${tm(j.started)}`,took?`took ${took}`:"",sizeOf(j),j.seed!=null?`seed ${j.seed}${j.seed_asked!=null?` (you asked for ${j.seed_asked})`:""}`:""].filter(Boolean).join(". "))}</p>${j.error?`<p class="sub bad">${esc(UI.plain(j.error).slice(0,400))}</p>`:""}${sentHtml(j)}</details></div>`;}).join("")
+      <p class="sub">${esc([`${UI.day(j.started*1000)}, ${tm(j.started)}`,took?`took ${took}`:"",jobSize(j),j.seed!=null?`seed ${j.seed}${j.seed_asked!=null?` (you asked for ${j.seed_asked})`:""}`:""].filter(Boolean).join(". "))}</p>${j.error?`<p class="sub bad">${esc(UI.plain(j.error).slice(0,400))}</p>`:""}${sentHtml(j)}</details></div>`;}).join("")
    +(l.length>SOME?`<button type="button" class="chip" data-all>${ACT.all?"Show fewer":`Show all ${l.length}`}</button>`:"");
   if(put(box,h||`<p class="sub">Nothing yet.</p>`)){wireSent("#rn_recent");$$("details[data-fin]",box).forEach(e=>e.addEventListener("toggle",x=>{if(x.target===e)e.open?ACT.open.add(e.dataset.fin):ACT.open.delete(e.dataset.fin);}));}};
  $("#rn_recent").onclick=e=>{const f=e.target.closest("[data-file]");if(e.target.closest("[data-all]")){ACT.all=!ACT.all;if(window.omtJobs)drawDone(omtJobs);}
@@ -1320,7 +1337,7 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
  drawLog();if(window.omtJobs&&omtJobs.sys)draw(omtJobs);OMTMake.timed();if(window.omtJobsKick)omtJobsKick(0);
 };
 // the Activity tab: the ring turns with the job on the card, the badge counts what waits behind it
-const waitingJob=j=>/^queued/i.test(j.phase||""),QUIET=/^(direct|write|rewrite|evolve|order|describe|fable|meld-write)$/;   // QUIET: the AI writers, seconds long
+const QUIET=/^(direct|write|rewrite|evolve|order|describe|fable|meld-write)$/;   // QUIET: the AI writers, seconds long
 addEventListener("omt:jobs",e=>{const run=e.detail.running.filter(j=>!QUIET.test(j.kind));UI.tabs({job:run.find(j=>!waitingJob(j))||null,waiting:run.filter(waitingJob).length});});
 addEventListener("omt:jobs-error",()=>UI.tabs({job:null,waiting:0}));
 

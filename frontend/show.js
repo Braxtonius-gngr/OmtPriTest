@@ -329,7 +329,7 @@ const NO_HOST={cancel:async()=>({ok:false,error:"not connected to a run"}),estim
 const ADJ_WORD={retry:"Try again",split:"Split beat",patch:"Patch this beat"};
 const STATE_WORD={waiting:"waiting",still:"still made",rendering:"rendering",done:"done",attention:"needs you",error:"failed"};
 const VIEWS3=["front","three-quarter","back","three-quarter"];
-const V={root:null,model:null,ui:null,open:false,sel:null,selAuto:true,ask:null,tool:null,toolHtml:"",popFor:-1,popK:0,popT:null,
+const V={root:null,model:null,ui:null,open:false,sel:null,seen:null,selAuto:true,ask:null,tool:null,toolHtml:"",popFor:-1,popK:0,popT:null,
  cxAsk:false,cxMsg:"",flagsOn:false,moreOn:false,sigs:{},pvKey:"",lastSweep:0,prevFocus:null,saved:null,stageSay:""};
 const Q=s=>V.root.querySelector(s);
 const setText=(el,t)=>{if(el&&el.textContent!==t)el.textContent=t;};
@@ -508,6 +508,9 @@ function playMovie(){const pv=Q(".sh-pv"),v=pv.querySelector("video");if(!v)retu
 // ---- beats: folded thumbnails with status dots; opens (400 px) over the preview; a sheet on a phone --------------------
 function autoSel(bs){if(!bs.length)return null;let i=bs.findIndex(b=>b&&(b.state==="attention"||b.state==="error"));if(i>=0)return i;
  i=bs.findIndex(b=>b&&b.state==="rendering");if(i>=0)return i;i=bs.findIndex(b=>b&&b.state!=="done");return i>=0?i:0;}
+// where the list scrolls (a short window): the row comes into view, and nothing moves while it can be seen. false: there is nothing laid out yet
+function keepSeen(list,row){if(!row||!list.clientHeight)return false;const a=list.getBoundingClientRect(),b=row.getBoundingClientRect();
+ list.scrollTop+=b.bottom>a.bottom?b.bottom-a.bottom:b.top<a.top?b.top-a.top:0;return true;}
 function beats(m,u){const bs=m.beats||[],list=Q(".sh-list");
  if(V.want!=null&&V.want<bs.length){V.sel=V.want;V.want=null;V.selAuto=false;if(PHONE()||!CAN_HOVER())Q(".sh-bp").classList.add("open");}
  if(V.selAuto||V.sel==null||V.sel>=bs.length)V.sel=autoSel(bs);
@@ -528,7 +531,7 @@ function beats(m,u){const bs=m.beats||[],list=Q(".sh-list");
   const sw=STATE_WORD[b.state]||b.state||"";setText(r.querySelector(".sh-st"),sw);
   r.setAttribute("aria-pressed",V.sel===i?"true":"false");
   r.setAttribute("aria-label",`${unit==="look"?"Look":"Beat"} ${i+1}${b.title?", "+b.title:""}${b.seconds?`, ${Math.round(b.seconds)} seconds`:""}: ${sw}`);});
- Q(".sh-bp").hidden=!bs.length;detail(m,u);wide();}
+ Q(".sh-bp").hidden=!bs.length;detail(m,u);wide();if(V.seen!==V.sel&&keepSeen(list,list.children[V.sel]))V.seen=V.sel;}
 function checkRow(c){const s=c.ok===true?["✓","sh-ok","passed"]:c.ok===false?["!","sh-warn","missed"]:["…","sh-dim","not yet"];
  return`<div class="sh-ck"><b class="${s[1]}" aria-hidden="true">${s[0]}</b><div><b>${esc(c.label)}</b><span class="sh-sro"> (${s[2]})</span>${c.detail?`<small>${esc(c.detail)}</small>`:""}</div></div>`;}
 function askHTML(i){const a=V.ask;if(!a||a.i!==i)return"";const w=ADJ_WORD[a.a]||"Adjust";let h=`<div class="sh-ask" role="group" aria-label="${esc(w)}">`;
@@ -1041,7 +1044,7 @@ window.OMTShow={
   // follow: only an open show that is on this lock run (or already followed it to this film) switches; never another run
   if(opts.follow&&!(V.open&&(SRC.id===id||(opts.lockRun!=null&&SRC.id===String(opts.lockRun)))))return false;
   if(MR.isOpen()&&MS.cur)mPark(MS.cur);   // the film takes the screen: a mini panel parks on the pill
-  if(SRC.id!==id){setRun(id);V.sel=null;V.selAuto=true;V.ask=null;V.tool=null;V.pvKey="";V.sigs={};V.stageSay="";V.flagsOn=false;V.moreOn=false;V.moreByClick=false;V.cxAsk=false;V.cxMsg="";
+  if(SRC.id!==id){setRun(id);V.sel=V.seen=null;V.selAuto=true;V.ask=null;V.tool=null;V.pvKey="";V.sigs={};V.stageSay="";V.flagsOn=false;V.moreOn=false;V.moreByClick=false;V.cxAsk=false;V.cxMsg="";
    if(V.root){Q(".sh-media").innerHTML="";Q(".sh-pv").__playing=false;Q(".sh-list").innerHTML="";Q(".sh-slots").innerHTML="";}}
   if(opts.beat!=null)V.want=+opts.beat;   // opened from one beat (Film's "Fix this beat"): beats() picks it once the run is here
   // the run is already going: start polling first, the build-up (if any) only decorates the opening
