@@ -11,7 +11,7 @@ from .models import resolve_video_lora, video_lora_saves, video_lora_default, VL
 from . import comfy_h3, stacks, filmrun, castlock, checks, splitter
 from .mediautil import trim_s as _trim_s
 from . import mediautil as _mu
-from . import again, turns
+from . import again, libmeta, turns
 from . import ownwords as _own
 from . import extend as _ext
 
@@ -1709,6 +1709,8 @@ def dbg_adapters():
 
 # ---- shared library: one index of everything on the server, so every device sees the same pictures and clips ----
 _LIB_FILE = os.path.join(OUT_DIR, "library.jsonl"); _LIB_LOCK = threading.Lock()
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")   # never served: these files name hidden items too
+_SIZES = libmeta.Sizes(os.path.join(DATA_DIR, "sizes.json"))
 _TRASH = os.path.join(OUT_DIR, "trash"); _THUMBS = os.path.join(OUT_DIR, "thumbs")
 def _lib_add(**e):
     e.setdefault("t", time.time())
@@ -1737,7 +1739,7 @@ def _lib_items():
 def library(request: Request, limit: int = 300, offset: int = 0, kind: str = ""):
     un = stacks.unlocked(request)
     items = [e for e in _lib_items() if (not kind or e["kind"] == kind) and not stacks.is_hidden(e["file"], un)]
-    page = items[offset:offset + limit]
+    page = items[offset:offset + limit]; sz = _SIZES.of(OUT_DIR, [e["file"] for e in page]); page = [{**e, **sz[e["file"]]} for e in page]   # w, h, s
     if privacy.hiding(request): page = [filmrun.redact_lib(e) for e in page]   # after the stack hiding above; the unlock never reopens a stack
     return {"total": len(items), "items": page}
 
@@ -1747,7 +1749,10 @@ def thumb(fn: str, request: Request):
     if not os.path.isfile(src) or stacks.is_hidden(fn, stacks.unlocked(request)): return JSONResponse({"error": "no such file"}, status_code=404)
     if not os.path.isfile(dst) or os.path.getmtime(dst) < os.path.getmtime(src):
         os.makedirs(_THUMBS, exist_ok=True)
-        im = Image.open(src).convert("RGB"); im.thumbnail((320, 320)); im.save(dst, "JPEG", quality=80)
+        if fn.lower().endswith(".mp4"):
+            import imageio_ffmpeg
+            if not libmeta.first_frame(src, dst, imageio_ffmpeg.get_ffmpeg_exe()): return JSONResponse({"error": "no picture for that clip"}, status_code=404)
+        else: im = Image.open(src).convert("RGB"); im.thumbnail((320, 320)); im.save(dst, "JPEG", quality=80)
     return FileResponse(dst, headers={"Cache-Control": "max-age=86400"})
 
 class UploadReq(BaseModel):
