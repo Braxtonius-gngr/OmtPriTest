@@ -103,7 +103,11 @@ function vloraShow(p,m,want){const w=$(`#${p}_vlwrap`);if(!w)return;const vl=m&&
 function vloraBody(p,m){if(!(m&&m.video_lora)||!$(`#${p}_vls`))return{};const s=$(`#${p}_vls`).value,f=$(`#${p}_vlf`).value;
  return{lora_strength:s===""?null:+s,lora_file:f||null};}
 const onOff=on=>`<option value="1"${on?" selected":""}>on</option><option value="0"${on?"":" selected"}>off</option>`;
-const post=async(u,b)=>(await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)})).json();
+/* hand in */
+// every answer says ok, or what went wrong. What is only handed in ("background") the browser finishes sending when the page is closed right
+// after the tap; browsers do that for small requests only
+const post=async(u,b)=>{const body=JSON.stringify(b),r=await(await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body,keepalive:!!(b&&b.background)&&body.length<20000})).json();
+ return r&&r.ok===undefined&&r.detail?{ok:false,error:[].concat(r.detail).map(d=>typeof d==="string"?d:`${(d.loc||[]).slice(-1)[0]}: ${d.msg}`).join("; ")}:r;};
 const freshSeed=s=>s==null?s:Math.floor(Math.random()*2**31);   // Again (R4): the same request, a new take
 // AI rewrite lives in rewrite.js (shared ✨ corner button on every prose box)
 // inline maker/goal guidance for a model
@@ -150,17 +154,19 @@ const tell=t=>UI.toast(t,{ms:9000});
 // 'mini'); false: no panel (Prompt Lab tiles and film beats show their own progress). The page's own request is its resubmit.
 // mk: the Make page's batch (make.js), which shows it in the viewfinder.
 const pfxText=()=>state.settings.prefixOn&&String(state.settings.autoPrefix||"").trim()?state.settings.autoPrefix+" ":"";
+// the words one picture is sent with, {prompt, prompt_ref}: a held prompt (or Auto-prefix) is joined on the server (OMTPriv.compose), plain text
+// here, and text edited in the "Exact prompt" panel (_final) goes as written. null: your own rules check stops it
+async function imgWords(o){const st=state.settings,w={prompt:o.prompt,prompt_ref:o.prompt_ref},pfxRef=st.prefixOn&&st.autoPrefixRef&&st.autoPrefixRefFor===st.autoPrefix?st.autoPrefixRef:null;
+ const pfx=st.prefixOn&&!o._final?(pfxRef?{ref:pfxRef}:String(st.autoPrefix||"")):"";
+ if(o._final){}
+ else if(pfxRef||(o.prompt_ref&&pfx.trim()))Object.assign(w,await OMTPriv.compose([pfx,o.prompt_ref?{ref:o.prompt_ref}:(o.prompt||"")]," "));
+ else if(!o.prompt_ref)w.prompt=pfxText()+(o.prompt||"");
+ if(st.rulesOn){const c=await post("/api/check",{prompt:w.prompt,prompt_ref:w.prompt_ref||null,required:st.required,banned:st.banned});
+  if(!c.ok){tell("Not sent, your rules check: "+(c.issues&&c.issues.length?c.issues.join(", "):c.error||"the prompt does not pass your required and banned words"));return null;}}
+ return w;}
 // quiet: no panel and no bar of its own, the page draws the job itself (Prompt Lab)
 async function genImage(o,busy,label="working…",show){
- const st=state.settings,body={...o},pfxRef=st.prefixOn&&st.autoPrefixRef&&st.autoPrefixRefFor===st.autoPrefix?st.autoPrefixRef:null;
- // hidden prompts: a prompt (or Auto-prefix) held on the server is joined there (OMTPriv.compose); plain text as before
- const asIs=!!body._final;delete body._final;   // the text was edited in the "Exact prompt" panel: sent as written
- const pfx=st.prefixOn&&!asIs?(pfxRef?{ref:pfxRef}:String(st.autoPrefix||"")):"";
- if(asIs){}
- else if(pfxRef||(o.prompt_ref&&pfx.trim()))Object.assign(body,await OMTPriv.compose([pfx,o.prompt_ref?{ref:o.prompt_ref}:(o.prompt||"")]," "));
- else if(!o.prompt_ref)body.prompt=pfxText()+(o.prompt||"");
- if(st.rulesOn){const c=await post("/api/check",{prompt:body.prompt,prompt_ref:body.prompt_ref||null,required:st.required,banned:st.banned});
-  if(!c.ok){tell("Not sent, your rules check: "+(c.issues&&c.issues.length?c.issues.join(", "):c.error||"the prompt does not pass your required and banned words"));return null;}}
+ const w=await imgWords(o);if(!w)return null;const body={...o,...w};delete body._final;
  const mini=show!==false&&!(show&&show.quiet)&&!!window.OMTShow,jid=window.OMTShow?OMTShow.newJobId("image"):"ima-"+Date.now(),mk=show&&show.mk;
  if(mini)try{OMTShow.open({mode:'mini',jobId:jid,kind:"image",size:[body.width,body.height],...(show||{}),resubmit:nid=>resubmit(nid)});}catch(e){console.warn("mini show:",e);}   // the show never blocks a render
  const resubmit=nid=>post("/api/image",{...body,seed:freshSeed(body.seed),job:nid,background:true});   // Again, when the server can't replay this job
@@ -168,6 +174,28 @@ async function genImage(o,busy,label="working…",show){
  try{const r=await post("/api/image",{...body,job:jid,background:true});if(mini)safeShow(()=>OMTShow.settle(jid,r));if(!r.ok){if(mk)OMTMake.drop(jid);throw new Error(r.error);}return await ending(r,jid,mini,show);}
  // a dropped connection (TypeError) may leave the job running: the panel keeps following it; any other failure (a non-JSON 5xx) ends it
  catch(e){if(mini&&!(e instanceof TypeError))safeShow(()=>OMTShow.settle(jid,{ok:false,error:e instanceof SyntaxError?"the server answered with an error":(e.message||"failed")}));throw e instanceof TypeError?new Error(LOST):e;}finally{if(L)L.stop();}}
+const newJob=()=>window.OMTShow?OMTShow.newJobId("image"):"ima-"+Math.floor(Math.random()*1e9);
+// a whole batch in one request, so that a page closed right after the tap can't cut it short: each picture gets its place in line, in this order,
+// and the first one refused ends it. {jobs: the ids taken in, error: why not all of them, lost: the line went, so nobody knows yet}
+async function genImages(list,show){
+ const once=new Map(),words=o=>{const k=JSON.stringify([o.prompt,o.prompt_ref,o._final]);if(!once.has(k))once.set(k,imgWords(o));return once.get(k);};
+ const said=await Promise.all(list.map(words)),mini=!!window.OMTShow;if(said.includes(null))return{jobs:[],error:"",lost:false};
+ const l=list.map((o,k)=>{const b={...o,...said[k],job:o.job||newJob()};delete b._final;return b;});
+ for(const b of l){if(mini)try{OMTShow.open({mode:'mini',jobId:b.job,kind:"image",size:[b.width,b.height],...show,resubmit:nid=>post("/api/image",{...b,seed:freshSeed(b.seed),job:nid,background:true})});}catch(e){console.warn("mini show:",e);}
+  OMTMake.add(show.mk,b.job);}
+ // what they have in common goes once: a photo from this phone is not sent four times
+ const same=new Set(Object.keys(l[0]).filter(k=>l.every(b=>JSON.stringify(b[k])===JSON.stringify(l[0][k])))),part=(b,yes)=>Object.fromEntries(Object.entries(b).filter(([k])=>same.has(k)===yes));
+ let r;try{r=await post("/api/batch",{shared:part(l[0],true),each:l.map(b=>part(b,false)),background:true});}
+ catch(e){if(e instanceof TypeError)return{jobs:[],error:LOST,lost:true};r={error:"the server answered with an error"};}
+ const got=r.jobs||[],no=got.find(x=>!x.ok),error=no?no.error||"the server refused it":got.length<l.length?r.error||"the server refused it":"",jobs=[];
+ l.forEach((b,k)=>{const x=got[k]&&got[k].ok?got[k]:{ok:false,error};if(mini)safeShow(()=>OMTShow.settle(b.job,x));if(x.ok){jobs.push(x.job);ending(x,b.job,mini,{...show,later:true});}else OMTMake.drop(b.job);});
+ return{jobs,error,lost:false};}
+/* end hand in */
+// a batch made on Make: make() gives its pictures; what was not taken is said in that mode's panel
+async function sendBatch(mode,make,show,what="pictures"){let r={jobs:[],lost:false};
+ try{const l=await make();r=await genImages(l,show);if(r.error)OMTMake.say(mode,(r.jobs.length?`Only ${r.jobs.length} of ${l.length} ${what} were sent: `:"Not sent: ")+r.error,1);}
+ catch(e){OMTMake.say(mode,"Not sent: "+e.message,1);}
+ OMTMake.sent(show.mk,r.lost);return r;}
 async function genVideo(o,busy,label="working…",show){
  const mini=show!==false&&!!window.OMTShow,jid=window.OMTShow?OMTShow.newJobId("video"):"vid-"+Date.now(),mk=show&&show.mk;
  if(mini)try{OMTShow.open({mode:'mini',jobId:jid,kind:"video",title:"Clip",size:[o.width,o.height],...(show||{}),resubmit:nid=>resubmit(nid)});}catch(e){console.warn("mini show:",e);}   // the show never blocks a render
@@ -231,8 +259,11 @@ const libItem=id=>{id=lid(id);return state.library.find(i=>i.id===id)||LIB_KEPT.
 const libKeep=it=>{if(it&&it.id!=null)LIB_KEPT.set(it.id,{...it,b64:it.b64||it.src});return it;};
 // an item from its name alone, until the server has said more
 const libGuess=f=>({id:"s:"+f,kind:/\.(mp4|webm|mov)$/i.test(f)?"video":"image",b64:"/out/"+f,thumb:"/api/thumb/"+encodeURIComponent(f),prompt:"",model:null,seed:null,ts:0,file:f,server:true});
-async function libNamed(files){const out=[];for(let i=0;i<files.length;i+=50)
- out.push(...(await(await fetch("/api/library?limit=50&files="+encodeURIComponent(files.slice(i,i+50).join("|")),{cache:"no-store"})).json()).items.map(libRow));return out;}
+// a mark made after the question went out is newer than the answer (a slow line), so it stays
+const markedAt=new Map();let markNo=0;document.addEventListener("omt:marked",e=>{for(const f of e.detail.files)markedAt.set(f,[++markNo,e.detail.mark||null]);});
+async function libNamed(files){const out=[],asked=markNo;for(let i=0;i<files.length;i+=50)
+ out.push(...(await(await fetch("/api/library?limit=50&files="+encodeURIComponent(files.slice(i,i+50).join("|")),{cache:"no-store"})).json()).items.map(libRow));
+ for(const i of out){const m=markedAt.get(i.file);if(m&&m[0]>asked)i.mark=m[1];}return out;}
 async function libMore(){const n=state.library.filter(i=>i.server).length,r=await(await fetch(`/api/library?limit=400&offset=${n}`,{cache:"no-store"})).json();
  const have=new Set(state.library.map(i=>i.id)),add=(r.items||[]).map(libRow).filter(i=>!have.has(i.id));state.library=state.library.concat(add).sort((a,b)=>b.ts-a.ts);state.libCapped=n+add.length<(r.total||0)&&add.length>0;return add.length;}
 let libAsked=0,libShown=0;
@@ -244,9 +275,14 @@ async function refreshLib(){
  let got=null;try{got=new Map((await libNamed(ask.filter(id=>String(id).startsWith("s:")).map(id=>id.slice(2)))).map(i=>[i.id,i]));}catch(e){}
  if(n<libShown)return;libShown=n;   // a newer answer is in: this one may still hold what has been hidden or deleted since
  if(got)for(const id of ask){if(got.has(id))LIB_KEPT.set(id,got.get(id));else LIB_KEPT.delete(id);}
- state.libOff=!j;if(j)state.counts=j.counts||null;state.libCapped=srv.length>=400;state.library=srv.concat(loc).sort((a,b)=>b.ts-a.ts);
+ state.libOff=!j;if(j){state.counts=j.counts||null;state.libRev=j.lib||null;state.libFrom=srv.length>=400?srv[srv.length-1].ts:-Infinity;}state.libCapped=srv.length>=400;state.library=srv.concat(loc).sort((a,b)=>b.ts-a.ts);
  if(state.counts)UI.tabs({look:state.counts.look||0});document.dispatchEvent(new CustomEvent("omt:library"));}
+// /api/jobs carries the library's number. Another one than this list was read at: something was made, deleted, marked or hidden, here or on another
+// device. What this page did itself is read again at once, so one answer is waited out; and it is not asked for more often than every 8 s
+let libNew="",libNewAt=0;
+const libNews=(v,now=Date.now())=>{if(!v||!state.libRev||v===state.libRev){libNew="";return false;}const was=libNew;libNew=v;if(!was||now-libNewAt<8000)return false;libNew="";libNewAt=now;return true;};
 /* end library */
+addEventListener("omt:jobs",e=>{const p=document.body.dataset.page;if(p!=="library"&&(p!=="make"||OMTMake.running()))return;if(libNews(e.detail.lib))refreshLib();else if(libNew)omtJobsKick(1500);});
 window.libAct=async(id0,a)=>{const id=lid(id0),it=state.library.find(x=>x.id===id);
  if(a==="del"){if(String(id).startsWith("s:")){if(!await UI.ask({title:"Move it to the trash?",text:"It disappears from every device. The file stays on the box, in out/trash.",yes:"Move it"}))return{ok:false,cancelled:true};
    const r=await post("/api/library/delete",{file:String(id).slice(2)});if(!r.ok)return{ok:false,error:r.error||"delete failed"};}
@@ -319,6 +355,7 @@ function wirePicture(){
   state.settings.prefixOn=$("#im_pfx").value=="1";state.settings.rulesOn=$("#im_rules").value=="1";save();
   if(!f.prompt.trim()&&!f.prompt_ref&&final.override()==null){bad("Say what you want to see first.");return OMTMake.openTo("#im_prompt");}
   const repo=m.value==="__custom__"?$("#im_cust").value.trim():m.value;if(!repo){bad("Type the model's Hugging Face name first.");return OMTMake.openTo("#im_cust");}
+  if(OMTMake.badSeed("picture","#im_seed","#im_batch"))return;
   const d=md(),base={repo_id:repo,model_id:d.id||null,...f,...OMTPriv.field($("#im_neg"),"negative_prompt"),width:num("#im_w"),height:num("#im_h"),steps:num("#im_steps"),
    guidance:num("#im_cfg"),device:state.settings.device,dtype:state.settings.dtype,lora:$("#im_lora").value||null,lora_scale:$("#im_lora").value?num("#im_loras"):null,ref_mode:"none",...ipFields(d)};
   const pics=refItems().map(i=>i.b64);   // in the order they were picked: the first one counts most
@@ -326,14 +363,16 @@ function wirePicture(){
   Object.assign(base,OMTFinal.apply(base,final));if(base._final)delete base.prompt_ref;
   const list=seeds(),bk="im-"+Date.now(),mini={kind:"image",title:"Pictures",refs:pics,refEls:$$("#im_refs .thumb"),from:btn,batch:bk,expect:list.length,mk:bk,later:true};
   bad("");btn.disabled=true;OMTMake.batch(bk,"picture",{w:base.width,h:base.height,n:list.length,sec:OMTMake.secs({model:d.id,w:base.width,h:base.height,steps:base.steps})});
-  try{for(const seed of list)if(!await genImage({...base,seed},null,"",mini))break;}
-  catch(e){bad("Not sent: "+e.message);}
-  finally{btn.disabled=false;OMTMake.sent(bk);safeShow(()=>OMTShow.endBatch(bk));}};}
-// presets saved in the Prompt Lab
+  await sendBatch("picture",()=>list.map(seed=>({...base,seed})),mini);btn.disabled=false;safeShow(()=>OMTShow.endBatch(bk));};}
+// presets saved in the Prompt Lab: their words are lent to the box, so while prompts are hidden they go in unread. The dialog there offers the first
+// words as the name: a name that starts like the prompt, or has three or more of its words in a row, is the day then, and one of your own stays
 function savedPresets(){const sel=$("#im_saved"),ta=$("#im_prompt");let ps=[];try{ps=JSON.parse(localStorage.getItem("omt_presets")||"[]");}catch(e){}
- sel.hidden=!ps.length;sel.innerHTML=`<option value="">Saved presets</option>`+ps.map((p,i)=>`<option value="${i}">${String(p.name).replace(/</g,"&lt;")}</option>`).join("");
- sel.onchange=()=>{const p=ps[+sel.value];sel.value="";if(!p)return;OMTPriv.clearRef(ta);
-  if(p.prompt_ref){ta.value="";OMTPriv.setRef(ta,p.prompt_ref,"Preset from the Prompt Lab, sent as it was made","Preset: "+p.name);}else ta.value=p.prompt||"";ta.dispatchEvent(new Event("input",{bubbles:true}));};}
+ const bare=t=>String(t||"").trim().replace(/\s+/g," ").toLowerCase(),tells=(n,w)=>w.startsWith(n)||n.split(" ").length>2&&w.includes(n);
+ const name=(p,i)=>!OMTPriv.hiding||!p.prompt||!tells(bare(p.name),bare(p.prompt))?String(p.name):p.t?`${UI.day(p.t)}, ${new Date(p.t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}`:`Preset ${i+1}`;
+ sel.hidden=!ps.length;sel.innerHTML=`<option value="">Saved presets</option>`+ps.map((p,i)=>`<option value="${i}">${UI.esc(name(p,i))}</option>`).join("");
+ sel.onchange=()=>{const i=+sel.value,p=sel.value!==""&&ps[i],said="Preset from the Prompt Lab, sent as it was made";sel.value="";if(!p)return;OMTPriv.clearRef(ta);
+  if(p.prompt_ref){ta.value="";OMTPriv.setRef(ta,p.prompt_ref,said,"Preset: "+name(p,i));}else{ta.value=p.prompt||"";OMTPriv.lend(ta,said,"Preset: "+name(p,i));}ta.dispatchEvent(new Event("input",{bubbles:true}));};}
+addEventListener("omt:priv",()=>{if($("#im_saved"))savedPresets();});
 // what another page sent here: a prompt (Prompt Lab, the Library), or a picture to edit or extend
 function handOff(){let snd=null;try{snd=JSON.parse(sessionStorage.getItem("omt_send")||"null");}catch(e){}sessionStorage.removeItem("omt_send");if(!snd)return;
  if(snd.to==="image"){const ta=$("#im_prompt"),from=snd.from||"a Library item";OMTMake.mode("picture");OMTPriv.clearRef(ta);
@@ -432,14 +471,14 @@ function wireEdit(){
  // ~1 MP at the picture's own shape: below that Qwen-Image 2.1 edit falls back to copying it (no camera move, crunchy look)
  const size=b=>{const w=b&&b.w||1024,h=b&&b.h||1024,ar=w/h,MP=1024*1024,sz=Math.max(MP,Math.min(w*h,1536*1536));return[r32(Math.sqrt(sz*ar)),r32(Math.sqrt(sz/ar))];};
  const mdOf=cam=>cam.length&&state.models.find(m=>m.camera==="qma")||selModel(sel);
- const doRemix=async(cam,mini,panel)=>{const b=OMTMake.base(),s=second(),md=mdOf(cam),d=md.defaults||{},own=panel&&panel.override();if(!md.id)throw new Error("this box has no model that can edit");
+ const rxBody=async(cam,panel)=>{const b=OMTMake.base(),s=second(),md=mdOf(cam),d=md.defaults||{},own=panel&&panel.override();if(!md.id)throw new Error("this box has no model that can edit");
   // the camera first, then the words; a rewritten box goes as {ref} and the server joins it (OMTPriv.compose)
   const pr=own!=null?OMTFinal.apply({},panel):await OMTPriv.compose(rxParts(cam,!!s).parts),[width,height]=size(b);
-  return genImage({repo_id:repoOf(md),model_id:md.id,...pr,width,height,steps:d.steps||30,guidance:d.guidance??4,seed:$("#rx_seed").value.trim()===""?Math.floor(Math.random()*2**31):+$("#rx_seed").value,
-    device:state.settings.device,dtype:state.settings.dtype,ref_mode:"edit",reference_images:s?[b.b64,s.b64]:[b.b64],ref_seeds:[b.seed,s&&s.seed].filter(x=>x!=null),...ipFields(md)},null,"",
-    {kind:"remix",title:"Edit",refs:[b.thumb||b.b64,...(s?[s.thumb||s.b64]:[])],refEls:$$("#rx_base .thumb, #rx_src .thumb"),later:true,...mini});};
+  return{repo_id:repoOf(md),model_id:md.id,...pr,width,height,steps:d.steps||30,guidance:d.guidance??4,seed:OMTMake.seeds($("#rx_seed").value,"",1)[0],
+    device:state.settings.device,dtype:state.settings.dtype,ref_mode:"edit",reference_images:s?[b.b64,s.b64]:[b.b64],ref_seeds:[b.seed,s&&s.seed].filter(x=>x!=null),...ipFields(md)};};
+ const rxShow=()=>{const b=OMTMake.base(),s=second();return{kind:"remix",title:"Edit",refs:[b.thumb||b.b64,...(s?[s.thumb||s.b64]:[])],refEls:$$("#rx_base .thumb, #rx_src .thumb"),later:true};};
  const ready=cam=>{const b=OMTMake.base(),bad=t=>OMTMake.say("edit",t,1);bad("");if(!b){bad("Choose a picture to change first.");return false;}
-  if(!cam.length&&!$("#rx_what").value.trim()&&!OMTPriv.ref($("#rx_what"))&&rxFinal.override()==null){bad("Say what should change, or move the camera.");OMTMake.openTo("#rx_what");return false;}return true;};
+  if(!cam.length&&!$("#rx_what").value.trim()&&!OMTPriv.ref($("#rx_what"))&&rxFinal.override()==null){bad("Say what should change, or move the camera.");OMTMake.openTo("#rx_what");return false;}return!OMTMake.badSeed("edit","#rx_seed");};
  const begin=(id,cam,n)=>{const [w,h]=size(OMTMake.base()),md=mdOf(cam);OMTMake.batch(id,"edit",{w,h,n,sec:OMTMake.secs({model:md.id,w,h,steps:(md.defaults||{}).steps})});};
  OMTMake.panel("edit",{words:"#rx_what",cells:()=>[camParts().length?OMTMake.short(mdOf([1]).id):OMTMake.nameOf(sel),camName(),keep.value==="1"?"Keep":"Free"],
   tap:[()=>{if(camParts().length)return tell("The camera uses its own model. Leave the camera as it is to choose another.");const [w,h]=size(OMTMake.base());OMTMake.chooseModel(sel,()=>({w,h}));},null,
@@ -449,12 +488,11 @@ function wireEdit(){
   onLeft:async()=>{const r=await UI.pick({title:"Take something from",chosen:second()?[rxSrc]:[],note:"Say what to take in your words, like \u201cthe jacket from picture 2\u201d."});if(r){rxSrc=r.length?r[0]:null;pair();rxFinal.refresh();OMTMake.redraw();}}});
  pair();
  $("#rx_go").onclick=async()=>{const btn=$("#rx_go"),cam=camParts();if(!ready(cam))return;const mk="rx-"+Date.now();btn.disabled=true;begin(mk,cam,1);
-  try{await doRemix(cam,{from:btn,mk},rxFinal);}catch(e){OMTMake.say("edit","Not sent: "+e.message,1);}finally{btn.disabled=false;OMTMake.sent(mk);}};
+  await sendBatch("edit",async()=>[await rxBody(cam,rxFinal)],{...rxShow(),from:btn,mk});btn.disabled=false;};
  const ANGLES=[["¾ right",{orbit:"r45"}],["side",{orbit:"r90"}],["¾ left",{orbit:"l45"}],["from below",{elev:"below"}]];
  $("#rx_angles").onclick=async()=>{const btn=$("#rx_angles"),cams=ANGLES.map(([,o])=>camParts({orbit:"",elev:"",...o}));if(!ready(cams[0]))return;$("#rx_camsh").close();
   const bk="ra-"+Date.now(),mini={from:$("#rx_go"),batch:bk,expect:ANGLES.length,mk:bk};btn.disabled=true;begin(bk,cams[0],ANGLES.length);
-  try{for(const cam of cams)if(!await doRemix(cam,mini))break;}
-  catch(e){OMTMake.say("edit","Not sent: "+e.message,1);}finally{btn.disabled=false;OMTMake.sent(bk);safeShow(()=>OMTShow.endBatch(bk));}};}
+  await sendBatch("edit",()=>Promise.all(cams.map(c=>rxBody(c))),{...rxShow(),...mini},"angles");btn.disabled=false;safeShow(()=>OMTShow.endBatch(bk));};}
 
 // ---- Make: four angles of one person, from the picture in the viewfinder and up to two more of them ----
 const anglesPanel=()=>OMTMake.panelHTML("angles",{words:"tr_words",fixed:1,fine:"tr_fine",busy:"tr_busy",cells:[["Model"],["One sheet"],["Match front"]],
@@ -482,17 +520,14 @@ function wireAngles(){
   go:()=>"Make 4 angles",steps:()=>d().steps||30,cost:()=>({model:selModel(sel).id,w:896,h:1152,steps:d().steps||30,n:4}),tuned:()=>$("#tr_seed").value.trim()!=="101",
   left:()=>{const p=photos().slice(1);return{label:p.length?`${UI.plural(p.length,"photo")} more`:"Add photos",items:p};},
   onLeft:async()=>{const r=await UI.pick({title:"More photos of this person",max:2,chosen:more.filter(id=>libItem(id)),note:"Up to 2 more of the same person, from other sides."});if(r){more=r;OMTMake.redraw();}}});
- $("#tr_go").onclick=async()=>{const btn=$("#tr_go"),bad=t=>OMTMake.say("angles",t,1),pics=photos(),md=selModel(sel);bad("");if(!pics.length)return bad("Choose a photo of the person first.");if(!md.id)return bad("This box has no model that can do this.");
-  const sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv,src=pics.map(i=>i.b64),n=src.length,steps=d().steps||30,bk="tr-"+Date.now(),jobs=[];
+ $("#tr_go").onclick=async()=>{const btn=$("#tr_go"),bad=t=>OMTMake.say("angles",t,1),pics=photos(),md=selModel(sel);bad("");if(!pics.length)return bad("Choose a photo of the person first.");if(!md.id)return bad("This box has no model that can do this.");if(OMTMake.badSeed("angles","#tr_seed"))return;
+  const seed=OMTMake.seeds($("#tr_seed").value,"",1)[0],src=pics.map(i=>i.b64),n=src.length,steps=d().steps||30,bk="tr-"+Date.now(),ids=TR_POS.map(newJob);
   const mini={kind:"image",title:"Four angles",refs:src,refEls:$$("#tr_ref .thumb"),from:btn,batch:bk,expect:TR_POS.length,mk:bk,later:true};
   btn.disabled=true;OMTMake.batch(bk,"angles",{w:896,h:1152,n:TR_POS.length,sec:OMTMake.secs({model:md.id,w:896,h:1152,steps})});
-  // handed in at once: a later angle can follow the front view before it is made ("job:<id>"), and the last one lays the sheet
-  try{for(let k=0;k<TR_POS.length;k++){const mesh=$("#tr_mesh").value==="1"&&k>0,last=k===TR_POS.length-1;
-    const r=await genImage({repo_id:repoOf(md),model_id:md.id,...OMTFinal.apply({prompt:trPrompt(k,n,mesh)},trFinal[k]),width:896,height:1152,steps,guidance:d().guidance??4,seed:seed+k,
-     device:state.settings.device,dtype:state.settings.dtype,ref_mode:"edit",reference_images:mesh?[...src,"job:"+jobs[0]]:src,...(last&&$("#tr_sheet").value==="1"?{sheet:jobs.slice()}:{}),...ipFields(md)},null,"",mini);
-    if(!r)break;jobs.push(r.job);}}
-  catch(e){bad(`${jobs.length?`Only ${jobs.length} of 4 angles were sent: `:"Not sent: "}${e.message}`);}
-  finally{btn.disabled=false;OMTMake.sent(bk);safeShow(()=>OMTShow.endBatch(bk));}};}
+  // a later angle can follow the front view before it is made ("job:<id>"), and the last one lays the sheet
+  await sendBatch("angles",()=>TR_POS.map((p,k)=>{const mesh=$("#tr_mesh").value==="1"&&k>0,last=k===TR_POS.length-1;
+    return{job:ids[k],repo_id:repoOf(md),model_id:md.id,...OMTFinal.apply({prompt:trPrompt(k,n,mesh)},trFinal[k]),width:896,height:1152,steps,guidance:d().guidance??4,seed:seed+k,
+     device:state.settings.device,dtype:state.settings.dtype,ref_mode:"edit",reference_images:mesh?[...src,"job:"+ids[0]]:src,...(last&&$("#tr_sheet").value==="1"?{sheet:ids.slice(0,-1)}:{}),...ipFields(md)};}),mini,"angles");btn.disabled=false;safeShow(()=>OMTShow.endBatch(bk));};}
 
 // ---- Make: clips ----
 function vidForm(p){return OMTMake.panelHTML("clip",{words:`${p}_words`,fine:`${p}_fine`,busy:`${p}_busy`,cells:[["Model"],["Length"],["Sound"]],
@@ -549,14 +584,14 @@ function wireClip(){
   onLeft:async()=>{const refs=md().refs,r=await UI.pick(refs?{title:"Pictures of the cast",max:4,chosen:cast.filter(id=>libItem(id)),note:"The people in them keep their faces. The clip still starts from the picture in the viewfinder."}:{title:"End on",chosen:end!=null&&libItem(end)?[end]:[],note:"The clip moves from the first picture to this one."});if(!r)return;if(refs)cast=r;else end=r.length?r[0]:null;OMTMake.redraw();},
   onBase:()=>{size();src();}});
  $("#vd_go").onclick=async()=>{const btn=$("#vd_go"),bad=t=>OMTMake.say("clip",t,1),b=OMTMake.base();bad("");if(!b)return bad("Choose a picture to start from first.");size();
-  const f=OMTPriv.field($("#vd_prompt"));if(!f.prompt.trim()&&!f.prompt_ref&&final.override()==null){bad("Say what should happen first.");return OMTMake.openTo("#vd_prompt");}
+  const f=OMTPriv.field($("#vd_prompt"));if(!f.prompt.trim()&&!f.prompt_ref&&final.override()==null){bad("Say what should happen first.");return OMTMake.openTo("#vd_prompt");}if(OMTMake.badSeed("clip","#vd_seed"))return;
   const body=OMTFinal.apply(vidBody("vd",b.b64),final);delete body._final;if(!body.repo_id){bad("Type the model's Hugging Face name first.");return OMTMake.openTo("#vd_cust");}
   if(md().refs&&cast.length)body.ref_images=cast.map(libItem).filter(Boolean).map(i=>i.b64);else if(ends()&&end!=null&&libItem(end))body.last_image=libItem(end).b64;
   if(md().id==="fastpan2"&&$("#vd_snd").value==="0")body.sound=false;
   const mk="vd-"+Date.now();btn.disabled=true;OMTMake.batch(mk,"clip",{w:body.width,h:body.height,n:1,sec:OMTMake.secs({model:body.model_id,w:body.width,h:body.height,steps:body.steps,frames:body.num_frames})});
-  try{await genVideo(body,null,"",{refs:[b.thumb||b.b64],from:btn,mk,later:true});}
-  catch(e){bad("Not sent: "+e.message);}
-  finally{btn.disabled=false;OMTMake.sent(mk);}};}
+  let lost=false;try{await genVideo(body,null,"",{refs:[b.thumb||b.b64],from:btn,mk,later:true});}
+  catch(e){lost=e.message===LOST;bad("Not sent: "+e.message);}
+  finally{btn.disabled=false;OMTMake.sent(mk,lost);}};}
 
 // ---- Film: an idea, up to four people, and beats. The writer makes the beats from the idea; every beat gets a still, then a clip;
 // the gold button makes what is missing and joins the clips. One beat is on the screen at a time, all of them are in the strip.
@@ -573,6 +608,14 @@ const movieLine=(shots,still,clip)=>{const n=shots.length,stills=shots.filter(x=
 const beatFrom=(it,secs)=>({seconds:it.kind==="video"&&it.s>0?Math.round(it.s*10)/10:secs,image:it.kind==="image"?it.src:null,video:it.kind==="video"?it.src:null});
 // Undo after a beat was removed: it goes back where it was, and what was added since stays
 const beatBack=(l,x,i)=>[...l.slice(0,i),x,...l.slice(i)];
+// what is being made here, by beat. The beats are drawn anew when another one gets ready, when one is added, and when you come back to Film: then
+// its line moves along, with the picture and Cancel behind it, and its buttons wait. on false: it failed, and the line says why until it is tried again
+const GOING=new Map();   // beat key -> {line, on}
+const goOn=root=>GOING.forEach((g,k)=>{const s=root.querySelector(`.shot[data-b="${k}"]`),to=s&&s.querySelector(".fb");if(!to)return;
+ if(to!==g.line){const box=g.line.nextElementSibling;g.line.id=to.id;to.replaceWith(g.line);if(box&&box.classList.contains("live"))g.line.after(box);}
+ if(g.on)s.querySelectorAll("[data-act]").forEach(b=>{if(b.dataset.act!=="del")b.disabled=true;});});
+// what a beat's line says; a fault is read out
+const lineSay=(e,t,bad)=>{e.textContent=t||"";e.classList.toggle("bad",!!bad);if(bad)e.setAttribute("role","alert");else e.removeAttribute("role");};
 /* end beats */
 let ROUTES=null;
 async function loadRoutes(){if(!ROUTES){try{ROUTES=await(await fetch("/api/routes")).json();}catch(e){ROUTES={routes:{},clip_max:{},frame_rule:{},has_sound:[]};}}return ROUTES;}
@@ -594,7 +637,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
   <label for="fm_idea">The idea</label><textarea id="fm_idea" rows="4" placeholder="A sentence or two is enough">${esc(state.writerIdea)}</textarea>
   <label for="fm_style">Style notes</label><input id="fm_style" value="${esc(F.style)}" placeholder="Moody light, lots of close-ups, slow build">
   <div class="cells"><button type="button" data-sheet="fs_route"><small>Route</small><b></b></button><button type="button" data-sheet="fs_len"><small>Length</small><b></b></button><button type="button" data-sheet="fs_len"><small>Beats</small><b></b></button></div>
-  <label class="sw"><span>Think first<small>Better beats, in about a minute instead of ten seconds</small></span><input type="checkbox" id="fm_deep"></label>
+  <label class="sw"><span>Think first<small>Better beats, in about two minutes instead of half a minute</small></span><input type="checkbox" id="fm_deep"></label>
   <div class="btns" id="fm_again"><button type="button" class="chip" id="fm_upgrade">${ic("star")}Improve the beats</button><button type="button" class="chip" data-sheet="fs_fine">${ic("tune")}Fine tune</button></div>
   <p class="sub" id="fm_wbusy" role="status"></p><p class="sub" id="fm_logline"></p></section>
  <section class="ft" id="ft_cast" role="tabpanel" aria-labelledby="fb_cast"><div id="fm_cast" class="cast"></div>
@@ -667,7 +710,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
  const bar=()=>{const b=$(".fbar"),n=state.shots.length,k=state.shots.filter(x=>x.video).length;$(".fnew",b).hidden=!!n||!!F.activeRunId;$(".frow",b).hidden=!n||!!F.activeRunId;if(!n)return;
    $("#fm_movie .lens").innerHTML=UI.small(n,k);$("#fm_line").textContent=movieLine(state.shots,...times());$("#fm_first").hidden=!state.shots.some(x=>!x.image&&!x.video);};
  const beatHead=(x,i)=>`Beat ${i+1}${x.title?`: ${esc(x.title)}`:""}${+x.trim>0?` <small>Uses the first ${+x.trim} s of the clip</small>`:""}`;
- const beatSay=(i,t,bad)=>{const e=$("#fm_busy"+i);if(!e)return;e.textContent=t||"";e.classList.toggle("bad",!!bad);if(bad)e.setAttribute("role","alert");else e.removeAttribute("role");};
+ const beatSay=(i,t,bad)=>{const e=$("#fm_busy"+i);if(e)lineSay(e,t,bad);};
  const srvRef=v=>v&&String(v).includes("/out/")?"/out/"+String(v).split("/out/")[1]:null;   // stills saved only on this device are rendered again
  const small=(v,big)=>{const f=srvRef(v);return f?`/api/thumb/${encodeURIComponent(f.slice(5))}${big?"?big=1":""}`:v||"";},smk=v=>{const f=srvRef(v);return f&&state.smoked.has(f.slice(5))?" smk":"";};
  const clipOf=x=>{const f=srvRef(x.video);return f&&state.library.find(i=>i.file===f.slice(5))||null;};
@@ -723,7 +766,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
   if(!shotsEl.__fmUndo){shotsEl.__fmUndo=true;   // ↶ Undo of a ✨ rewrite on a beat box: the beat follows the box (back to the earlier ref, or none)
    shotsEl.addEventListener("click",e=>{const u=e.target.closest(".rw-undo"),w=u&&u.closest(".rw-wrap"),el=w&&w.querySelector("textarea[data-f][data-k]");if(el)setTimeout(()=>fmMirrorRef(el),0);});}
   $$("[data-act]",shotsEl).forEach(b=>b.onclick=()=>runBeat(+b.dataset.i,b.dataset.act,b));
-  if(F.activeRunId)$$("[data-act]",shotsEl).forEach(b=>{b.disabled=true;b.title="Waiting for the film to finish";});
+  if(F.activeRunId)$$("[data-act]",shotsEl).forEach(b=>{b.disabled=true;b.title="Waiting for the film to finish";});goOn(shotsEl);
   $$(".fp-at",shotsEl).forEach(at=>{const X=()=>state.shots.find(z=>z._k===at.dataset.k)||{},scope=at.closest(".shot"),note="Change the words in the boxes above. With a cast lock, a whole-film run names that beat\u2019s own looks; every beat lists what was sent afterwards.";
    OMTFinal.attach(at,()=>{const x=X(),f=fmPf(x);return String(f.prompt||"").trim()||f.prompt_ref?{...f,cast:cast().length,model_id:selModel(iSel).id||null,prefix:pfxText()}:null;},{open:false,edit:false,scope,title:"Exact prompt: still",note});
    OMTFinal.attach(at,()=>{const x=X(),f=fmPf(x,true);return String(f.prompt||"").trim()||f.prompt_ref?{...f,what:"video",cast:cast().length,model_id:selModel(vSel).id||null}:null;},{open:false,edit:false,scope,title:"Exact prompt: clip",note});});
@@ -781,7 +824,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
     if(!r.ok){e.target.disabled=false;return say("Not started: "+(r.error||"the server refused it"),true);}
     state.shots.forEach((z,k)=>z.runKey=r.run.id+":"+k);   // finishRun removed the tags; the retried run writes to the same beats
     F.activeRunId=r.run.id;save();say("");attachRun(r.run.id,r.run);};}};
- const attachRun=(id,first)=>{clearTimeout(FM_RUN.t);const gen=++FM_RUN.gen,box=$("#fm_run");if(!box)return;
+ const attachRun=(id,first)=>{clearTimeout(FM_RUN.t);const gen=++FM_RUN.gen,box=$("#fm_run");if(!box)return;GOING.forEach((g,k)=>g.on||GOING.delete(k));   // the run says what goes wrong now
   box.innerHTML=`<div class="frun"><button type="button" class="shutter row" id="fm_run_pv"><span class="lens" id="fm_run_bar">${UI.small(0,0)}</span><span><strong id="fm_run_st">Starting</strong><small id="fm_run_left">Tap to watch, or close the page.</small></span></button><button type="button" class="txt" id="fm_run_cx">Cancel</button></div>`;drawShots();
   $("#fm_run_pv").onclick=()=>{if(window.OMTShow)OMTShow.open({mode:"film",runId:id});};   // reopen: straight to built, no build-up
   $("#fm_run_cx").onclick=async e=>{e.target.disabled=true;let r;
@@ -830,11 +873,13 @@ render.film=async part=>{await refreshLib();await loadRoutes();
   if(act==="fix"){const [id,n]=x.ran.split(":");return OMTShow.open({mode:"film",runId:id,beat:+n});}
   if(act==="del"){fmSyncRefs();const next=state.shots[i+1]||state.shots[i-1];state.shots.splice(i,1);F.at=next?next._k:null;save();titled();drawShots();
    UI.toast(`Beat ${i+1} removed.`,{action:"Undo",ms:9000,run:()=>{state.shots=beatBack(state.shots,x,i);F.at=x._k;save();titled();drawShots();}});return true;}
-  if(b)b.disabled=true;beatSay(i,"Starting");
+  GOING.set(x._k,{line:busy,on:true});goOn(shotsEl);beatSay(i,"Starting");
+  // a film run, a redraw or another visit to this page may have come in between: the page as it stands now is drawn
+  const over=()=>{const f=window.FILM_API;save();f.drawShots();return f;};
   try{if(act==="img"){if(!selModel(iSel).id)throw new Error("Pick a model for the stills first: Idea, Fine tune");
      fmSyncRefs();const sb={...stillBody(x),...stk()};if(!String(sb.prompt||"").trim()&&!sb.prompt_ref)throw new Error("Say what happens in this beat first");
      {const lp=await refLabel(fmPf(sb),sb.model_id,cast().length,"image");delete sb.prompt_ref;Object.assign(sb,lp);}
-     const r=await genImage(sb,busy,"Making the still",false);if(!r){if(b)b.disabled=false;return false;}x.sent=sb.prompt_ref?{}:{img:sb.prompt};
+     const r=await genImage(sb,busy,"Making the still",false);if(!r){GOING.delete(x._k);over();return false;}x.sent=sb.prompt_ref?{}:{img:sb.prompt};
      x.image=r.file?"/out/"+r.file:r.image;x.video=null;x.imageId=null;if(x.sent)delete x.sent.vid;  /* a server link: survives reloads, works on every device */}
    else if(act==="sfx"){fmSyncRefs();const r=await addSound(x.video,fmPf(x,true),busy,F.stack||null);x.video=r.video;
      await idbPut({kind:"video",b64:r.video,prompt:(x.motion||"")+" [+sound]"});}
@@ -842,8 +887,10 @@ render.film=async part=>{await refreshLib();await loadRoutes();
      fmSyncRefs();const vb={...clipBody(x,i),...stk()};
      if(vb.ref_images&&vb.ref_images.length){const lp=await refLabel(fmPf(vb),vb.model_id,vb.ref_images.length,"video");delete vb.prompt_ref;Object.assign(vb,lp);}
      const r=await genVideo(vb,busy,"Making the clip",false);x.video=r.video;x.sent={...(x.sent||{})};if(vb.prompt_ref)delete x.sent.vid;else x.sent.vid=vb.prompt;await idbPut({kind:"video",b64:r.video,prompt:x.motion,seed:r.seed});}
-   save();drawShots();fresh();return true;}
-  catch(e){beatSay(state.shots.indexOf(x),e.message,true);syncBtns();if(b)b.disabled=false;return false;}};
+   GOING.delete(x._k);over().fresh();return true;}
+  catch(e){const mine=e.message==="stopped";   // you cancelled it: said once, and not as a fault
+   if(mine)GOING.delete(x._k);else{lineSay(busy,e.message,true);GOING.set(x._k,{line:busy,on:false});}   // (its own line says so: the beat may have been removed meanwhile, and come back with Undo)
+   over();if(mine)beatSay(state.shots.indexOf(x),"Cancelled");return false;}};
  const runAll=async act=>{const list=state.shots.map((x,i)=>i).filter(i=>act==="img"?!state.shots[i].image:(state.shots[i].image&&!state.shots[i].video));let force=false;
   if(!list.length){const w=act==="img"?"still":"clip";
    if(!await UI.ask({title:`Every beat has a ${w}`,text:`Make all of them again? The ${w}s you have stay in the Library.`,yes:"Make them again",no:"Keep them"}))return;force=true;}
@@ -855,12 +902,12 @@ render.film=async part=>{await refreshLib();await loadRoutes();
   if(upgrade){body.draft=state.shots.map(x=>({title:x.title||"",prompt:x.prompt||"",motion:x.motion||"",...fmRefs(x),seconds:+x.seconds||null}));   // held text: the server's ref wins over "prompt"
    if(!body.beats)body.beats=state.shots.length;}
   $("#fm_create").disabled=$("#fm_upgrade").disabled=true;
-  wsay((upgrade?"Improving the beats":"Writing the beats")+(body.deep?". This takes about a minute…":"…"));const old={shots:state.shots,title:F.title,logline:F.logline,stack:F.stack,movie:F.movie,at:F.at},was=F.tab;
+  wsay((upgrade?"Improving the beats":"Writing the beats")+(body.deep?". This takes about two minutes…":"…"));const old={shots:state.shots,title:F.title,logline:F.logline,stack:F.stack,movie:F.movie,at:F.at},was=F.tab;
   try{const r=await post("/api/direct",body);if(!r.ok)throw new Error(r.error||"the writer did not answer");
    state.shots=r.beats.map(x=>fmBeat({title:x.title,line:x.line||"",prompt:x.scene||"",motion:x.motion||"",prompt_ref:x.prompt_ref,motion_ref:x.motion_ref,seconds:x.seconds,image:null,video:null,written:true}));if(!upgrade)F.stack=null;   // a new film is not tied to a stack
    F.title=r.title||"";F.logline=r.logline||"";F.at=null;wsay("");const put=()=>{showMovie(F.movie);titled();save();drawShots();};F.movie=null;put();say("");tabTo("beats");
    UI.toast(`${plural(r.beats.length,"beat")}, ${r.total} s. Read them first, then make the stills.`,{action:"Undo",ms:12000,run:()=>{state.shots=old.shots;Object.assign(F,{title:old.title,logline:old.logline,stack:old.stack,movie:old.movie,at:old.at});put();if(!state.shots.length)tabTo(was);}});}
-  catch(e){wsay(`Nothing changed: ${e.message}`,true);}
+  catch(e){wsay(`Nothing changed: ${UI.plain(e.message)}`,true);}
   finally{$("#fm_create").disabled=false;syncBtns();}};
  // wire up
  for(const [id,k] of [["#fm_idea","ideaRef"],["#fm_style","styleRef"]]){const v=F[k],el=$(id);if(v&&v.ref&&el&&el.value===v.for)OMTPriv.setRef(el,v.ref);}
@@ -900,7 +947,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
  $("#fm_cast").onclick=e=>{const b=e.target.closest("[data-see],[data-out]");if(!b)return;if(b.dataset.out)return castSwap([lid(b.dataset.out)]);openViewer(cast(),+b.dataset.see,{from:b.querySelector("img")});};
  $("#fm_who").onclick=async()=>{const had=state.castIds.slice(),now=await UI.pick({title:"Who is in the film?",max:4,chosen:had});if(now)castSwap([...had.filter(x=>!now.some(y=>String(y)===String(x))),...now.filter(x=>!had.some(y=>String(y)===String(x)))]);};
  window.redrawCast=()=>drawCast(true);drawCast();
- window.FILM_API={startRun,drawShots,say,chainBody,followRun,showFrom,recheck,seen:()=>JSON.stringify(seen())!==shotsEl.__seen&&drawShots()};if(window.castLock)castLock.mount();   // Cast Lock card (frontend/castlock.js)
+ window.FILM_API={startRun,drawShots,fresh,say,chainBody,followRun,showFrom,recheck,seen:()=>JSON.stringify(seen())!==shotsEl.__seen&&drawShots()};if(window.castLock)castLock.mount();   // Cast Lock card (frontend/castlock.js)
  // hand-off from the Library's Arrange screen: sessionStorage "omt_send" = {to:"film", shots:[...], autoMovie:bool, title, arrKey}
  const askHandoff=n=>new Promise(res=>{let v=null;   // "replace" | "add" | null = change nothing
   const d=UI.sheet({title:`This film already has ${plural(n,"beat")}`,done:"Cancel",after:()=>res(v),body:UI.optRow({attr:'data-h="replace"',name:n===1?"Replace it":`Replace all ${n}`,note:"What they made stays in the Library"})+UI.optRow({attr:'data-h="add"',name:"Add the new ones after them"})});
@@ -996,6 +1043,8 @@ render.box=part=>{const v=$("#view-box"),esc=UI.esc;clearInterval(_boxTimer);v.i
 /* lab */
 // a prompt remembers the job of its picture until the picture is here: what was finished while the phone was locked is found again
 const labFill=(pop,lib)=>{let n=0;for(const x of pop){const it=x.job&&lib.find(i=>i.job===x.job);if(!it)continue;x.file=it.file;x.full=!!x.jobFull;for(const k of["job","jobFull","img","err"])delete x[k];n++;}return n;};
+// a quick picture takes 12 steps, or the model's own number when that is smaller (a Turbo one is done after 8)
+const quickSteps=d=>Math.min(12,(d&&d.steps)||12);
 /* end lab */
 const OPT_LEVELS={basic:{vision:false,rolling:false,probe:false,send:false},smart:{vision:false,rolling:true,probe:true,send:true},full:{vision:true,rolling:true,probe:true,send:true}};
 const OPT_MODES=[["vision","Vision-Led","The writer looks at the pictures you voted on, not only at their words"],["rolling","Rolling-Prompt","Liked ones carry over unchanged into the next round"],
@@ -1022,7 +1071,7 @@ render.optimize=()=>{const v=$("#view-optimize"),{esc,ic,plural}=UI;
   <div class="fbar"><p id="op_stat" role="status"></p><div class="frow"><button type="button" class="shutter row" id="op_evolve"><span class="lens"></span><span><strong>Evolve</strong><small id="op_votes"></small></span></button>
    <button type="button" class="shutter row" id="op_cont"><span class="lens"></span><span><strong>Go on from this round</strong><small>It becomes the newest one</small></span></button></div></div>
   ${UI.sheetHTML("ol_set","Rounds",`<div class="flds">${field("Prompts in each round",`<input id="op_n" type="number" inputmode="numeric" min="2" max="12" value="${O.n}">`)}${field("First seed",`<input id="op_seed" type="number" inputmode="numeric" value="${O.seedBase}">`)}
-    ${field("Pictures",`<select id="op_q"><option value="preview">Quick</option><option value="full">Full quality</option></select>`)}${field("Level",`<select id="op_level"><option value="basic">Basic</option><option value="smart">Smart</option><option value="full">Full</option><option value="custom">Custom</option></select>`)}</div><p class="sub">Quick pictures take 12 steps, at 768 pixels.</p>
+    ${field("Pictures",`<select id="op_q"><option value="preview">Quick</option><option value="full">Full quality</option></select>`)}${field("Level",`<select id="op_level"><option value="basic">Basic</option><option value="smart">Smart</option><option value="full">Full</option><option value="custom">Custom</option></select>`)}</div><p class="sub" id="op_how"></p>
    ${OPT_MODES.map(([k,t,d])=>`<label class="sw"><span>${t}<small>${d}</small></span><input type="checkbox" role="switch" data-mode="${k}"${O.modes[k]?" checked":""}></label>`).join("")}
    <div class="btns"><button type="button" class="chip" id="op_export">${ic("save")}Save every round as a file</button></div>`)}`;
  // "Write the prompts" is the gold button of an empty page; after that it is "Start again", next to the round
@@ -1036,7 +1085,7 @@ render.optimize=()=>{const v=$("#view-optimize"),{esc,ic,plural}=UI;
   if(sb.parentElement!==home)home.append(sb);sb.className=has?"txt":"shutter row";sb.disabled=busy;sb.innerHTML=has?"Start again":`<span class="lens">${UI.small(O.n,0)}</span><span><strong>Write ${plural(O.n,"prompt")}</strong><small>and make a picture of each</small></span>`;
   ev.hidden=!has||old;ev.disabled=busy||n<1;$(".lens",ev).innerHTML=UI.small(O.n,n);$("#op_votes").textContent=n?`the next round from ${plural(n,"vote")}`:"Vote first: Good or Bad";
   $("#op_cont").hidden=!old;$("#op_cont").disabled=busy;$("#op_cont .lens").innerHTML=UI.small(1,0);$("#ol_r").hidden=!has;$("#op_gen").textContent=old?O.history[viewing].gen:O.gen;
-  b[0].textContent=OMTMake.nameOf(mSel);b[1].textContent=O.n;b[2].textContent=O.level[0].toUpperCase()+O.level.slice(1);$("#op_guide").textContent=guideText(md0());
+  b[0].textContent=OMTMake.nameOf(mSel);b[1].textContent=O.n;b[2].textContent=O.level[0].toUpperCase()+O.level.slice(1);$("#op_guide").textContent=guideText(md0());$("#op_how").textContent=`Quick pictures take ${quickSteps(md0().defaults)} steps, at 768 pixels.`;
   $("#op_hist").innerHTML=O.history.length?O.history.map((h,k)=>`<button type="button" data-h="${k}" aria-pressed="${viewing===k}" aria-label="Round ${h.gen}">${h.gen}</button>`).join("")+`<button type="button" data-h="now" aria-pressed="${!old}">${O.gen}, newest</button>`:"";
   $("#op_viewing").textContent=old?"An earlier round. Your votes on it are kept as they were.":"";};
  const sync=()=>{O.describe=$("#op_desc").value;O.avoid=$("#op_avoid").value;O.style=$("#op_style").value;O.n=Math.max(2,Math.min(12,+$("#op_n").value||6));O.seedBase=+$("#op_seed").value||1000;O.model=md0().id||"";optSave(O);bar();};
@@ -1055,7 +1104,7 @@ render.optimize=()=>{const v=$("#view-optimize"),{esc,ic,plural}=UI;
   const W=d.width||1024,H=d.height||1024,k=full?1:768/Math.max(W,H);delete x.err;
   try{const pr=await labPrompt(x),av=$("#op_avoid");
    const r=await genImage({repo_id:repo,model_id:md.id||null,...pr,...(av?OMTPriv.field(av,"negative_prompt"):{negative_prompt:O.avoid}),
-    width:r32(W*Math.min(1,k)),height:r32(H*Math.min(1,k)),steps:full?(d.steps||30):12,guidance:d.guidance??4,
+    width:r32(W*Math.min(1,k)),height:r32(H*Math.min(1,k)),steps:full?(d.steps||30):quickSteps(d),guidance:d.guidance??4,
     seed:x.seed,device:state.settings.device,dtype:state.settings.dtype},null,"",{quiet:true,later:true});
    if(r&&r.job){x.job=r.job;if(full)x.jobFull=true;LAB.wait(x);}else x.err="Not sent";}
   catch(e){x.err="Not sent: "+e.message;}
@@ -1222,6 +1271,14 @@ const jobDoing=j=>{const p=String(j.phase||"");if(/^queued/.test(p))return/film 
 const upFor=s=>{const m=Math.floor(s/60),h=Math.floor(m/60),d=Math.floor(h/24);
  return!m?"less than a minute":!h?`${m} min`:!d?`${h} h${m%60?` ${m%60} min`:""}`:`${d} day${d>1?"s":""}${h%24?` ${h%24} h`:""}`;};
 const jobModel=m=>{const w=/^writer: (?:.*\/)?([^:]+)/.exec(String(m||""));return w?w[1]:OMTMake.short(m);};
+// under a job's name: which model, how large
+const jobSize=j=>[j.hidden?"In a hidden stack":jobModel(j.model),j.size?String(j.size).replace("x","\u00a0×\u00a0"):"",j.frames?`${j.frames} pictures`:""].filter(Boolean).join(", ");
+// its first words, where prompts may be seen
+const jobSaid=j=>(OMTPriv.unlocked||!OMTPriv.hiding)&&!j.hidden&&j.prompt?OMTMake.words({prompt:j.prompt,model:j.model}):"";
+const waitingJob=j=>/^queued/i.test(j.phase||""),nth=n=>n+(n%100>10&&n%100<14?"th":["th","st","nd","rd"][n%10]||"th");
+// the jobs in line, told apart: id -> [name, what stands under it]. First come, first served, so the list is the line. at: a time in words
+const waitRows=(l,at)=>{let n=0;return new Map(l.filter(waitingJob).map(j=>{const said=jobSaid(j),name=jobWords(j)[1],place=/film run/.test(j.phase)?jobDoing(j):++n===1?"Next in line":nth(n)+" in line",what=[said?name:"",jobSize(j)].filter(Boolean).join(", ");
+ return[j.id,[said||name,[place,what,said?"":`Handed in ${at(j.started)}`].filter(Boolean).join(". ")]];}));};
 const realError=e=>e.level==="error"&&!/ CANCELLED after /.test(String(e.msg));   // a cancel is written down as an error, but nothing went wrong
 /* end activity */
 const _so=window._sentOpen||(window._sentOpen=new Set());   // the open "What was sent" folds, by job
@@ -1242,15 +1299,15 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
   <div><h2>Finished</h2><div id="rn_recent"></div><h2>Log</h2><label class="sw"><span>Only errors and warnings</span><input type="checkbox" id="rn_err" checked></label><div id="rn_log"></div></div></div>`;
  const put=(e,h)=>{if(!e||e._h===h)return false;e._h=h;e.innerHTML=h;return true;},tm=t=>t?new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"";
  const long=x=>x<90?plural(Math.max(1,Math.round(x)),"second"):upFor(x),see=()=>OMTPriv.unlocked||!OMTPriv.hiding,small=f=>`/api/thumb/${encodeURIComponent(f)}`;
- const sizeOf=j=>[j.hidden?"In a hidden stack":jobModel(j.model),j.size?String(j.size).replace("x","\u00a0×\u00a0"):"",j.frames?`${j.frames} pictures`:""].filter(Boolean).join(", ");
  // ---- being made, and waiting ----
- const card=j=>waitingJob(j)?`<div class="now wait"><span class="w"><b></b><small></small></span><button type="button" class="txt" data-cancel="${esc(j.id)}">Remove</button></div>`
+ const card=j=>waitingJob(j)?`<div class="now wait"><span class="w"><b data-cut></b><small></small></span><button type="button" class="txt" data-cancel="${esc(j.id)}">Remove</button></div>`
   :`<div class="now"><button type="button" class="pic" data-open="${esc(j.id)}" aria-label="Watch it being made" disabled><span class="pv"></span><span class="g"></span></button><span class="w"><b></b><small></small><small class="do"></small></span>${QUIET.test(j.kind)?"":`<button type="button" class="txt" data-cancel="${esc(j.id)}">Cancel</button>`}<div class="more"></div></div>`;
  const drawNow=d=>{const steps=d.running.filter(j=>/^film-\w+\./.test(j.id)),l=d.running.filter(j=>!steps.includes(j)||!d.running.some(u=>j.id.startsWith(u.id+"."))).sort((a,b)=>waitingJob(a)-waitingJob(b)),box=$("#rn_now");
   const key=l.map(j=>j.id+waitingJob(j)).join();if(box._k!==key){box._k=key;box.innerHTML=l.map(card).join("")||`<div class="now idle"><p>Nothing is being made.</p><a class="chip" href="#/">Make something</a></div>`;}
-  l.forEach((j,i)=>{const c=box.children[i],[name]=jobWords(j),on=steps.find(x=>x.id.startsWith(j.id+".")&&!waitingJob(x))||j,film=j.kind==="film";put($(".w b",c),esc(waitingJob(j)?jobWords(j)[1]:name));
-   if(waitingJob(j))return put($(".w small",c),esc([jobDoing(j),j.hidden?"":jobModel(j.model)].filter(Boolean).join(". ")));
-   put($(".w small",c),esc(film?jobDoing(j):sizeOf(j)));put($(".do",c),esc(film&&on!==j?`${jobWords(on)[0]}: ${jobDoing(on).toLowerCase()}`:film?"":jobDoing(j)));
+  const wait=waitRows(l,tm);
+  l.forEach((j,i)=>{const c=box.children[i],[name]=jobWords(j),on=steps.find(x=>x.id.startsWith(j.id+".")&&!waitingJob(x))||j,film=j.kind==="film",w=wait.get(j.id);put($(".w b",c),esc(w?w[0]:name));
+   if(w)return put($(".w small",c),esc(w[1]));
+   put($(".w small",c),esc(film?jobDoing(j):jobSize(j)));put($(".do",c),esc(film&&on!==j?`${jobWords(on)[0]}: ${jobDoing(on).toLowerCase()}`:film?"":jobDoing(j)));
    const s=OMTMake.left(on),n=on.total||8;put($(".g",c),ring(Math.min(50,n),on.total?on.step||0:0,9)+(s!=null?`<b>${clock(s)}</b>`:""));if(on.preview)put($(".pv",c),`<img src="${esc(on.preview)}" alt="" data-vw>`);
    const b=$(".pic",c);b.disabled=!(film||on.preview);
    const quiet=d.now-(on.heartbeat||on.started),stuck=(on.phase==="denoising"&&quiet>180)||(on.phase==="loading"&&quiet>900)||(/ComfyUI/.test(on.phase||"")&&quiet>240)||(on.phase==="decoding"&&quiet>600);
@@ -1272,10 +1329,10 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
  const SOME=10,bad=j=>j.status!=="done",ENDED={error:"Failed",interrupted:"Cut off by a restart",cancelled:"Cancelled"};
  const drawDone=d=>{const l=d.recent,shown=ACT.all?l:l.slice(0,SOME),box=$("#rn_recent");
   const h=shown.map(j=>{const it=j.file&&state.library.find(i=>i.file===j.file),look=it&&(it.faults||[]).length&&!it.mark,name=jobWords(j)[1],took=j.finished?long(j.finished-(j.began||j.started)):"";
-    const words=(OMTPriv.unlocked||!OMTPriv.hiding)&&!j.hidden&&j.prompt?OMTMake.words({prompt:j.prompt,model:j.model}):"";
+    const words=jobSaid(j);
     return`<div class="did${bad(j)?" bad":""}">${j.file?`<button type="button" class="pic" data-file="${esc(j.file)}" aria-label="Open this ${esc(name.toLowerCase())}"><img src="${small(j.file)}" alt="" loading="lazy"></button>`:`<span class="pic">${ic(j.status==="error"?"flag":bad(j)?"x":"ok")}</span>`}
      <details data-fin="${esc(j.id)}"${ACT.open.has(j.id)?" open":""}><summary><span><b data-cut>${esc(words||name)}</b><small>${esc([ENDED[j.status]||"",words?name:"",j.hidden?"":jobModel(j.model)].filter(Boolean).join(", "))}</small></span>${look?`<i class="why">${ic("flag")}<span class="sr">Needs a look</span></i>`:""}</summary>
-      <p class="sub">${esc([`${UI.day(j.started*1000)}, ${tm(j.started)}`,took?`took ${took}`:"",sizeOf(j),j.seed!=null?`seed ${j.seed}${j.seed_asked!=null?` (you asked for ${j.seed_asked})`:""}`:""].filter(Boolean).join(". "))}</p>${j.error?`<p class="sub bad">${esc(UI.plain(j.error).slice(0,400))}</p>`:""}${sentHtml(j)}</details></div>`;}).join("")
+      <p class="sub">${esc([`${UI.day(j.started*1000)}, ${tm(j.started)}`,took?`took ${took}`:"",jobSize(j),j.seed!=null?`seed ${j.seed}${j.seed_asked!=null?` (you asked for ${j.seed_asked})`:""}`:""].filter(Boolean).join(". "))}</p>${j.error?`<p class="sub bad">${esc(UI.plain(j.error).slice(0,400))}</p>`:""}${sentHtml(j)}</details></div>`;}).join("")
    +(l.length>SOME?`<button type="button" class="chip" data-all>${ACT.all?"Show fewer":`Show all ${l.length}`}</button>`:"");
   if(put(box,h||`<p class="sub">Nothing yet.</p>`)){wireSent("#rn_recent");$$("details[data-fin]",box).forEach(e=>e.addEventListener("toggle",x=>{if(x.target===e)e.open?ACT.open.add(e.dataset.fin):ACT.open.delete(e.dataset.fin);}));}};
  $("#rn_recent").onclick=e=>{const f=e.target.closest("[data-file]");if(e.target.closest("[data-all]")){ACT.all=!ACT.all;if(window.omtJobs)drawDone(omtJobs);}
@@ -1292,7 +1349,7 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
  drawLog();if(window.omtJobs&&omtJobs.sys)draw(omtJobs);OMTMake.timed();if(window.omtJobsKick)omtJobsKick(0);
 };
 // the Activity tab: the ring turns with the job on the card, the badge counts what waits behind it
-const waitingJob=j=>/^queued/i.test(j.phase||""),QUIET=/^(direct|write|rewrite|evolve|order|describe|fable|meld-write)$/;   // QUIET: the AI writers, seconds long
+const QUIET=/^(direct|write|rewrite|evolve|order|describe|fable|meld-write)$/;   // QUIET: the AI writers, seconds long
 addEventListener("omt:jobs",e=>{const run=e.detail.running.filter(j=>!QUIET.test(j.kind));UI.tabs({job:run.find(j=>!waitingJob(j))||null,waiting:run.filter(waitingJob).length});});
 addEventListener("omt:jobs-error",()=>UI.tabs({job:null,waiting:0}));
 
@@ -1301,4 +1358,6 @@ let leftAt=0;document.addEventListener("visibilitychange",()=>{if(document.hidde
 
 // ---- boot ----
 (async()=>{load();try{state.models=await(await fetch("/api/models",{cache:"no-store"})).json();}catch(e){state.models=[];}
- try{await castMigrate();}catch(e){}route();refreshLib();})();
+ try{await castMigrate();}catch(e){}
+ if(document.readyState==="loading")await new Promise(r=>document.addEventListener("DOMContentLoaded",r,{once:true}));   // Library, More and others are drawn by scripts after this one
+ route();refreshLib();})();

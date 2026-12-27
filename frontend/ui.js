@@ -12,7 +12,7 @@
   return k<=0?"Today":k===1?"Yesterday":k<7?d.toLocaleDateString(undefined,{weekday:"long"}):d.toLocaleDateString(undefined,{day:"numeric",month:"long",...(d.getFullYear()!==n.getFullYear()?{year:"numeric"}:{})});};
 
  // an error as a sentence: Python's class names say nothing to the person reading it (the log keeps them)
- const plain=t=>{t=String(t??"").replace(/(?:[\w.]+\.)?\w*(?:Error|Exception): /g,"").trim();return t?t[0].toUpperCase()+t.slice(1):"";};
+ const plain=t=>{t=String(t??"").replace(/(?:[\w.]+\.)?\w*(?:Error|Exception): /g,"").replace(/^director: /,"").trim();return t?t[0].toUpperCase()+t.slice(1):"";};
 
  const IC={
   make:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>',library:'<path d="M3 4h9v7H3zM15 4h6v7h-6zM3 14h5v6H3zM11 14h10v6H11z"/>',

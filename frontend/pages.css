@@ -124,7 +124,7 @@ main .screen .vw-x{inset:0;width:100%;height:100%;border-radius:0;background:non
 .now .w b{display:block;font:600 18px/1.25 var(--cond)}.now .w small{display:block;font-size:15px;line-height:1.35;color:var(--mut);font-variant-numeric:tabular-nums}
 .now .txt{flex:none}
 .now .more{flex:1 0 100%;padding:4px 6px 12px 14px}.now .more:empty{display:none}.now .more .sub{margin-top:8px;overflow-wrap:anywhere}
-.now.wait{padding:4px 10px 4px 16px;background:none;box-shadow:inset 0 0 0 1px var(--line)}
+.now.wait{padding:4px 10px 4px 16px;background:none;box-shadow:inset 0 0 0 1px var(--line)}.now.wait .w b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .now.idle{justify-content:space-between;padding:14px;color:var(--mut)}.now.idle p{margin:0}.now.idle .chip{color:var(--ink);text-decoration:none}
 .lost .now{opacity:.5}
 .box{padding:16px;border-radius:18px;background:var(--low)}

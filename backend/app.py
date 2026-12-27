@@ -827,7 +827,7 @@ class DirectReq(BaseModel):
     idea_ref: str | None = None           # hidden prompts: an ✨ rewrite of the idea / style box held on the server (Task 9)
     style_ref: str | None = None
     draft: list = []                      # current beats to upgrade: [{title, scene, motion, seconds}]
-    deep: bool = False                    # let the writer reason first (better beats, ~1 min instead of ~10 s)
+    deep: bool = False                    # let the writer reason first (better beats, ~100 s instead of ~25 s)
 
 @app.get("/api/routes")
 def routes(): return {"routes": ROUTES, "clip_max": CLIP_MAX, "frame_rule": FRAME_RULE, "has_sound": HAS_SOUND}
@@ -965,12 +965,13 @@ def direct(r: DirectReq, request: Request = None):
         if _rsi_wr(): sys, user = _rsi_writer_rules(sys, user, trig, sound)   # RSI_WRITER_RULES
         obj = None; best = None
         for attempt in range(2):   # forced-JSON output; one retry (cooler sampling) if a reply still does not parse
+            think = r.deep and attempt == 0   # what it thinks counts against the limit (about 3,400 tokens for six beats): room of its own, and the second try answers straight away
             req = urllib.request.Request(WRITER_URL, data=json.dumps(dict(
-                model=_writer_pick(), **({} if r.deep else WRITER_EXTRA), response_format={"type": "json_object"},
-                temperature=(0.7 if r.draft else 0.85) - 0.25 * attempt, max_tokens=min(6000, 500 + n * 350),
+                model=_writer_pick(), **({} if think else WRITER_EXTRA), response_format={"type": "json_object"},
+                temperature=(0.7 if r.draft else 0.85) - 0.25 * attempt, max_tokens=min(6000, 500 + n * 350) + (6000 if think else 0),
                 messages=[dict(role="system", content=sys), dict(role="user", content=user)])).encode(),
                 headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=max(WRITER_TIMEOUT, 240)) as f: data = json.load(f)
+            with urllib.request.urlopen(req, timeout=max(WRITER_TIMEOUT, 330 if think else 240)) as f: data = json.load(f)
             txt = data["choices"][0]["message"]["content"] or ""
             if "</think>" in txt: txt = txt.split("</think>")[-1]
             for lo, hi in (("{", "}"), ("[", "]")):
@@ -986,7 +987,7 @@ def direct(r: DirectReq, request: Request = None):
             _event(f"director reply was not valid JSON (attempt {attempt + 1}); retrying", "warn")
         if obj is None: obj = best
         if isinstance(obj, list): obj = {"beats": obj}
-        if not isinstance(obj, dict): raise ValueError("no JSON in the director's answer")
+        if not isinstance(obj, dict): raise ValueError("the writer's answer broke off before the beats were complete. Try again" + (", or turn Think first off." if r.deep else "."))
         raw = obj.get("beats") or obj.get("shots") or []
         if _rsi_wr() and trig: raw = _rsi_fix_trig(raw, trig)   # RSI_WRITER_RULES
         beats = []
@@ -1424,6 +1425,30 @@ def image(r:ImgReq, request: Request = None):
     except Exception as e: return _err(e)
     finally: _gpu.release()
 
+class BatchReq(BaseModel):
+    shared: dict = {}; each: list[dict] = []   # what the pictures have in common (ImgReq fields), and what differs per picture
+@app.post("/api/batch")
+def image_batch(r: BatchReq, request: Request):
+    """A whole batch of pictures in one request, so a page that closes right after the tap can't cut it short. Each gets its place
+    in line, in this order; the first one refused ends it, and its answer says why (410, as for one picture: its words have expired on the
+    server). A picture may name an earlier one of the batch by the id the page gave it ("job:<id>", sheet), also when that id was taken and
+    the job got another."""
+    out, real, code = [], {}, 200
+    for e in r.each:
+        try: q = ImgReq(**{**r.shared, **e, "background": True})
+        except ValueError as x: out.append({"ok": False, "error": "; ".join(f"{'.'.join(map(str, f['loc']))}: {f['msg']}" for f in x.errors())}); break
+        mine = q.job
+        try:
+            q.sheet = [real.get(i, i) for i in q.sheet]
+            q.reference_images = ["job:" + real.get(s[4:], s[4:]) if isinstance(s, str) and s.startswith("job:") else s for s in q.reference_images]
+            a = image(q, Request({**request.scope}))   # (its own copy: a render notes in it which stack it may go into)
+        except Exception as x: a = _err(x, prog=False)   # nobody can make sense of it: those before it are in line, so their ids are told
+        out.append(a if isinstance(a, dict) else json.loads(a.body)); code = getattr(a, "status_code", 200)
+        if not out[-1].get("ok"): break
+        real[mine] = out[-1]["job"]
+    said = {"ok": len(out) == len(r.each) and all(a.get("ok") for a in out), "jobs": out}
+    return JSONResponse(said, status_code=410) if code == 410 else said
+
 class ExtendReq(BaseModel):
     image: str                       # "/out/<file>" or a data URL
     left: float = 0; right: float = 0; top: float = 0; bottom: float = 0   # how much to add, % of the picture's width / height
@@ -1782,6 +1807,20 @@ def _lib_add(**e):
     e.setdefault("t", time.time())
     with _LIB_LOCK, open(_LIB_FILE, "a") as f: f.write(json.dumps(e) + "\n")
     _CHECKS.poke()
+def _lib_rev():
+    """A number that is another one after every change to a library item, a mark or a stack. An open page gets it with /api/jobs, and
+    asks for its list again when it is not the one its list was read at: made, deleted, marked or hidden on another device."""
+    t = 0
+    for p in (_LIB_FILE, _MARKS.path, stacks.STORE.path):
+        try: st = os.stat(p); t += st.st_mtime_ns + st.st_size
+        except OSError: pass
+    try:   # files put into out/ or taken out by hand: counted, because the job list is saved there too and is no news of the library
+        m = os.stat(OUT_DIR).st_mtime_ns
+        if _OUT_SEEN[0] != m: _OUT_SEEN[:] = [m, sum(n.lower().endswith(_JOIN_IMG + _JOIN_VID) for n in os.listdir(OUT_DIR))]
+        t += _OUT_SEEN[1]
+    except OSError: pass
+    return format(t, "x")
+_OUT_SEEN = [None, 0]   # when out/ last changed, and how many pictures and clips were in it then
 def _lib_items():
     idx = {}
     try:
@@ -1831,6 +1870,7 @@ def _lib_shapes(page):
 @app.get("/api/library")
 def library(request: Request, limit: int = 300, offset: int = 0, kind: str = "", mark: str = "", files: str = ""):   # files: only these, "a.png|b.mp4"
     un = stacks.unlocked(request); more = {}; full = "_MARKS" in globals()   # (older test stubs exec library without the marks)
+    if full: more["lib"] = _lib_rev()   # read before the list: a change in between is asked for once more, not missed
     items = [e for e in _lib_items() if not stacks.is_hidden(e["file"], un)]
     if full: more["counts"], items = _lib_marked(items, mark)
     items = [e for e in items if (not kind or e["kind"] == kind) and (not files or e["file"] in files.split("|"))]
@@ -1843,13 +1883,16 @@ class MarkReq(BaseModel):
     files: list = []; mark: str|None = None
 @app.post("/api/marks")
 def marks_set(r: MarkReq, request: Request):
-    """Good, bad, or neither (mark: null) on library files. A hidden file gets the same answer as a missing one."""
-    try: files = _visible_files(r.files, request)
-    except _FileErr as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=404)
-    if not files: return JSONResponse({"ok": False, "error": "no files given"}, status_code=400)
+    """Good, bad, or neither (mark: null) on library files. One that is gone does not stop the others: it is counted, never named,
+    and a hidden file gets the same answer as a missing one."""
+    files, gone = [], 0
+    for f in r.files:
+        try: files += _visible_files([f], request)
+        except _FileErr: gone += 1
+    if not files: return JSONResponse({"ok": False, "error": ("It is" if gone == 1 else "They are") + " not on the server any more." if gone else "no files given"}, status_code=404 if gone else 400)
     try: _MARKS.set(files, r.mark)
     except ValueError as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
-    return {"ok": True, "files": files, "mark": r.mark}
+    return {"ok": True, "files": files, "mark": r.mark, **({"gone": gone} if gone else {})}
 
 @app.get("/api/thumb/{fn}")
 def thumb(fn: str, request: Request, big: int = 0):   # big=1: up to 1280 px, for the viewfinder
@@ -2773,7 +2816,7 @@ def jobs(request: Request, preview: int = 1):
         for j in running + recent:   # a failure's text can quote the prompt (writer exceptions, refusals): neutral unless known-neutral
             if j.get("error") and not _neutral_error(j["error"]) and j["error"] != filmrun.HIDDEN: j["error"] = privacy.HIDDEN_ERROR
     return {"now": now, "boot": _BOOT, "gpu_busy": _gpu.locked(), "sys": _sys(), "autohib": _hib_state(),
-            "running": running, "recent": recent}
+            "running": running, "recent": recent, **({"lib": _lib_rev()} if "_lib_rev" in globals() else {})}
 
 @app.get("/api/timings")
 def timings(): return {"ok": True, **_TIMES.table()}
