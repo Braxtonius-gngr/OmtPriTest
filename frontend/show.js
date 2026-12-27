@@ -761,6 +761,7 @@ function settle(jid,r){const s=sessionOf(jid);if(!s||!isObj(r))return false;jid=
  // the server used another id (the page's one was taken): the panel follows that one
  if(typeof r.job==="string"&&r.job&&r.job!==jid&&s.jobs.includes(jid)){const k=s.jobs.indexOf(jid);s.jobs[k]=r.job;s.resub[r.job]=s.resub[jid];
   s.added[r.job]=s.added[jid];jid=r.job;}
+ if(r.ok&&r.background)return true;   // taken in: it runs without this page, and the poll follows it
  const files=Array.isArray(r.files)?r.files.filter(f=>typeof f==="string"&&f):typeof r.file==="string"&&r.file?[r.file]:[];
  s.settled[jid]={ok:!!r.ok,files,error:r.ok?"":(r.cancelled?"Cancelled":String(r.error||"failed"))};
  if(s===MS.cur&&MR.isOpen()){mPush();mSchedule(300);}return true;}
@@ -776,6 +777,10 @@ function miniOpen(o){const jid=String(o.jobId||newJobId(o.kind));
   settled:{},resub:{},reached:0,gone:false,note:"",againBusy:false,added:{[jid]:Date.now()},seen:{},firstOk:0,lost:false,seenEnd:false};
  if(typeof o.resubmit==="function")s.resub[jid]=o.resubmit;
  MS.list.push(s);
+ // quiet: the page itself shows the render (Make's viewfinder, the makers) and the big panel opens when it is tapped there or on
+ // the pill. "Open the big progress panel by itself" (More, this device only) brings back the panel that jumps up.
+ let big=false;try{big=localStorage.getItem("omt_bigshow")==="1";}catch(e){}
+ if(!MR.isOpen()&&!big){trimSessions();return jid;}
  // one panel at a time: a panel already showing parks on the pill and the new one takes its place, built at once;
  // the build-up plays only when the panel was closed
  const wasOpen=MR.isOpen(),build=!wasOpen&&canMiniBuild(o.from);
@@ -818,7 +823,7 @@ async function miniAgain(){const s=MS.cur,m=mModel();if(!s||!m||s.againBusy)retu
   try{return await resubmit(nid);}catch(e){return e instanceof TypeError?null:{ok:false,error:"the server answered with an error"};}};   // null: the connection dropped; the job may still be running
  let d;
  if(p&&p.repeatable===false&&typeof resubmit==="function")d=await viaPage();
- else{const r=await mPost("/api/jobs/"+enc(old)+"/again?job="+enc(nid),{});
+ else{const r=await mPost("/api/jobs/"+enc(old)+"/again?job="+enc(nid)+"&background=1",{});
   if(r.status===409||r.status===404){const n2=newJobId(s.kind);if(s.jobs[0]===nid){s.jobs=[n2];s.added[n2]=Date.now();s.resub[n2]=resubmit;}nid=n2;d=await viaPage();}
   else if(r.status===0)d=null;else d=r.d;}
  s.againBusy=false;

@@ -93,3 +93,15 @@ def first_frame(src, dst, ffmpeg, px=320):
     finally:
         try: os.remove(tmp)
         except OSError: pass
+
+
+def shrink(src, dst, px, quality):
+    """A picture as a JPEG of at most `px` at `dst`, never enlarged. False (and no file) when it can't be read, as while it is being written."""
+    fd, tmp = tempfile.mkstemp(suffix=".jpg", dir=os.path.dirname(dst)); os.close(fd)
+    try:
+        with Image.open(src) as im: im = im.convert("RGB")
+        im.thumbnail((px, px)); im.save(tmp, "JPEG", quality=quality); os.chmod(tmp, 0o644); os.replace(tmp, dst); return True
+    except (OSError, SyntaxError, ValueError): return False      # (Pillow raises SyntaxError for a broken PNG)
+    finally:
+        try: os.remove(tmp)
+        except OSError: pass

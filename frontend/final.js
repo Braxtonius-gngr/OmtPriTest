@@ -34,10 +34,10 @@
   let own=null,base="",last=null,t=null,seq=0,force=false;
   const body=box.querySelector(".fp-body"),count=box.querySelector(".fp-n");
   const draw=()=>{if(own!=null)return;const j=last;
-   if(OMTPriv.hiding||j&&j.hidden){count.textContent="· hidden";drawLock(body);return;}
+   if(OMTPriv.hiding||j&&j.hidden){count.textContent="hidden";drawLock(body);return;}
    if(!j){body.innerHTML=`<div class="hint">${esc(opt.empty||"Write a prompt to see it here.")}</div>`;count.textContent="";return;}
    if(j.error){body.innerHTML=`<div class="fp-bad">${esc(j.error)}</div>`;count.textContent="";return;}
-   const add=(j.parts||[]).filter(p=>p.by==="omt");count.textContent=add.length?`· ${add.length} added by OMT`:"· only your words";
+   const add=(j.parts||[]).filter(p=>p.by==="omt");count.textContent=add.length?`${add.length} ${add.length===1?"part":"parts"} added by OMT`:"only your words";
    body.innerHTML=`<div class="fp-text">${(j.parts||[]).map(p=>p.by==="omt"?`<mark title="${esc(p.why)}">${esc(p.text)}</mark>`:esc(p.text)).join("")}</div>
     ${add.length?`<ul class="fp-why">${add.map(p=>`<li><mark>${esc(p.text.trim().length>48?p.text.trim().slice(0,46)+"…":p.text.trim())}</mark> ${esc(p.why)} ${off(p.switch)}</li>`).join("")}</ul>`:""}
     ${j.negative&&j.negative.trim()?`<div class="hint">Negative prompt: ${esc(j.negative)}${j.negative_why?` <em>(${esc(j.negative_why)})</em> ${/^LTX/.test(j.negative_why)?off("video_negative"):""}`:""}</div>`:""}
@@ -51,7 +51,7 @@
     if(!r.ok){b.disabled=false;b.insertAdjacentHTML("afterend",` <span class="fp-bad">Could not save the switch: ${esc(r.error||"refused")}</span>`);return;}
     panels.forEach(p=>p.box.isConnected&&p.refresh(true));});
    const e=body.querySelector(".fp-edit");if(e)e.onclick=()=>edit(j.prompt);};
-  const edit=text=>{own=text;count.textContent="· edited by you";
+  const edit=text=>{own=text;count.textContent="edited by you";
    body.innerHTML=`<textarea class="fp-own" rows="5" aria-label="Exact prompt, sent as written"></textarea><div class="hint">Sent exactly as written here; OMT adds nothing.${opt.editNote?" "+esc(opt.editNote):""}</div><button type="button" class="ghost fp-back">Back to automatic</button>`;
    const a=body.querySelector("textarea");a.value=text;a.focus();a.addEventListener("input",ev=>{ev.stopPropagation();own=a.value;});
    body.querySelector(".fp-back").onclick=()=>{own=null;draw();refresh();};};

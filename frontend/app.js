@@ -65,9 +65,10 @@ const idbDel=id=>idbTx("readwrite",s=>s.delete(id));
 const PAGE={make:"make",image:"make",video:"make",library:"library",film:"film",activity:"activity",running:"activity",box:"activity",
  more:"more",optimize:"optimize",captions:"captions",settings:"settings"};
 const HOLDS={make:["image","video"],activity:["running","box"]},UNDER={optimize:"more",captions:"more",settings:"more"};
-function route(){const r=location.hash.replace(/^#\/?/,"")||"make",p=PAGE[r]||"make",holds=p==="make"&&r!=="make"?[r==="video"?"video":"image"]:HOLDS[p]||[p];
+function route(){const r=location.hash.replace(/^#\/?/,"")||"make",p=PAGE[r]||"make",holds=HOLDS[p]||[p];
  $$(".page").forEach(x=>x.classList.toggle("on",x.id==="p-"+p));$$(".view").forEach(v=>v.classList.toggle("on",holds.includes(v.id.slice(5))));
- document.body.dataset.page=p;UI.tabs({on:UNDER[p]||p});holds.forEach(k=>render[k]());}
+ document.body.dataset.page=p;UI.closeAll();UI.tabs({on:UNDER[p]||p});holds.forEach(k=>render[k]());
+ if(p==="make"){if(r==="video")OMTMake.mode("clip");OMTMake.visit();}}
 addEventListener("hashchange",route);
 
 const repoOf=m=>state.settings.repoOverrides[m.id]||m.repo_id;
@@ -105,7 +106,7 @@ const post=async(u,b)=>(await fetch(u,{method:"POST",headers:{"Content-Type":"ap
 const freshSeed=s=>s==null?s:Math.floor(Math.random()*2**31);   // Again (R4): the same request, a new take
 // AI rewrite lives in rewrite.js (shared ✨ corner button on every prose box)
 // inline maker/goal guidance for a model
-const guideText=md=>(md&&md.guidance)?("💡 "+md.guidance):"";
+const guideText=md=>(md&&md.guidance)?md.guidance:"";
 const ipFields=md=>({ip_repo:md.ip_repo||null,ip_subfolder:md.ip_subfolder||null,ip_scale:md.ip_scale??null,
  ip_weight:md.ip_weight||null,ip_encoder:md.ip_encoder||null,cn_repo:md.cn_repo||null});
 // reference-capable t2i models (edit mode or IP-Adapter)
@@ -128,12 +129,29 @@ function live(busy,label,jid){
    if(busy)busy.textContent=`${label} — ${txt} · ${el}s`;
    bi.style.width=(p.phase==="denoising"?pct:(p.phase==="loading"?6:(p.phase==="decoding"?97:0)))+"%";
    lt.textContent=`${txt} · ${el}s · started ${new Date(t0).toLocaleTimeString()}`;
+   if(p.phase==="done"&&window.omtJobsKick)omtJobsKick(50);
    if(p.preview&&pv.dataset.src!==p.preview){pv.dataset.src=p.preview;pv.innerHTML=`<img src="${p.preview}">`;}
-  }catch(e){const g=Math.round((Date.now()-lastOk)/1000);if(g>=6)lt.textContent=`⚠️ lost contact with the server for ${g}s. The job may still be running: see the Running tab.`;}};
+  }catch(e){const g=Math.round((Date.now()-lastOk)/1000);if(g>=6)lt.textContent=`Lost contact with the server for ${g} s. The job may still be running: see Activity.`;}};
  const iv=setInterval(tick,300);tick();
  return{job,stop(){stopped=true;clearInterval(iv);box.remove();}};}   // stopped: a reply still on its way must not overwrite "done"
+// ---- a job handed to the server ("background": it answers as soon as the job has its place in line) and followed by its id:
+// activity.js asks /api/jobs for the whole page. Resolves with {ok, job, file, image, video, seed} or {ok:false, error, cancelled}.
+const jobEnd=(j,file)=>file||j.status==="done"?{ok:true,job:j.id,file:file||j.file||null,image:file||j.file?"/out/"+(file||j.file):null,video:file||j.file?"/out/"+(file||j.file):null,seed:j.seed??null,hidden:!!j.hidden}
+ :{ok:false,job:j.id,cancelled:j.status==="cancelled",error:j.status==="cancelled"?"stopped":j.error||"it did not finish"};
+const follow=job=>new Promise(ok=>{let gone=0;const end=r=>{removeEventListener("omt:jobs",look);ok(r);};
+ const look=async e=>{const d=e.detail,j=(d.recent||[]).find(x=>x.id===job);if(j)return end(jobEnd(j));if((d.running||[]).some(x=>x.id===job)){gone=0;return;}
+  if(++gone!==4)return;   // four answers without it: the server keeps the last 100 jobs. Was it filed?
+  let i=null;try{i=((await(await fetch("/api/library?limit=400",{cache:"no-store"})).json()).items||[]).find(x=>x.job===job);}catch(e){gone=0;return;}
+  end(i?jobEnd({id:job,seed:i.seed},i.file):{ok:false,job,error:"the server lost track of it (it may have restarted)"});};
+ addEventListener("omt:jobs",look);if(window.omtJobsKick)omtJobsKick(300);});
+// accepted: r is the server's answer. show.later: the caller hands in the next one now; else wait for the end
+async function ending(r,jid,mini,show){if(show&&show.mk&&r.job!==jid)OMTMake.swap(jid,r.job);const done=follow(r.job).then(f=>{if(mini)safeShow(()=>OMTShow.settle(r.job,f));return f;});
+ if(show&&show.later)return{ok:true,job:r.job};const f=await done;if(!f.ok)throw new Error(f.error);return f;}
+const LOST="Lost connection to the server. It may still be making it: see Activity.";
+const tell=t=>UI.toast(t,{ms:9000});
 // show (Task 13): the mini panel for this job, {kind, title, refs, refEls, size, from, batch, expect} (OMTShow.open, mode
 // 'mini'); false: no panel (Prompt Lab tiles and film beats show their own progress). The page's own request is its resubmit.
+// mk: the Make page's batch (make.js), which shows it in the viewfinder.
 const pfxText=()=>state.settings.prefixOn&&String(state.settings.autoPrefix||"").trim()?state.settings.autoPrefix+" ":"";
 async function genImage(o,busy,label="working…",show){
  const st=state.settings,body={...o},pfxRef=st.prefixOn&&st.autoPrefixRef&&st.autoPrefixRefFor===st.autoPrefix?st.autoPrefixRef:null;
@@ -144,21 +162,21 @@ async function genImage(o,busy,label="working…",show){
  else if(pfxRef||(o.prompt_ref&&pfx.trim()))Object.assign(body,await OMTPriv.compose([pfx,o.prompt_ref?{ref:o.prompt_ref}:(o.prompt||"")]," "));
  else if(!o.prompt_ref)body.prompt=pfxText()+(o.prompt||"");
  if(st.rulesOn){const c=await post("/api/check",{prompt:body.prompt,prompt_ref:body.prompt_ref||null,required:st.required,banned:st.banned});
-  if(!c.ok){alert("Rule check: "+(c.issues&&c.issues.length?c.issues.join(", "):c.error||"the prompt does not pass your required / banned words"));return null;}}
- const mini=show!==false&&!!window.OMTShow,jid=mini?OMTShow.newJobId("image"):null;
+  if(!c.ok){tell("Not sent, your rules check: "+(c.issues&&c.issues.length?c.issues.join(", "):c.error||"the prompt does not pass your required and banned words"));return null;}}
+ const mini=show!==false&&!!window.OMTShow,jid=window.OMTShow?OMTShow.newJobId("image"):"ima-"+Date.now(),mk=show&&show.mk;
  if(mini)try{OMTShow.open({mode:'mini',jobId:jid,kind:"image",size:[body.width,body.height],...(show||{}),resubmit:nid=>resubmit(nid)});}catch(e){console.warn("mini show:",e);}   // the show never blocks a render
- const resubmit=nid=>post("/api/image",{...body,seed:freshSeed(body.seed),job:nid});   // Again, when the server can't replay this job
- const L=live(busy,label,jid);
- try{const r=await post("/api/image",{...body,job:jid||L.job});if(mini)safeShow(()=>OMTShow.settle(jid,r));if(!r.ok)throw new Error(r.error);return r;}
+ const resubmit=nid=>post("/api/image",{...body,seed:freshSeed(body.seed),job:nid,background:true});   // Again, when the server can't replay this job
+ if(mk)OMTMake.add(mk,jid);const L=show===false?live(busy,label,jid):null;
+ try{const r=await post("/api/image",{...body,job:jid,background:true});if(mini)safeShow(()=>OMTShow.settle(jid,r));if(!r.ok){if(mk)OMTMake.drop(jid);throw new Error(r.error);}return await ending(r,jid,mini,show);}
  // a dropped connection (TypeError) may leave the job running: the panel keeps following it; any other failure (a non-JSON 5xx) ends it
- catch(e){if(mini&&!(e instanceof TypeError))safeShow(()=>OMTShow.settle(jid,{ok:false,error:e instanceof SyntaxError?"the server answered with an error":(e.message||"failed")}));throw e instanceof TypeError?new Error("lost connection to the server. The job may still be running: see the Running tab"):e;}finally{L.stop();}}
+ catch(e){if(mini&&!(e instanceof TypeError))safeShow(()=>OMTShow.settle(jid,{ok:false,error:e instanceof SyntaxError?"the server answered with an error":(e.message||"failed")}));throw e instanceof TypeError?new Error(LOST):e;}finally{if(L)L.stop();}}
 async function genVideo(o,busy,label="working…",show){
- const mini=show!==false&&!!window.OMTShow,jid=mini?OMTShow.newJobId("video"):null;
- if(mini)try{OMTShow.open({mode:'mini',jobId:jid,kind:"video",title:"Image→Video",size:[o.width,o.height],...(show||{}),resubmit:nid=>resubmit(nid)});}catch(e){console.warn("mini show:",e);}   // the show never blocks a render
- const resubmit=nid=>post("/api/video",{...o,seed:freshSeed(o.seed),job:nid});   // Again, when the server can't replay this job
- const L=live(busy,label,jid);
- try{const r=await post("/api/video",{...o,job:jid||L.job});if(mini)safeShow(()=>OMTShow.settle(jid,r));if(!r.ok)throw new Error(r.error);return r;}
- catch(e){if(mini&&!(e instanceof TypeError))safeShow(()=>OMTShow.settle(jid,{ok:false,error:e instanceof SyntaxError?"the server answered with an error":(e.message||"failed")}));throw e instanceof TypeError?new Error("lost connection to the server. The job may still be running: see the Running tab"):e;}finally{L.stop();}}
+ const mini=show!==false&&!!window.OMTShow,jid=window.OMTShow?OMTShow.newJobId("video"):"vid-"+Date.now(),mk=show&&show.mk;
+ if(mini)try{OMTShow.open({mode:'mini',jobId:jid,kind:"video",title:"Clip",size:[o.width,o.height],...(show||{}),resubmit:nid=>resubmit(nid)});}catch(e){console.warn("mini show:",e);}   // the show never blocks a render
+ const resubmit=nid=>post("/api/video",{...o,seed:freshSeed(o.seed),job:nid,background:true});   // Again, when the server can't replay this job
+ if(mk)OMTMake.add(mk,jid);const L=show===false?live(busy,label,jid):null;
+ try{const r=await post("/api/video",{...o,job:jid,background:true});if(mini)safeShow(()=>OMTShow.settle(jid,r));if(!r.ok){if(mk)OMTMake.drop(jid);throw new Error(r.error);}return await ending(r,jid,mini,show);}
+ catch(e){if(mini&&!(e instanceof TypeError))safeShow(()=>OMTShow.settle(jid,{ok:false,error:e instanceof SyntaxError?"the server answered with an error":(e.message||"failed")}));throw e instanceof TypeError?new Error(LOST):e;}finally{if(L)L.stop();}}
 // ---- uploads: files -> library images (downscaled to ≤1536px, JPEG) ----
 function readImg(file){return new Promise((ok,no)=>{const u=URL.createObjectURL(file),im=new Image();
  im.onload=()=>{const k=Math.min(1,1536/Math.max(im.width,im.height)),c=document.createElement("canvas");
@@ -168,7 +186,7 @@ function readImg(file){return new Promise((ok,no)=>{const u=URL.createObjectURL(
 function uploadBtn(label="Upload images"){return `<label class="upl">${label}<input type="file" accept="image/*" multiple hidden></label>`;}
 async function uploadFiles(files){const ids=[];for(const f of files){try{const b64=await readImg(f);const r=await post("/api/upload",{b64,name:f.name});
   ids.push(r.ok?"s:"+r.file:await idbPut({kind:"image",b64,prompt:"(uploaded) "+f.name,seed:null,local:true}));}
-  catch(e){alert(e.message);}}
+  catch(e){tell(e.message);}}
  await refreshLib();return ids;}
 function wireUploads(root,after){$$(".upl input",root).forEach(inp=>inp.onchange=async()=>{const ids=await uploadFiles([...inp.files]);inp.value="";after&&after(ids);});}
 
@@ -207,7 +225,7 @@ async function castMigrate(){await stacksFetch();
  state.legacyCast=state.legacyCast.filter(x=>!done.has(x));save();}
 
 // the newest 400 items (the reel, the pickers); older ones come with libMore(), and one picked elsewhere through libItem()
-const libRow=e=>({id:"s:"+e.file,kind:e.kind,b64:"/out/"+e.file,thumb:"/api/thumb/"+encodeURIComponent(e.file),prompt:e.prompt||"",model:e.model||null,seed:e.seed,ts:(e.t||0)*1000,file:e.file,server:true,
+const libRow=e=>({id:"s:"+e.file,kind:e.kind,b64:"/out/"+e.file,thumb:"/api/thumb/"+encodeURIComponent(e.file),prompt:e.prompt||"",model:e.model||null,seed:e.seed,ts:(e.t||0)*1000,file:e.file,job:e.job||null,server:true,
  w:e.w,h:e.h,s:e.s,mark:e.mark||null,faults:e.faults||null});
 const LIB_OLD=new Map();   // items outside the newest 400 that a page is working with
 function libItem(id){id=lid(id);const it=state.library.find(i=>i.id===id)||LIB_OLD.get(id);if(it)return it;
@@ -227,8 +245,7 @@ window.libAct=async(id0,a)=>{const id=lid(id0),it=state.library.find(x=>x.id===i
   else{if(!confirm("Delete this item saved only on this device?"))return{ok:false,cancelled:true};await idbDel(id);}
   state.legacyCast=state.legacyCast.filter(x=>x!==id);save();}   // (the server drops a deleted file from every stack, the cast included)
  if(a==="addcast"&&(!it||it.kind==="image")){const c=await castToggle(id);if(!c.ok)return{ok:false,error:c.error};}
- await refreshLib();const r=location.hash.replace(/^#\/?/,"")||"image";
- if(r==="image")(window.redrawRefs?.(),window.redrawImgPickers?.());else if(r==="film")window.redrawCast?.();
+ await refreshLib();if(document.body.dataset.page==="film")window.redrawCast?.();   // (Make redraws itself: "omt:library")
  return{ok:true};};
 
 // 🔊 audio pass: MMAudio writes matching sound for a clip (adds it to silent clips, replaces existing sound)
@@ -236,8 +253,8 @@ async function addSound(src,prompt,busy,stack){const file=String(src).split("/ou
  const pf=prompt&&typeof prompt==="object"?prompt:{prompt:prompt||""};   // {prompt} or {prompt, prompt_ref} (a held motion prompt)
  if(!file)throw new Error("this clip isn't on the server yet");
  const L=live(busy,"sound");
- try{const r=await post("/api/audio",{file:decodeURIComponent(file),...pf,job:L.job,...(stack?{stack}:{})});if(!r.ok)throw new Error(r.error);return r;}
- catch(e){throw e instanceof TypeError?new Error("lost connection to the server. The job may still be running: see the Running tab"):e;}
+ try{const r=await post("/api/audio",{file:decodeURIComponent(file),...pf,job:L.job,background:true,...(stack?{stack}:{})});if(!r.ok)throw new Error(r.error);return await ending(r,L.job,false,null);}
+ catch(e){throw e instanceof TypeError?new Error(LOST):e;}
  finally{L.stop();}}
 const render={};
 function addRes(c,b64,kind,prompt){const d=document.createElement("div");d.className="item";const words=prompt&&typeof prompt==="object"?prompt.prompt||"":prompt||"";d.dataset.prompt=words;
@@ -249,210 +266,104 @@ function addRes(c,b64,kind,prompt){const d=document.createElement("div");d.class
    catch(e){h.textContent="error: "+e.message;b.disabled=false;}};}}
 function applyDefaults(m,ids){const d=m.defaults||{};for(const[k,el]of Object.entries(ids))if(d[k]!==undefined&&$(el))$(el).value=d[k];}
 
-// ---- Image ----
-render.image=()=>{$("#view-image").innerHTML=`
- <div class="card">
-  <label>Model (text→image)</label><select id="im_model">${modelOpts("t2i")}</select>
-  <label id="im_custwrap" style="display:none">Custom HF repo-id</label><input id="im_cust" placeholder="user/repo">
-  <div id="im_refwrap"><label id="im_reflbl">Reference images</label>
-   <div id="im_refs" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
-   <div id="im_i2wrap" style="display:none"><div class="row">
-    <div><label>Follow strength (how hard to keep the reference picture; lower = more change)</label>
-     <input id="im_i2s" type="number" step="0.05" min="0.1" max="1" value="0.55"></div></div></div>
-  </div>
-  <label>Prompt</label><textarea id="im_prompt"></textarea>
-  <div id="im_guide" class="hint"></div>
-  <label>Negative prompt (allowed)</label><input id="im_neg">
-  <div class="row">
-   <div><label>Width</label><input id="im_w" type="number" value="1024"></div>
-   <div><label>Height</label><input id="im_h" type="number" value="1024"></div>
-   <div><label>Steps</label><input id="im_steps" type="number" value="30"></div>
-   <div><label>Guidance (CFG)</label><input id="im_cfg" type="number" step="0.1" value="5"></div></div>
-  <div class="row">
-   <div><label>Seed (blank=random)</label><input id="im_seed"></div>
-   <div><label>Batch seeds (comma)</label><input id="im_batch" placeholder="101,202,303,404"></div>
-   <div><label>LoRA repo-id / path</label><input id="im_lora"></div>
-   <div><label>LoRA strength</label><input id="im_loras" type="number" step="0.05" value="0.75"></div></div>
-  <div class="row">
-   <div><label>Auto-prefix</label><select id="im_pfx">${onOff(state.settings.prefixOn)}</select></div>
-   <div><label>Rules check</label><select id="im_rules">${onOff(state.settings.rulesOn)}</select></div></div>
-  <button id="im_go">Make pictures</button> <span class="hint" id="im_busy"></span>
- </div>
- <div class="card"><h2>Character turnaround</h2>
-  <div class="hint">Pick 1–3 photos of the SAME person (more angles = more accurate) → four clean angles (front, 3/4, back, T-pose) locked to that person, plus one combined sheet. Best accuracy: Qwen-Image 2.1 Omni (35-step), not the turbo.</div>
-  <div id="tr_ref" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px"></div>
-  <div class="row" style="margin-top:10px">
-   <div><label>Model (reference-capable)</label><select id="tr_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
-   <div><label>Seed (blank=random)</label><input id="tr_seed" type="number" value="101"></div>
-   <div><label>Combine into one sheet</label><select id="tr_sheet"><option value="1">yes</option><option value="0">no</option></select></div>
-   <div><label>Match angles to the front view</label><select id="tr_mesh"><option value="0">no</option><option value="1">yes</option></select></div></div>
-  <button id="tr_go">Make 4 angles</button> <span class="hint" id="tr_busy"></span>
-  <div id="tr_res" class="grid"></div>
- </div>
- <div class="card"><h2>Remix / edit a picture</h2>
-  <div class="hint">Edit the base picture. A preset or your own instruction. The source picture is OPTIONAL — add it only when you want to pull something from a second picture (then say so, e.g. "from picture 2").</div>
-  <label>Base picture (the one to edit)</label><div id="rx_base" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
-  <label>Source picture (optional — take something from here)</label><div id="rx_src" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
-  <label>What to do</label><textarea id="rx_what"></textarea>
-  <div id="rx_presets" class="hint">Presets: <button type="button" class="ghost" data-rp="nude">nude</button> <button type="button" class="ghost" data-rp="zoomout">zoom out</button> <button type="button" class="ghost" data-rp="zoomin">zoom in</button> <button type="button" class="ghost" data-rp="hideface">hide face</button> <button type="button" class="ghost" data-rp="showface">show face</button> <button type="button" class="ghost" data-rp="flaccid">flaccid</button> <button type="button" class="ghost" data-rp="erect">erect</button> <button type="button" class="ghost" data-rp="genitals2">genitals from pic 2</button> <button type="button" class="ghost" data-rp="clear">clear</button></div>
-  <div id="rx_cam" style="border:1px solid rgba(127,127,127,.25);border-radius:8px;padding:8px;margin-top:8px">
-   <b>🎥 Camera</b> <span class="hint">Move the camera instead of (or as well as) editing. Using it switches to the QMA camera-angle LoRA (stacked on mzqv v3) and turns off "keep base framing".</span>
-   <div class="row">
-    <div><label>Orbit</label><select id="rx_orbit"><option value="">unchanged</option><option value="front">front, head-on</option><option value="l45">¾ left</option><option value="r45">¾ right</option><option value="l90">side (left)</option><option value="r90">side (right)</option><option value="br">back-right ¾</option><option value="bl">back-left ¾</option><option value="back">from behind</option></select></div>
-    <div><label>Height</label><select id="rx_elev"><option value="">unchanged</option><option value="below">from below, looking up</option><option value="low">low angle</option><option value="eye">eye level</option><option value="high">high angle</option><option value="above">overhead</option></select></div>
-    <div><label>Distance</label><select id="rx_frame"><option value="">unchanged</option><option value="ecu">extreme close-up</option><option value="cu">close-up</option><option value="med">medium</option><option value="full">full body</option><option value="wide">wide</option></select></div></div>
-   <div class="row">
-    <div><label>Centre on</label><select id="rx_focus"><option value="">unchanged</option><option value="face">face</option><option value="upper">chest / upper body</option><option value="torso">torso</option><option value="groin">groin</option><option value="under">underside, looking up</option><option value="legs">legs</option><option value="body">whole body</option></select></div>
-    <div><label>Face</label><select id="rx_face"><option value="">unchanged</option><option value="show">show it clearly</option><option value="hide">hide it</option></select></div>
-    <div><label>Camera move (your words)</label><input id="rx_move" placeholder="e.g. pan down so he's seen head-on, face clear"></div></div>
-   <div class="hint" id="rx_campv"></div>
-   <div class="hint" id="rx_shots">Special shots: <button type="button" class="ghost" data-shot="oyster">🦪 Rocky Mountain Oyster Stare</button> <button type="button" class="ghost" data-shot="pov">👇 POV Stud</button> <button type="button" class="ghost" data-shot="longup">⬆️ Long Shot Up</button></div>
-   <button type="button" class="ghost" id="rx_angles">📸 4 angles: ¾ right, side, ¾ left, from below</button></div>
-  <div id="rx_guide" class="hint"></div>
-  <div class="row">
-   <div><label>Keep base framing exactly</label><select id="rx_keep"><option value="1">yes</option><option value="0">no, new composition</option></select></div>
-   <div><label>Model (reference-capable)</label><select id="rx_model">${editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("")}</select></div>
-   <div><label>Seed (blank=random)</label><input id="rx_seed" type="number" value="" placeholder="random"></div></div>
-  <button id="rx_go">Remix</button> <span class="hint" id="rx_busy"></span>
-  <div id="rx_res" class="grid"></div>
- </div>
- <div class="card" id="ex_card"></div>
- <div class="card"><h2>Results, newest first</h2><div id="im_res" class="grid"></div></div>`;
- const m=$("#im_model"),ids={width:"#im_w",height:"#im_h",steps:"#im_steps",guidance:"#im_cfg"};
- const refSel=new Set();
- // reference picker: shown for EVERY model. edit/ipadapter models use all refs;
- // "none" models use the FIRST ref as an img2img base picture (with follow strength).
- const drawRefs=()=>{const md=selModel(m);
-  const lbl=md.ref_mode==="edit"?"Reference images (up to 4) — this model keeps the face/identity from them"
-   :md.ref_mode==="ipadapter"?"Reference images (up to 4) — style and face via IP-Adapter"
-   :"Reference pictures (up to 4) — this model edits the FIRST one as a base picture; use follow strength below";
-  $("#im_reflbl").textContent=lbl;
-  $("#im_guide").textContent=guideText(md);
-  $("#im_i2wrap").style.display=(md.ref_mode==="none"&&refSel.size>0)?"block":"none";
-  const imgs=state.library.filter(i=>i.kind==="image");
-  $("#im_refs").innerHTML=imgs.map(i=>`<img class="thumb${refSel.has(i.id)?" sel":""}" data-id="${i.id}" src="${i.thumb||i.b64}" loading="lazy">`).join("")+uploadBtn("Upload");
-  $$("#im_refs .thumb").forEach(t=>t.onclick=()=>{const id=lid(t.dataset.id);
-   if(refSel.has(id))refSel.delete(id);else if(refSel.size<4)refSel.add(id);else return alert("max 4 reference images");drawRefs();});
-  wireUploads($("#im_refs"),ids=>{for(const id of ids)if(refSel.size<4)refSel.add(id);drawRefs();});};
- m.onchange=()=>{$("#im_custwrap").style.display=m.value==="__custom__"?"block":"none";applyDefaults(selModel(m),ids);drawRefs();};
- window.redrawRefs=drawRefs;
- applyDefaults(selModel(m),ids);refreshLib().then(()=>{drawRefs();window.redrawImgPickers?.();});
- // refs in the order the user picked them (the first pick is the dominant one)
- const pickedRefs=()=>[...refSel].map(id=>state.library.find(i=>i.id===id)).filter(Boolean).map(i=>i.b64);
- const imFinal=OMTFinal.attach($("#im_go"),()=>{const f=OMTPriv.field($("#im_prompt"));if(!f.prompt.trim()&&!f.prompt_ref)return null;
+// ---- Make: pictures. make.js draws the screen, the reel, the modes and the shutter; here each mode has its words, its choices and
+// the request it sends. The panels are built once, so what was typed is still there when you come back.
+const SHAPES=[["Tall",832,1216],["Wide",1216,688],["Square",1024,1024],["Phone",768,1344]];
+const exactAt=(id,get,opt)=>OMTFinal.attach($(id),get,{title:"What gets sent",...opt});
+const refOpts=()=>editModels().map(m=>`<option value="${repoOf(m)}" data-id="${m.id}">${m.label}</option>`).join("");
+const field=(label,input,cls="")=>`<label class="fld ${cls}">${label}${input}</label>`;
+render.image=()=>{if(!$("#mk-picture")){$("#view-image").innerHTML=picturePanel()+editPanel()+`<div id="ex_card"></div>`+anglesPanel();wirePicture();wireEdit();OMTExtend.mount($("#ex_card"));wireAngles();}
+ // what may have changed elsewhere since: model folders, the prefix and rules switches, saved presets
+ for(const id of["#im_model","#rx_model","#tr_model"])$$("option[data-id]",$(id)).forEach(o=>{const m=modelById(o.dataset.id);if(m)o.value=repoOf(m);});
+ $("#im_pfx").value=state.settings.prefixOn?"1":"0";$("#im_rules").value=state.settings.rulesOn?"1":"0";savedPresets();handOff();};
+
+const picturePanel=()=>OMTMake.panelHTML("picture",{words:"im_words",fine:"im_fine",busy:"im_busy",cells:[["Model"],["Shape","im_shape"],["How many"]],
+ left:`<button type="button" id="im_refs" data-left></button>`,go:`<button type="button" id="im_go" class="shutter" data-shutter></button>`,
+ sheets:`<select id="im_model" hidden>${modelOpts("t2i")}</select><select id="im_n" hidden>${[1,2,3,4,6,8].map(n=>`<option>${n}</option>`).join("")}</select>`
+ +UI.sheetHTML("im_words","Your words",`<textarea id="im_prompt" rows="5" aria-label="What do you want to see?" placeholder="What do you want to see?" autofocus></textarea>
+  <div class="btns"><button type="button" class="chip" data-clear="im_prompt">Clear</button><select id="im_saved" aria-label="Saved presets" hidden></select></div>
+  <div class="sent"><i id="im_exact"></i></div><p class="guide" id="im_guide"></p>`,"inl")
+ +UI.sheetHTML("im_shape","Shape",`<div id="im_shapes"></div><div class="flds">${field("Width",`<input id="im_w" type="number" inputmode="numeric" min="256" max="2048" step="16" value="832">`)}${field("Height",`<input id="im_h" type="number" inputmode="numeric" min="256" max="2048" step="16" value="1216">`)}</div>`)
+ +UI.sheetHTML("im_fine","Fine tune",`<div class="flds">${field("Steps",`<input id="im_steps" type="number" inputmode="numeric" min="1" value="8">`)}${field("Guidance",`<input id="im_cfg" type="number" inputmode="decimal" step="0.1" value="0">`)}
+   ${field("Seed",`<input id="im_seed" inputmode="numeric" placeholder="Random">`)}${field("Seeds for a batch",`<input id="im_batch" placeholder="101, 202, 303">`)}
+   ${field("Leave out (negative prompt)",`<input id="im_neg">`,"all")}
+   ${field("LoRA",`<input id="im_lora" placeholder="user/repo or a path" autocapitalize="off" spellcheck="false">`)}${field("LoRA strength",`<input id="im_loras" type="number" inputmode="decimal" step="0.05" value="0.75">`)}
+   ${field("Auto-prefix",`<select id="im_pfx">${onOff(state.settings.prefixOn)}</select>`)}${field("Rules check",`<select id="im_rules">${onOff(state.settings.rulesOn)}</select>`)}</div>
+  <div id="im_i2wrap" hidden>${field("How closely to follow the picture (lower changes more)",`<input id="im_i2s" type="number" inputmode="decimal" step="0.05" min="0.1" max="1" value="0.55">`)}</div>
+  <div id="im_custwrap" hidden>${field("Hugging Face name of the model",`<input id="im_cust" placeholder="user/repo" autocapitalize="off" spellcheck="false">`)}</div>
+  <button type="button" class="txt" id="im_own">Back to the model's own settings</button>`,"inl fine")});
+function wirePicture(){
+ const m=$("#im_model"),ids={steps:"#im_steps",guidance:"#im_cfg"},md=()=>m.value==="__custom__"?{}:selModel(m),pr=OMTMake.prefs,num=id=>+$(id).value;
+ let refs=[];const refItems=()=>refs.map(libItem).filter(Boolean),follows=()=>["edit","ipadapter"].includes(md().ref_mode);
+ const seeds=()=>OMTMake.seeds($("#im_seed").value,$("#im_batch").value,num("#im_n")),count=()=>$("#im_batch").value.trim()?seeds().length:num("#im_n");
+ const shapes=()=>{$("#im_shapes").innerHTML=SHAPES.map(([n,w,h],i)=>UI.optRow({attr:`data-shape="${i}"`,name:n,right:`${w} × ${h}`},num("#im_w")===w&&num("#im_h")===h)).join("");};
+ const said=()=>{$("#im_i2wrap").hidden=follows()||!refs.length;$("#im_custwrap").hidden=m.value!=="__custom__";$("#im_guide").textContent=guideText(md());};
+ const own=()=>{applyDefaults(md(),ids);said();};
+ m.onchange=()=>{own();if(md().id){pr.model.picture=md().id;OMTMake.save();}};
+ $("#im_n").value=String(pr.n);if(!$("#im_n").value)$("#im_n").value="4";$("#im_n").onchange=()=>{pr.n=num("#im_n");OMTMake.save();};
+ $("#im_w").value=pr.w;$("#im_h").value=pr.h;["#im_w","#im_h"].forEach(i=>$(i).addEventListener("input",()=>{if(num("#im_w")>63&&num("#im_h")>63){pr.w=num("#im_w");pr.h=num("#im_h");OMTMake.save();}shapes();}));
+ $("#im_shapes").onclick=e=>{const b=e.target.closest("[data-shape]");if(!b)return;const [,w,h]=SHAPES[+b.dataset.shape];$("#im_w").value=w;$("#im_h").value=h;$("#im_w").dispatchEvent(new Event("input",{bubbles:true}));$("#im_shape").close();};
+ $("#im_own").onclick=()=>{own();["#im_seed","#im_batch","#im_neg","#im_lora"].forEach(i=>{$(i).value="";});OMTPriv.clearRef($("#im_neg"));$("#im_loras").value="0.75";$("#im_i2s").value="0.55";};
+ OMTMake.firstModel("picture",m);own();shapes();
+ const final=exactAt("#im_exact",()=>{const f=OMTPriv.field($("#im_prompt"));if(!f.prompt.trim()&&!f.prompt_ref)return null;
   const pt=String(state.settings.autoPrefix||"");
-  return{...f,prefix:$("#im_pfx").value=="1"&&pt.trim()?pt+" ":"",negative:$("#im_neg").value,model_id:m.value==="__custom__"?null:selModel(m).id||null};});
- $("#im_go").onclick=async()=>{
+  return{...f,prefix:$("#im_pfx").value=="1"&&pt.trim()?pt+" ":"",negative:$("#im_neg").value,model_id:md().id||null};});
+ OMTMake.panel("picture",{words:"#im_prompt",cells:()=>[OMTMake.nameOf(m),(SHAPES.find(x=>x[1]===num("#im_w")&&x[2]===num("#im_h"))||[`${num("#im_w")} × ${num("#im_h")}`])[0],$("#im_batch").value.trim()?`${count()} seeds`:count()],
+  tap:[()=>OMTMake.chooseModel(m,()=>({w:num("#im_w"),h:num("#im_h")}),"#im_cust"),null,()=>OMTMake.chooseNum($("#im_n"),"How many")],
+  go:()=>`Make ${UI.plural(count(),"picture")}`,steps:()=>num("#im_steps"),cost:()=>({model:md().id,w:num("#im_w"),h:num("#im_h"),steps:num("#im_steps"),n:count()}),
+  tuned:()=>{const d=md().defaults||{};return d.steps!==undefined&&num("#im_steps")!==d.steps||d.guidance!==undefined&&num("#im_cfg")!==d.guidance||["#im_seed","#im_batch","#im_neg","#im_lora"].some(i=>$(i).value.trim());},
+  left:()=>({label:refs.length?UI.plural(refs.length,"picture"):"Use pictures",items:refItems()}),
+  onLeft:async()=>{const r=await UI.pick({title:"Use pictures",max:4,chosen:refs,note:md().ref_mode==="edit"?"The model keeps the face and look from them. The first one counts most.":md().ref_mode==="ipadapter"?"The model takes style and face from them.":"This model starts from the first one and changes it. How closely it follows is under Fine tune."});if(r){refs=r;said();OMTMake.redraw();}}});
+ $("#im_go").onclick=async()=>{const btn=$("#im_go"),bad=t=>OMTMake.say("picture",t,1),f=OMTPriv.field($("#im_prompt"));
   state.settings.prefixOn=$("#im_pfx").value=="1";state.settings.rulesOn=$("#im_rules").value=="1";save();
-  const repo=m.value==="__custom__"?$("#im_cust").value:m.value;if(!repo)return alert("pick or type a repo-id");
-  const md=m.value==="__custom__"?{}:selModel(m);
-  const base={repo_id:repo,model_id:md.id||null,...OMTPriv.field($("#im_prompt")),...OMTPriv.field($("#im_neg"),"negative_prompt"),
-   width:+$("#im_w").value,height:+$("#im_h").value,steps:+$("#im_steps").value,
-   guidance:+$("#im_cfg").value,device:state.settings.device,dtype:state.settings.dtype,
-   lora:$("#im_lora").value||null,lora_scale:$("#im_lora").value?+$("#im_loras").value:null,
-   ref_mode:"none",...ipFields(md)};
-  const refs=pickedRefs();
-  if(refs.length){
-   if(md.ref_mode==="edit"||md.ref_mode==="ipadapter"){base.ref_mode=md.ref_mode;base.reference_images=refs;}
-   else{base.init_image=refs[0];base.img2img_strength=+$("#im_i2s").value||0.55;}}
-  Object.assign(base,OMTFinal.apply(base,imFinal));if(base._final)delete base.prompt_ref;
-  const btn=$("#im_go");btn.disabled=true;
-  const seeds=seedsFrom($("#im_seed").value,$("#im_batch").value),bk="im-"+Date.now();
-  // the mini show: one panel for the batch; the picked references fill its reference column
-  const mini={kind:"image",title:"Image",refs,refEls:$$("#im_refs .thumb.sel"),from:btn,batch:bk,expect:seeds.length};
-  try{for(const seed of seeds){
-    $("#im_busy").textContent=`working… seed ${seed}`;
-    const r=await genImage({...base,seed},$("#im_busy"),`seed ${seed}`,mini);if(!r)break;
-    addRes($("#im_res"),r.image,"image",base.prompt);await idbPut({kind:"image",b64:r.image,prompt:base.prompt,seed:r.seed??seed});}
-   $("#im_busy").textContent="done";}
-  catch(e){$("#im_busy").textContent="error: "+e.message;}
-  finally{btn.disabled=false;safeShow(()=>OMTShow.endBatch(bk));refreshLib();}};
- // ---- turnaround ----
- // Lay the angle shots side by side on one white canvas (one reference image for edit models and the cast).
- const trSheet=async(b64s)=>{const load=(b,k)=>new Promise((ok,no)=>{const i=new Image(),t=setTimeout(()=>no(new Error(`angle ${k+1} did not load`)),20000);
-   i.onload=()=>{clearTimeout(t);ok(i);};i.onerror=()=>{clearTimeout(t);no(new Error(`angle ${k+1} is not a readable image`));};i.src=b;});
-  const ims=await Promise.all(b64s.map(load));
-  const h=Math.min(...ims.map(i=>i.naturalHeight)),ws=ims.map(i=>Math.round(i.naturalWidth*h/i.naturalHeight)),gap=16;
-  const c=document.createElement("canvas");c.width=ws.reduce((a,b)=>a+b,0)+gap*(ims.length+1);c.height=h+gap*2;
-  const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
-  let x=gap;ims.forEach((im,k)=>{g.drawImage(im,x,gap,ws[k],h);x+=ws[k]+gap;});
-  return c.toDataURL("image/jpeg",0.92);};
- const TR_POS=["front view: the person stands facing the camera straight on, arms relaxed at the sides",
-  "three-quarter view: rotate the person about 45 degrees to their left, so one shoulder is nearer the camera and the face is seen at three-quarter angle",
-  "back view: rotate the person 180 degrees so we see their back, the back of the head and the backs of the legs; the face is NOT visible",
-  "T-pose: the person faces the camera with both arms raised straight out to the sides at shoulder height, palms down, feet shoulder-width apart"];
- const TR_TEXT=(k,who,anchor)=>`Change the pose and camera angle to a ${TR_POS[k]}. This new angle is required: do not copy the pose or framing of the reference images. Photorealistic, full body of exactly ${who}: identical face and facial features, identical eye shape and color, nose, lips, jawline and ears, identical skin tone, skin texture and any marks or tattoos, identical hair color, length and style, identical height, build and body proportions. Do not beautify, idealize, age or change the person.${anchor} Plain solid white background, even soft studio light, whole body in frame head to feet, sharp focus, no text, no watermark.`;
- let trRefs=[];   // up to 3 photos of one person
- const drawTR=()=>{const imgs=state.library.filter(i=>i.kind==="image");
-  $("#tr_ref").innerHTML=imgs.map(i=>`<img class="thumb${trRefs.includes(i.id)?" sel":""}" data-tid="${i.id}" src="${i.thumb||i.b64}" loading="lazy">`).join("")+uploadBtn("Upload");
-  $$("#tr_ref .thumb").forEach(t=>t.onclick=()=>{const id=lid(t.dataset.tid);
-   if(trRefs.includes(id))trRefs=trRefs.filter(x=>x!==id);else if(trRefs.length<3)trRefs.push(id);else alert("3 photos max");drawTR();});
-  wireUploads($("#tr_ref"),ids=>{for(const id of ids)if(trRefs.length<3&&!trRefs.includes(id))trRefs.push(id);drawTR();});};
- drawTR();
- {const o=[...$("#tr_model").options].find(o=>o.dataset.id==="qwen-omni-35");if(o)o.selected=true;}
- const trPrompt=(k,n,mesh)=>{const who=n>1?`the person shown in reference images 1 to ${n} (all the same person)`:"the person in reference image 1";
-  const anchor=mesh&&k>0?` Reference image ${n+1} is a front view of this person: use it only for identity, not for pose.`:"";
-  return TR_TEXT(k,who,anchor);};
- const trFinal=TR_POS.map((p,k)=>OMTFinal.attach($("#tr_go"),()=>{const t=trPrompt(k,Math.max(1,trRefs.length),$("#tr_mesh").value==="1");
-   return{prompt:t,fixed:[[t,"OMT\u2019s turnaround instruction for this angle"]],what:"image",model_id:selModel($("#tr_model")).id||null,prefix:pfxText()};},
-  {open:false,title:`Exact prompt: ${["front","three-quarter","back","T-pose"][k]}`}));
- $("#tr_go").onclick=async()=>{const photos=trRefs.map(id=>state.library.find(i=>i.id===id)).filter(Boolean).map(i=>i.b64);if(!photos.length)return alert("pick 1–3 photos of the person");
-  const md=selModel($("#tr_model"));if(!md.id)return alert("pick a reference-capable model");
-  const d=md.defaults||{},sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv;
-  const btn=$("#tr_go");btn.disabled=true;
-  const shots=[],mesh=$("#tr_mesh").value==="1",bk="tr-"+Date.now();
-  const mini={kind:"image",title:"Turnaround",refs:photos,refEls:$$("#tr_ref .thumb.sel"),from:btn,batch:bk,expect:TR_POS.length};
-  try{for(let k=0;k<TR_POS.length;k++){
-    $("#tr_busy").textContent=`angle ${k+1}/4 — ${TR_POS[k].slice(0,30)}…`;
-    const refs=mesh&&shots.length?[...photos,shots[0]]:photos,n=photos.length;
-    const prompt=trPrompt(k,n,refs.length>n);
-    const r=await genImage({repo_id:$("#tr_model").value,model_id:md.id,...OMTFinal.apply({prompt},trFinal[k]),
-     width:896,height:1152,steps:d.steps||30,guidance:d.guidance??4,seed:seed+k,
-     device:state.settings.device,dtype:state.settings.dtype,
-     ref_mode:"edit",reference_images:refs,...ipFields(md)},$("#tr_busy"),`turnaround ${k+1}/4`,mini);
-    if(!r)break;
-    addRes($("#tr_res"),r.image,"image");
-    shots.push(r.image);
-    await idbPut({kind:"image",b64:r.image,prompt:"turnaround "+TR_POS[k],seed:r.seed??seed});}
-   if(shots.length===TR_POS.length&&$("#tr_sheet").value==="1"){
-    $("#tr_busy").textContent="combining the 4 angles into one sheet…";
-    try{const sheet=await trSheet(shots);addRes($("#tr_res"),sheet,"image");
-     await idbPut({kind:"image",b64:sheet,prompt:"turnaround sheet (4 angles)",seed});}
-    catch(e){$("#tr_busy").textContent="4 angles saved, but the sheet failed: "+e.message;return;}}
-   $("#tr_busy").textContent="done — the combined sheet is the last picture; use it as one clean reference";}
-  catch(e){$("#tr_busy").textContent="error: "+e.message;}
-  finally{btn.disabled=false;safeShow(()=>OMTShow.endBatch(bk));refreshLib();}};
- // ---- remix ----
- let rxBase=null,rxSrc=null,rxC=null;   // rxC = base picture dimensions (canvas matches it to keep framing)
- const drawRX=(which)=>{const el=$(which==="b"?"#rx_base":"#rx_src");
-  const sel=which==="b"?rxBase:rxSrc,other=which==="b"?rxSrc:rxBase;   // hide the OTHER picker's choice, highlight this one's
-  const imgs=state.library.filter(i=>i.kind==="image"&&i.id!==other);
-  el.innerHTML=imgs.map(i=>`<img class="thumb${sel===i.id?" sel":""}" data-rid="${i.id}" src="${i.thumb||i.b64}" loading="lazy">`).join("")+uploadBtn("Upload");
-  $$(".thumb",el).forEach(t=>t.onclick=async()=>{
-   if(which==="b"){rxBase=rxBase===lid(t.dataset.rid)?null:lid(t.dataset.rid);
-    const it=state.library.find(i=>i.id===rxBase);
-    rxC=it?await imgDims(it.b64):null;drawRX("b");drawRX("s");}
-   else{rxSrc=rxSrc===lid(t.dataset.rid)?null:lid(t.dataset.rid);drawRX("s");drawRX("b");}});
-  wireUploads(el,ids=>{if(ids.length){if(which==="b"&&!rxBase)rxBase=ids[0];if(which==="s"&&!rxSrc)rxSrc=ids[0];}drawRX("b");drawRX("s");});};
- drawRX("b");drawRX("s");
- OMTExtend.mount($("#ex_card"));
- window.redrawImgPickers=()=>{drawTR();drawRX("b");drawRX("s");OMTExtend.draw();};   // pickers drawn before the library finished loading
- // arrivals from Prompt Lab (📤 Winners-Send) and the saved-presets dropdown under the prompt
- {const ta=$("#im_prompt"),ps=JSON.parse(localStorage.getItem("omt_presets")||"[]");
-  if(ta&&ps.length){const sel=document.createElement("select");sel.style.marginTop="4px";
-   sel.innerHTML=`<option value="">★ saved presets…</option>`+ps.map((p,i)=>`<option value="${i}">${String(p.name).replace(/</g,"&lt;")}</option>`).join("");
-   sel.onchange=()=>{const p=ps[+sel.value];sel.value="";if(!p)return;OMTPriv.clearRef(ta);
-    if(p.prompt_ref){ta.value="";OMTPriv.setRef(ta,p.prompt_ref,"Preset from the Prompt Lab — sent as it was made","Preset: "+p.name);}else ta.value=p.prompt||"";};ta.after(sel);}
-  const snd=JSON.parse(sessionStorage.getItem("omt_send")||"null");sessionStorage.removeItem("omt_send");
-  if(snd&&snd.to==="image"&&ta){const from=snd.from||"a Library item";OMTPriv.clearRef(ta);
-   // hidden prompts: a held prompt arrives as a reference, or as a Library item the server turns into one; the box stays empty
-   if(snd.prompt_ref){ta.value="";OMTPriv.setRef(ta,snd.prompt_ref,`Prompt from ${from} — sent as it was made`,`Prompt from ${from}`);}
-   else if(snd.item){ta.value="";OMTPriv.libRef(snd.item).then(ref=>{if(!ta.value)OMTPriv.setRef(ta,ref,"Prompt from a Library item — sent as it was made","Prompt from a Library item");})
-    .catch(e=>{const b=$("#im_busy");if(b)b.textContent="Could not take the Library item's prompt: "+e.message;});}
-   else ta.value=snd.prompt||"";
-   setTimeout(()=>ta.scrollIntoView({block:"center"}),300);}
-  if(snd&&snd.to==="extend"&&snd.id)OMTExtend.pick(snd.id,snd.src);
-  if(snd&&snd.to==="remix"&&snd.id){rxBase=snd.id;imgDims(snd.src).then(d=>{rxC=d;drawRX("b");drawRX("s");$("#rx_base").scrollIntoView({block:"center"});});}}
+  if(!f.prompt.trim()&&!f.prompt_ref&&final.override()==null){bad("Say what you want to see first.");return OMTMake.openTo("#im_prompt");}
+  const repo=m.value==="__custom__"?$("#im_cust").value.trim():m.value;if(!repo){bad("Type the model's Hugging Face name first.");return OMTMake.openTo("#im_cust");}
+  const d=md(),base={repo_id:repo,model_id:d.id||null,...f,...OMTPriv.field($("#im_neg"),"negative_prompt"),width:num("#im_w"),height:num("#im_h"),steps:num("#im_steps"),
+   guidance:num("#im_cfg"),device:state.settings.device,dtype:state.settings.dtype,lora:$("#im_lora").value||null,lora_scale:$("#im_lora").value?num("#im_loras"):null,ref_mode:"none",...ipFields(d)};
+  const pics=refItems().map(i=>i.b64);   // in the order they were picked: the first one counts most
+  if(pics.length){if(follows()){base.ref_mode=d.ref_mode;base.reference_images=pics;}else{base.init_image=pics[0];base.img2img_strength=num("#im_i2s")||0.55;}}
+  Object.assign(base,OMTFinal.apply(base,final));if(base._final)delete base.prompt_ref;
+  const list=seeds(),bk="im-"+Date.now(),mini={kind:"image",title:"Pictures",refs:pics,refEls:$$("#im_refs .thumb"),from:btn,batch:bk,expect:list.length,mk:bk,later:true};
+  bad("");btn.disabled=true;OMTMake.batch(bk,"picture",{w:base.width,h:base.height,n:list.length,sec:OMTMake.secs({model:d.id,w:base.width,h:base.height,steps:base.steps})});
+  try{for(const seed of list)if(!await genImage({...base,seed},null,"",mini))break;}
+  catch(e){bad("Not sent: "+e.message);}
+  finally{btn.disabled=false;OMTMake.sent(bk);safeShow(()=>OMTShow.endBatch(bk));}};}
+// presets saved in the Prompt Lab
+function savedPresets(){const sel=$("#im_saved"),ta=$("#im_prompt");let ps=[];try{ps=JSON.parse(localStorage.getItem("omt_presets")||"[]");}catch(e){}
+ sel.hidden=!ps.length;sel.innerHTML=`<option value="">Saved presets</option>`+ps.map((p,i)=>`<option value="${i}">${String(p.name).replace(/</g,"&lt;")}</option>`).join("");
+ sel.onchange=()=>{const p=ps[+sel.value];sel.value="";if(!p)return;OMTPriv.clearRef(ta);
+  if(p.prompt_ref){ta.value="";OMTPriv.setRef(ta,p.prompt_ref,"Preset from the Prompt Lab, sent as it was made","Preset: "+p.name);}else ta.value=p.prompt||"";ta.dispatchEvent(new Event("input",{bubbles:true}));};}
+// what another page sent here: a prompt (Prompt Lab, the Library), or a picture to edit or extend
+function handOff(){let snd=null;try{snd=JSON.parse(sessionStorage.getItem("omt_send")||"null");}catch(e){}sessionStorage.removeItem("omt_send");if(!snd)return;
+ if(snd.to==="image"){const ta=$("#im_prompt"),from=snd.from||"a Library item";OMTMake.mode("picture");OMTPriv.clearRef(ta);
+  // hidden prompts: a held prompt arrives as a reference, or as a Library item the server turns into one; the box stays empty
+  if(snd.prompt_ref){ta.value="";OMTPriv.setRef(ta,snd.prompt_ref,`Prompt from ${from}, sent as it was made`,`Prompt from ${from}`);}
+  else if(snd.item){ta.value="";OMTPriv.libRef(snd.item).then(ref=>{if(!ta.value)OMTPriv.setRef(ta,ref,"Prompt from a Library item, sent as it was made","Prompt from a Library item");OMTMake.redraw();})
+   .catch(e=>OMTMake.say("picture","Could not take the Library item's prompt: "+e.message,1));}
+  else ta.value=snd.prompt||"";}
+ if(snd.to==="extend"&&snd.id)OMTMake.use(snd.id,"extend");
+ if(snd.to==="remix"&&snd.id)OMTMake.use(snd.id,"edit");}
+
+// ---- Make: edit. Picture 1 is the one in the viewfinder; picture 2 is optional, to take something from. ----
+const editPanel=()=>OMTMake.panelHTML("edit",{words:"rx_words",fine:"rx_fine",busy:"rx_busy",cells:[["Model"],["Camera","rx_camsh"],["Framing"]],
+ left:`<button type="button" id="rx_src" data-left></button>`,go:`<button type="button" id="rx_go" class="shutter" data-shutter></button>`,
+ sheets:`<select id="rx_model" hidden>${refOpts()}</select><select id="rx_keep" hidden><option value="1">Keep</option><option value="0">Free</option></select>`
+ +UI.sheetHTML("rx_words","What should change?",`<p class="pair"><span id="rx_base"></span><span id="rx_two"></span></p><textarea id="rx_what" rows="4" aria-label="What should change?" placeholder="What should change?" autofocus></textarea>
+  <div id="rx_presets" class="btns"><button type="button" class="ghost" data-rp="nude">nude</button> <button type="button" class="ghost" data-rp="zoomout">zoom out</button> <button type="button" class="ghost" data-rp="zoomin">zoom in</button> <button type="button" class="ghost" data-rp="hideface">hide face</button> <button type="button" class="ghost" data-rp="showface">show face</button> <button type="button" class="ghost" data-rp="flaccid">flaccid</button> <button type="button" class="ghost" data-rp="erect">erect</button> <button type="button" class="ghost" data-rp="genitals2">genitals from pic 2</button> <button type="button" class="ghost" data-rp="clear">clear</button></div><div class="sent"><i id="rx_exact"></i></div><p id="rx_guide" class="guide"></p>`,"inl")
+ +UI.sheetHTML("rx_camsh","Camera",`<div id="rx_cam"><p class="sub">Moves the camera instead of changing the picture, or as well. It uses the camera model, and the framing becomes free.</p>
+<div class="flds"><div class="flds"><label class="fld">Orbit<select id="rx_orbit"><option value="">unchanged</option><option value="front">front, head-on</option><option value="l45">¾ left</option><option value="r45">¾ right</option><option value="l90">side (left)</option><option value="r90">side (right)</option><option value="br">back-right ¾</option><option value="bl">back-left ¾</option><option value="back">from behind</option></select></label>
+<label class="fld">Height<select id="rx_elev"><option value="">unchanged</option><option value="below">from below, looking up</option><option value="low">low angle</option><option value="eye">eye level</option><option value="high">high angle</option><option value="above">overhead</option></select></label>
+<label class="fld">Distance<select id="rx_frame"><option value="">unchanged</option><option value="ecu">extreme close-up</option><option value="cu">close-up</option><option value="med">medium</option><option value="full">full body</option><option value="wide">wide</option></select></label></div>
+<div class="flds"><label class="fld">Centre on<select id="rx_focus"><option value="">unchanged</option><option value="face">face</option><option value="upper">chest / upper body</option><option value="torso">torso</option><option value="groin">groin</option><option value="under">underside, looking up</option><option value="legs">legs</option><option value="body">whole body</option></select></label>
+<label class="fld">Face<select id="rx_face"><option value="">unchanged</option><option value="show">show it clearly</option><option value="hide">hide it</option></select></label>
+<label class="fld all">Camera move (your words)<input id="rx_move" placeholder="e.g. pan down so he's seen head-on, face clear"></label></div></div>
+  <p class="hint" id="rx_campv"></p><div class="btns" id="rx_shots"><button type="button" class="ghost" data-shot="oyster">🦪 Rocky Mountain Oyster Stare</button> <button type="button" class="ghost" data-shot="pov">👇 POV Stud</button> <button type="button" class="ghost" data-shot="longup">⬆️ Long Shot Up</button></div>
+  <div class="btns"><button type="button" class="chip" id="rx_angles">4 angles: ¾ right, side, ¾ left, from below</button><button type="button" class="chip" id="rx_camoff">Leave the camera as it is</button></div></div>`)
+ +UI.sheetHTML("rx_fine","Fine tune",`<div class="flds">${field("Seed",`<input id="rx_seed" type="number" inputmode="numeric" placeholder="Random">`)}</div>`,"inl fine")});
+function wireEdit(){
+ const CAMS=["orbit","elev","frame","focus","face"],sel=$("#rx_model"),keep=$("#rx_keep");let rxSrc=null,wasKeep="1";
+ const second=()=>rxSrc!=null?libItem(rxSrc):null,pic=i=>`<span class="thumb sel"><img src="${UI.esc(i.thumb||i.b64)}" alt=""></span>`;
+ const pair=()=>{const b=OMTMake.base(),s=second();$("#rx_base").innerHTML=b?pic(b)+"<small>Picture 1 changes</small>":"";$("#rx_two").innerHTML=s?pic(s)+"<small>Picture 2, to take from</small>":"";};
  // one-click edit presets (fill the instruction box; they combine)
  const RX_PRESETS={nude:"make the person in the first picture completely nude, no clothing, same body and pose",
   zoomout:"reframe the first picture wider so the whole body and more of the surroundings are visible",
@@ -463,8 +374,8 @@ render.image=()=>{$("#view-image").innerHTML=`
   genitals2:"take the genitals from the second picture"};
  $$("#rx_presets [data-rp]").forEach(bn=>bn.onclick=()=>{const k=bn.dataset.rp,t=$("#rx_what");
   if(k==="clear"){t.value="";return;}t.value=(t.value.trim()?t.value.replace(/[.,\s]+$/,"")+", ":"")+RX_PRESETS[k];});
- const rxGuide=()=>$("#rx_guide").textContent=guideText(selModel($("#rx_model")));
- $("#rx_model").addEventListener("change",rxGuide);rxGuide();
+ const rxGuide=()=>$("#rx_guide").textContent=guideText(selModel(sel));
+ OMTMake.firstModel("edit",sel);sel.addEventListener("change",()=>{rxGuide();OMTMake.prefs.model.edit=selModel(sel).id;OMTMake.save();});rxGuide();
  // camera / viewpoint: picks compose one camera instruction for the edit model; the exact text is shown before sending
  const CAM={orbit:{front:"Move the camera so it faces the subject straight on, a front view.",r45:"Rotate the camera 45 degrees to the right around the subject, a three-quarter view.",
    r90:"Rotate the camera 90 degrees to the right around the subject, a side profile view.",l45:"Rotate the camera 45 degrees to the left around the subject, a three-quarter view.",
@@ -490,7 +401,7 @@ render.image=()=>{$("#view-image").innerHTML=`
   const extra=[QMA.extra[v("elev")],QMA.extra[v("frame")],CAM.focus[v("focus")],CAM.face[v("face")],mvx&&mvx.replace(/[.\s]*$/,".")].filter(Boolean);
   return [`<qma> ${mq?mq[1]:QMA.az[v("orbit")]+" "+QMA.el[v("elev")]+" "+QMA.di[v("frame")]}. mzqv, same person, body, skin, lighting and setting.`+(extra.length?" "+extra.join(" "):"")];};
  const camText=o=>camParts(o).map(p=>OMTPriv.isRef(p)?"‹your rewritten camera move›":p).join("");
- const camPv=()=>{const t=camText();$("#rx_campv").textContent=t?"Camera instruction sent: “"+t+"”":"(no camera change)";if(t)$("#rx_keep").value="0";};
+ const camPv=()=>{const t=camText();$("#rx_campv").textContent=t?"Camera instruction sent: \u201c"+t+"\u201d":"";if(t)keep.value="0";};
  $$("#rx_cam select, #rx_cam input").forEach(el=>el.addEventListener("input",camPv));camPv();
  // named special shots: fill "camera move" with a full description (the other camera picks reset so they don't conflict)
  const SHOTS={oyster:"Move the camera underneath him, right below the perineum, pointing straight up: an extreme close-up looking up at the underside of the testicles and the underside of the shaft, which fill the frame; the perineum and the edge of the anus are visible at the bottom of the frame",
@@ -499,6 +410,8 @@ render.image=()=>{$("#view-image").innerHTML=`
  const SHOT_CAM={oyster:{elev:"below",frame:"ecu"},pov:{elev:"above",frame:"med"},longup:{elev:"below",frame:"full"}};
  $$("#rx_shots [data-shot]").forEach(b=>b.onclick=()=>{["orbit","elev","frame","focus","face"].forEach(k=>$("#rx_"+k).value=SHOT_CAM[b.dataset.shot][k]||"");
   $("#rx_move").value=SHOTS[b.dataset.shot];camPv();});
+ $("#rx_camoff").onclick=()=>{CAMS.forEach(k=>$("#rx_"+k).value="");$("#rx_move").value="";OMTPriv.clearRef($("#rx_move"));keep.value=wasKeep;camPv();$("#rx_camsh").close();};
+ const camName=()=>{const a=CAMS.map(k=>$("#rx_"+k)).filter(e=>e.value).map(e=>e.selectedOptions[0].textContent);if($("#rx_move").value.trim()||OMTPriv.ref($("#rx_move")))a.push("Your words");return!a.length?"As it is":a.length>1?`${a.length} changes`:a[0][0].toUpperCase()+a[0].slice(1);};
  // the whole instruction as parts, and which of them are OMT's words
  const RX_SAME="mzqv, same person, body, skin, lighting and setting.";
  const rxParts=(cam,hasSrc)=>{const what=$("#rx_what").value.trim(),wref=OMTPriv.ref($("#rx_what")),wp=wref?{ref:wref}:what,keep=!cam.length&&$("#rx_keep").value=="1";
@@ -510,90 +423,138 @@ render.image=()=>{$("#view-image").innerHTML=`
    [hasSrc?" Keep everything else in the first image unchanged.":"","added with a source picture"],[head,"your camera picks, in the words this camera model was trained on"],
    [cam.length?RX_SAME:"","keeps the person and scene the same while the camera moves"]].filter(f=>f[0]);
   return{parts,fixed};};
- const rxFinal=OMTFinal.attach($("#rx_go"),async()=>{const cam=camParts();if(!$("#rx_what").value.trim()&&!OMTPriv.ref($("#rx_what"))&&!cam.length)return null;
-   const p=rxParts(cam,rxSrc!=null),md=(cam.length&&state.models.find(m=>m.camera==="qma"))||selModel($("#rx_model"));
+ const rxFinal=exactAt("#rx_exact",async()=>{const cam=camParts();if(!$("#rx_what").value.trim()&&!OMTPriv.ref($("#rx_what"))&&!cam.length)return null;
+   const p=rxParts(cam,rxSrc!=null),md=(cam.length&&state.models.find(m=>m.camera==="qma"))||selModel(sel);
    return{...await OMTPriv.compose(p.parts),fixed:p.fixed,model_id:md.id||null,prefix:pfxText()};},
-  {empty:"Say what to do, tap a preset or set a camera view to see the exact prompt here.",note:"\u201c4 angles\u201d sends this with each of its four camera views in turn."});
- const doRemix=async(cam,tag,mini,panel)=>{
-  const b=state.library.find(i=>i.id===rxBase),s=state.library.find(i=>i.id===rxSrc);
-  if(!b){alert("pick the base picture");return false;}
-  cam=cam||[];const what=$("#rx_what").value.trim(),wref=OMTPriv.ref($("#rx_what"));
-  if(!what&&!wref&&!cam.length){alert("say what to do, tap a preset, or set a camera view");return false;}
-  const camMd=cam.length&&state.models.find(m=>m.camera==="qma"),md=camMd||selModel($("#rx_model"));if(!md.id){alert("pick a reference-capable model");return false;}
-  // task = camera then what (one space between); a rewritten box goes as {ref} and the server joins it (OMTPriv.compose)
-  const d=md.defaults||{},own=panel&&panel.override();
-  const task_=[cam.map(p=>OMTPriv.isRef(p)?"‹your rewritten camera move›":p).join(""),what].filter(Boolean).join(" ");   // for this device's list: the user's words only
-  const pr=own!=null&&own!==undefined?OMTFinal.apply({},panel):await OMTPriv.compose(rxParts(cam,!!s).parts);
-  const seed=+$("#rx_seed").value||Math.floor(Math.random()*2**31);
-  // ~1 MP at the base picture's shape: below that Qwen-Image 2.1 edit falls back to copying the reference (no camera move, crunchy look)
-  const ar=rxC?rxC.w/rxC.h:1,MP=1024*1024,sz=Math.max(MP,rxC?Math.min(rxC.w*rxC.h,1536*1536):MP);
-  const bw=r32(Math.sqrt(sz*ar)),bh=r32(Math.sqrt(sz/ar));
-  const r=await genImage({repo_id:camMd?repoOf(camMd):$("#rx_model").value,model_id:md.id,...pr,
-    width:bw,height:bh,steps:d.steps||30,guidance:d.guidance??4,seed,
-    device:state.settings.device,dtype:state.settings.dtype,
-    ref_mode:"edit",reference_images:s?[b.b64,s.b64]:[b.b64],ref_seeds:[b.seed,s&&s.seed].filter(x=>x!=null),...ipFields(md)},$("#rx_busy"),"remix"+(tag?" · "+tag:""),
-    {kind:"remix",title:"Remix",refs:[b.thumb||b.b64,...(s?[s.thumb||s.b64]:[])],refEls:[$("#rx_base .thumb.sel"),$("#rx_src .thumb.sel")].filter(Boolean),from:$("#rx_go"),...(mini||{})});
-  if(r){addRes($("#rx_res"),r.image,"image");await idbPut({kind:"image",b64:r.image,prompt:"remix: "+task_,seed:r.seed??seed});}
-  return !!r;};
- $("#rx_go").onclick=async()=>{const btn=$("#rx_go");btn.disabled=true;$("#rx_busy").textContent="working…";
-  try{if(await doRemix(camParts(),"",null,rxFinal))$("#rx_busy").textContent="done";}catch(e){$("#rx_busy").textContent="error: "+e.message;}
-  finally{btn.disabled=false;refreshLib();}};
+  {empty:"Say what to change, tap a quick edit or move the camera to see it here.",note:"\u201c4 angles\u201d sends this with each of its four camera views in turn."});
+ // ~1 MP at the picture's own shape: below that Qwen-Image 2.1 edit falls back to copying it (no camera move, crunchy look)
+ const size=b=>{const w=b&&b.w||1024,h=b&&b.h||1024,ar=w/h,MP=1024*1024,sz=Math.max(MP,Math.min(w*h,1536*1536));return[r32(Math.sqrt(sz*ar)),r32(Math.sqrt(sz/ar))];};
+ const mdOf=cam=>cam.length&&state.models.find(m=>m.camera==="qma")||selModel(sel);
+ const doRemix=async(cam,mini,panel)=>{const b=OMTMake.base(),s=second(),md=mdOf(cam),d=md.defaults||{},own=panel&&panel.override();if(!md.id)throw new Error("this box has no model that can edit");
+  // the camera first, then the words; a rewritten box goes as {ref} and the server joins it (OMTPriv.compose)
+  const pr=own!=null?OMTFinal.apply({},panel):await OMTPriv.compose(rxParts(cam,!!s).parts),[width,height]=size(b);
+  return genImage({repo_id:repoOf(md),model_id:md.id,...pr,width,height,steps:d.steps||30,guidance:d.guidance??4,seed:$("#rx_seed").value.trim()===""?Math.floor(Math.random()*2**31):+$("#rx_seed").value,
+    device:state.settings.device,dtype:state.settings.dtype,ref_mode:"edit",reference_images:s?[b.b64,s.b64]:[b.b64],ref_seeds:[b.seed,s&&s.seed].filter(x=>x!=null),...ipFields(md)},null,"",
+    {kind:"remix",title:"Edit",refs:[b.thumb||b.b64,...(s?[s.thumb||s.b64]:[])],refEls:$$("#rx_base .thumb, #rx_src .thumb"),later:true,...mini});};
+ const ready=cam=>{const b=OMTMake.base(),bad=t=>OMTMake.say("edit",t,1);bad("");if(!b){bad("Choose a picture to change first.");return false;}
+  if(!cam.length&&!$("#rx_what").value.trim()&&!OMTPriv.ref($("#rx_what"))&&rxFinal.override()==null){bad("Say what should change, or move the camera.");OMTMake.openTo("#rx_what");return false;}return true;};
+ const begin=(id,cam,n)=>{const [w,h]=size(OMTMake.base()),md=mdOf(cam);OMTMake.batch(id,"edit",{w,h,n,sec:OMTMake.secs({model:md.id,w,h,steps:(md.defaults||{}).steps})});};
+ OMTMake.panel("edit",{words:"#rx_what",cells:()=>[camParts().length?OMTMake.short(mdOf([1]).id):OMTMake.nameOf(sel),camName(),keep.value==="1"?"Keep":"Free"],
+  tap:[()=>{if(camParts().length)return tell("The camera uses its own model. Leave the camera as it is to choose another.");const [w,h]=size(OMTMake.base());OMTMake.chooseModel(sel,()=>({w,h}));},null,
+   ()=>{if(camParts().length)return tell("The camera moves, so the framing is free.");OMTMake.flip(keep);wasKeep=keep.value;}],
+  go:()=>"Edit it",steps:()=>(mdOf(camParts()).defaults||{}).steps,cost:()=>{const [w,h]=size(OMTMake.base()),md=mdOf(camParts());return{model:md.id,w,h,steps:(md.defaults||{}).steps};},
+  tuned:()=>!!$("#rx_seed").value.trim(),left:()=>{const s=second();return{label:s?"Taking from":"Take from",items:s?[s]:[]};},onBase:pair,
+  onLeft:async()=>{const r=await UI.pick({title:"Take something from",chosen:rxSrc!=null?[rxSrc]:[],note:"Say what to take in your words, like \u201cthe jacket from picture 2\u201d."});if(r){rxSrc=r.length?r[0]:null;pair();rxFinal.refresh();OMTMake.redraw();}}});
+ pair();
+ $("#rx_go").onclick=async()=>{const btn=$("#rx_go"),cam=camParts();if(!ready(cam))return;const mk="rx-"+Date.now();btn.disabled=true;begin(mk,cam,1);
+  try{await doRemix(cam,{from:btn,mk},rxFinal);}catch(e){OMTMake.say("edit","Not sent: "+e.message,1);}finally{btn.disabled=false;OMTMake.sent(mk);}};
  const ANGLES=[["¾ right",{orbit:"r45"}],["side",{orbit:"r90"}],["¾ left",{orbit:"l45"}],["from below",{elev:"below"}]];
- $("#rx_angles").onclick=async()=>{const btn=$("#rx_angles");btn.disabled=true;
-  const bk="rx-"+Date.now(),mini={from:btn,batch:bk,expect:ANGLES.length};
-  try{let n=0;for(const[name,o]of ANGLES){$("#rx_busy").textContent=`angle ${++n}/4: ${name}…`;if(!await doRemix(camParts({orbit:"",elev:"",...o}),name,mini))break;}
-   $("#rx_busy").textContent="done: angles above";}
-  catch(e){$("#rx_busy").textContent="error: "+e.message;}finally{btn.disabled=false;safeShow(()=>OMTShow.endBatch(bk));refreshLib();}};};
+ $("#rx_angles").onclick=async()=>{const btn=$("#rx_angles"),cams=ANGLES.map(([,o])=>camParts({orbit:"",elev:"",...o}));if(!ready(cams[0]))return;$("#rx_camsh").close();
+  const bk="ra-"+Date.now(),mini={from:$("#rx_go"),batch:bk,expect:ANGLES.length,mk:bk};btn.disabled=true;begin(bk,cams[0],ANGLES.length);
+  try{for(const cam of cams)if(!await doRemix(cam,mini))break;}
+  catch(e){OMTMake.say("edit","Not sent: "+e.message,1);}finally{btn.disabled=false;OMTMake.sent(bk);safeShow(()=>OMTShow.endBatch(bk));}};}
 
-// ---- Image → Video ----
-function vidForm(p,srcPicker){return `
-  <label>Model (image→video)</label><select id="${p}_model">${modelOpts("i2v")}</select>
+// ---- Make: four angles of one person, from the picture in the viewfinder and up to two more of them ----
+const anglesPanel=()=>OMTMake.panelHTML("angles",{words:"tr_words",fixed:1,fine:"tr_fine",busy:"tr_busy",cells:[["Model"],["One sheet"],["Match front"]],
+ left:`<button type="button" id="tr_ref" data-left></button>`,go:`<button type="button" id="tr_go" class="shutter" data-shutter></button>`,
+ sheets:`<select id="tr_model" hidden>${refOpts()}</select><select id="tr_sheet" hidden><option value="1">Yes</option><option value="0">No</option></select><select id="tr_mesh" hidden><option value="0">No</option><option value="1">Yes</option></select>`
+ +UI.sheetHTML("tr_words","Four angles",`<p class="sub">Front, three-quarter, back and a T-pose, on plain white, locked to the person in the picture. More photos of the same person make them more alike.</p><div class="sent"><i id="tr_exact"></i></div>`)
+ +UI.sheetHTML("tr_fine","Fine tune",`<div class="flds">${field("Seed",`<input id="tr_seed" type="number" inputmode="numeric" placeholder="Random" value="101">`)}</div><p class="hint">The four views use this seed and the three after it.</p>`,"inl fine")});
+function wireAngles(){
+ const TR_POS=["front view: the person stands facing the camera straight on, arms relaxed at the sides",
+  "three-quarter view: rotate the person about 45 degrees to their left, so one shoulder is nearer the camera and the face is seen at three-quarter angle",
+  "back view: rotate the person 180 degrees so we see their back, the back of the head and the backs of the legs; the face is NOT visible",
+  "T-pose: the person faces the camera with both arms raised straight out to the sides at shoulder height, palms down, feet shoulder-width apart"];
+ const TR_TEXT=(k,who,anchor)=>`Change the pose and camera angle to a ${TR_POS[k]}. This new angle is required: do not copy the pose or framing of the reference images. Photorealistic, full body of exactly ${who}: identical face and facial features, identical eye shape and color, nose, lips, jawline and ears, identical skin tone, skin texture and any marks or tattoos, identical hair color, length and style, identical height, build and body proportions. Do not beautify, idealize, age or change the person.${anchor} Plain solid white background, even soft studio light, whole body in frame head to feet, sharp focus, no text, no watermark.`;
+ let more=[];   // up to two more photos of the same person
+ const sel=$("#tr_model"),photos=()=>{const b=OMTMake.base();return[b,...more.filter(id=>!b||id!==b.id).map(libItem)].filter(Boolean).slice(0,3);},d=()=>selModel(sel).defaults||{};
+ OMTMake.firstModel("angles",sel);sel.addEventListener("change",()=>{OMTMake.prefs.model.angles=selModel(sel).id;OMTMake.save();});
+ const trPrompt=(k,n,mesh)=>{const who=n>1?`the person shown in reference images 1 to ${n} (all the same person)`:"the person in reference image 1";
+  const anchor=mesh&&k>0?` Reference image ${n+1} is a front view of this person: use it only for identity, not for pose.`:"";
+  return TR_TEXT(k,who,anchor);};
+ const trFinal=TR_POS.map((p,k)=>exactAt("#tr_exact",()=>{const t=trPrompt(k,Math.max(1,photos().length),$("#tr_mesh").value==="1");
+   return{prompt:t,fixed:[[t,"OMT\u2019s turnaround instruction for this angle"]],what:"image",model_id:selModel(sel).id||null,prefix:pfxText()};},
+  {open:false,title:`What gets sent: ${["front","three-quarter","back","T-pose"][k]}`}));
+ OMTMake.panel("angles",{text:()=>"Front, three-quarter, back and a T-pose",cells:()=>[OMTMake.nameOf(sel),$("#tr_sheet").value==="1"?"Yes":"No",$("#tr_mesh").value==="1"?"Yes":"No"],
+  tap:[()=>OMTMake.chooseModel(sel,()=>({w:896,h:1152})),()=>OMTMake.flip($("#tr_sheet")),()=>OMTMake.flip($("#tr_mesh"))],
+  go:()=>"Make 4 angles",steps:()=>d().steps||30,cost:()=>({model:selModel(sel).id,w:896,h:1152,steps:d().steps||30,n:4}),tuned:()=>$("#tr_seed").value.trim()!=="101",
+  left:()=>{const p=photos().slice(1);return{label:p.length?`${UI.plural(p.length,"photo")} more`:"Add photos",items:p};},
+  onLeft:async()=>{const r=await UI.pick({title:"More photos of this person",max:2,chosen:more,note:"Up to 2 more of the same person, from other sides."});if(r){more=r;OMTMake.redraw();}}});
+ $("#tr_go").onclick=async()=>{const btn=$("#tr_go"),bad=t=>OMTMake.say("angles",t,1),pics=photos(),md=selModel(sel);bad("");if(!pics.length)return bad("Choose a photo of the person first.");if(!md.id)return bad("This box has no model that can do this.");
+  const sv=$("#tr_seed").value.trim(),seed=sv===""?Math.floor(Math.random()*2**31):+sv,src=pics.map(i=>i.b64),n=src.length,steps=d().steps||30,bk="tr-"+Date.now(),jobs=[];
+  const mini={kind:"image",title:"Four angles",refs:src,refEls:$$("#tr_ref .thumb"),from:btn,batch:bk,expect:TR_POS.length,mk:bk,later:true};
+  btn.disabled=true;OMTMake.batch(bk,"angles",{w:896,h:1152,n:TR_POS.length,sec:OMTMake.secs({model:md.id,w:896,h:1152,steps})});
+  // handed in at once: a later angle can follow the front view before it is made ("job:<id>"), and the last one lays the sheet
+  try{for(let k=0;k<TR_POS.length;k++){const mesh=$("#tr_mesh").value==="1"&&k>0,last=k===TR_POS.length-1;
+    const r=await genImage({repo_id:repoOf(md),model_id:md.id,...OMTFinal.apply({prompt:trPrompt(k,n,mesh)},trFinal[k]),width:896,height:1152,steps,guidance:d().guidance??4,seed:seed+k,
+     device:state.settings.device,dtype:state.settings.dtype,ref_mode:"edit",reference_images:mesh?[...src,"job:"+jobs[0]]:src,...(last&&$("#tr_sheet").value==="1"?{sheet:jobs.slice()}:{}),...ipFields(md)},null,"",mini);
+    if(!r)break;jobs.push(r.job);}}
+  catch(e){bad(`${jobs.length?`Only ${jobs.length} of 4 angles were sent: `:"Not sent: "}${e.message}`);}
+  finally{btn.disabled=false;OMTMake.sent(bk);safeShow(()=>OMTShow.endBatch(bk));}};}
+
+// ---- Make: clips ----
+function vidForm(p){return OMTMake.panelHTML("clip",{words:`${p}_words`,fine:`${p}_fine`,busy:`${p}_busy`,cells:[["Model"],["Length"],["Sound"]],
+ left:`<button type="button" id="${p}_end" data-left></button>`,go:`<button type="button" id="vd_go" class="shutter" data-shutter></button>`,
+ sheets:`<select id="${p}_model" hidden>${modelOpts("i2v")}</select><select id="${p}_len" hidden></select><select id="${p}_snd" hidden><option value="1">On</option><option value="0">Off</option></select>`
+ +UI.sheetHTML(`${p}_words`,"What should happen?",`<p class="pair"><span id="vd_src"></span></p><textarea id="${p}_prompt" rows="4" aria-label="What should happen?" placeholder="What should happen?" autofocus></textarea>
+  <div class="btns"><button type="button" class="chip" data-clear="${p}_prompt">Clear</button></div><div class="sent"><i id="${p}_exact"></i></div><p class="guide" id="${p}_guide"></p>`,"inl")
+ +UI.sheetHTML(`${p}_fine`,"Fine tune",`<div class="flds">${field("Shape",`<select id="${p}_shape"><option value="like">Like the picture</option><option value="wide">Wide</option><option value="tall">Tall</option><option value="square">Square</option><option value="own">Your own size</option></select>`,"all")}
+   ${field("Width",`<input id="${p}_w" type="number" inputmode="numeric" step="64" value="1024">`)}${field("Height",`<input id="${p}_h" type="number" inputmode="numeric" step="64" value="576">`)}
+   ${field("Frames",`<input id="${p}_nf" type="number" inputmode="numeric" value="121">`)}${field("Frames a second",`<input id="${p}_fps" type="number" inputmode="numeric" value="24">`)}
+   ${field("Steps",`<input id="${p}_steps" type="number" inputmode="numeric" value="8">`)}${field("Guidance",`<input id="${p}_cfg" type="number" inputmode="decimal" step="0.1" value="1">`)}
+   ${field("Seed",`<input id="${p}_seed" inputmode="numeric" placeholder="Random">`,"all")}
+   ${field("Leave out (negative prompt)",`<input id="${p}_neg">`,"all")}
+   ${field("LoRA",`<input id="${p}_lora" placeholder="user/repo or a path" autocapitalize="off" spellcheck="false">`)}${field("LoRA strength",`<input id="${p}_loras" type="number" inputmode="decimal" step="0.05" value="0.75">`)}</div>
   ${vloraRow(p)}
-  <label id="${p}_custwrap" style="display:none">Custom HF repo-id</label><input id="${p}_cust" placeholder="user/repo">
-  ${srcPicker}
-  <label>Motion prompt</label><textarea id="${p}_prompt"></textarea>
-  <div id="${p}_guide" class="hint"></div>
-  <label>Negative prompt (allowed)</label><input id="${p}_neg">
-  <div class="row">
-   <div><label>Width</label><input id="${p}_w" type="number" value="1024"></div>
-   <div><label>Height</label><input id="${p}_h" type="number" value="576"></div>
-   <div><label>Frames</label><input id="${p}_nf" type="number" value="81"></div>
-   <div><label>FPS</label><input id="${p}_fps" type="number" value="16"></div></div>
-  <div class="row">
-   <div><label>Steps</label><input id="${p}_steps" type="number" value="30"></div>
-   <div><label>Guidance (CFG)</label><input id="${p}_cfg" type="number" step="0.1" value="5"></div>
-   <div><label>Seed (blank=random)</label><input id="${p}_seed"></div>
-   <div><label>LoRA repo-id / path</label><input id="${p}_lora"></div>
-   <div><label>LoRA strength</label><input id="${p}_loras" type="number" step="0.05" value="0.75"></div></div>`;}
-function vidWire(p){const m=$(`#${p}_model`),ids={width:`#${p}_w`,height:`#${p}_h`,num_frames:`#${p}_nf`,fps:`#${p}_fps`,steps:`#${p}_steps`,guidance:`#${p}_cfg`};
- const fill=()=>{$(`#${p}_custwrap`).style.display=m.value==="__custom__"?"block":"none";applyDefaults(selModel(m),ids);
-  const g=$(`#${p}_guide`);if(g)g.textContent=guideText(selModel(m));vloraShow(p,selModel(m));};
- m.onchange=fill;fill();}
+  <div id="${p}_custwrap" hidden>${field("Hugging Face name of the model",`<input id="${p}_cust" placeholder="user/repo" autocapitalize="off" spellcheck="false">`)}</div>
+  <button type="button" class="txt" id="${p}_own">Back to the model's own settings</button>`,"inl fine")});}
 function vidBody(p,image){const m=$(`#${p}_model`);const custom=m.value==="__custom__";
- const repo=custom?$(`#${p}_cust`).value:m.value;const lora=$(`#${p}_lora`).value||null;
+ const repo=custom?$(`#${p}_cust`).value.trim():m.value;const lora=$(`#${p}_lora`).value||null;
  return {repo_id:repo,model_id:custom?null:(selModel(m).id||null),...OMTPriv.field($(`#${p}_prompt`)),image,...OMTPriv.field($(`#${p}_neg`),"negative_prompt"),
   width:+$(`#${p}_w`).value,height:+$(`#${p}_h`).value,num_frames:+$(`#${p}_nf`).value,fps:+$(`#${p}_fps`).value,
-  steps:+$(`#${p}_steps`).value,guidance:+$(`#${p}_cfg`).value,seed:seedsFrom($(`#${p}_seed`).value,"")[0],
+  steps:+$(`#${p}_steps`).value,guidance:+$(`#${p}_cfg`).value,seed:OMTMake.seeds($(`#${p}_seed`).value,"",1)[0],
   device:state.settings.device,dtype:state.settings.dtype,lora,lora_scale:lora?+$(`#${p}_loras`).value:null,...vloraBody(p,selModel(m))};}
-
-render.video=async()=>{await refreshLib();const imgs=state.library.filter(i=>i.kind==="image");
- $("#view-video").innerHTML=`<div class="card">${vidForm("vd",`
-  <label>Source image (from your library)</label>
-  <div id="vd_src" style="display:flex;flex-wrap:wrap;gap:8px">${imgs.map(i=>`<img class="thumb" data-id="${i.id}" src="${i.thumb||i.b64}" loading="lazy">`).join("")}${uploadBtn("Upload")}</div>`)}
-  <button id="vd_go">Make video</button> <span class="hint" id="vd_busy"></span></div>
- <div class="card"><h2>Results, newest first</h2><div id="vd_res" class="grid"></div></div>`;
- vidWire("vd");let src=null;
- wireUploads($("#vd_src"),()=>render.video());
- $$("#vd_src .thumb").forEach(t=>t.onclick=()=>{$$("#vd_src .thumb").forEach(x=>x.classList.remove("sel"));t.classList.add("sel");src=lid(t.dataset.id);});
- const vdFinal=OMTFinal.attach($("#vd_go"),()=>{const f=OMTPriv.field($("#vd_prompt"));if(!f.prompt.trim()&&!f.prompt_ref)return null;
-  return{...f,what:"video",negative:$("#vd_neg").value,model_id:$("#vd_model").value==="__custom__"?null:selModel($("#vd_model")).id||null};});
- $("#vd_go").onclick=async()=>{const it=state.library.find(i=>i.id===src);if(!it)return alert("pick a source image");
-  const body=OMTFinal.apply(vidBody("vd",it.b64),vdFinal);delete body._final;if(!body.repo_id)return alert("pick or type a repo-id");
-  const btn=$("#vd_go");btn.disabled=true;$("#vd_busy").textContent="working… (video takes a while)";
-  try{const r=await genVideo(body,$("#vd_busy"),"video",{refs:[it.thumb||it.b64],refEls:$$("#vd_src .thumb.sel"),from:btn});addRes($("#vd_res"),r.video,"video",{prompt:body.prompt,...(body.prompt_ref?{prompt_ref:body.prompt_ref}:{})});
-   await idbPut({kind:"video",b64:r.video,prompt:body.prompt,seed:body.seed});$("#vd_busy").textContent="done";}
-  catch(e){$("#vd_busy").textContent="error: "+e.message;}
-  finally{btn.disabled=false;refreshLib();}};};
+render.video=()=>{if(!$("#mk-clip")){$("#view-video").innerHTML=vidForm("vd");wireClip();}
+ $$("#vd_model option[data-id]").forEach(o=>{const m=modelById(o.dataset.id);if(m)o.value=repoOf(m);});};
+function wireClip(){
+ const m=$("#vd_model"),pr=OMTMake.prefs,num=id=>+$(id).value,md=()=>m.value==="__custom__"?{}:selModel(m),def=()=>({width:1024,height:576,num_frames:121,fps:24,steps:8,guidance:1,...(md().defaults||{})});
+ const graph=()=>(md().comfy||{}).graph,ends=()=>md().backend==="comfyui"&&graph()!=="h3ref"&&graph()!=="ltx25",loud=()=>((ROUTES||{}).has_sound||[]).includes(md().id),top=()=>((ROUTES||{}).clip_max||{})[md().id]||5;
+ let end=null,cast=[];   // the picture it ends on, or pictures of the cast: which one a model takes
+ const secs=()=>num("#vd_nf")/(num("#vd_fps")||24),like=b=>$("#vd_shape").value==="own"?[num("#vd_w"),num("#vd_h")]:OMTMake.clipSize(def(),b&&b.w>0&&b.h>0?b.w/b.h:0,$("#vd_shape").value);
+ const size=()=>{const [w,h]=like(OMTMake.base());$("#vd_w").value=w;$("#vd_h").value=h;};
+ const length=s=>{const d=def();$("#vd_nf").value=s?filmFrames(md().id,s,num("#vd_fps")||d.fps):d.num_frames;};
+ const lengths=()=>{const now=Math.round(secs()),all=[...new Set([3,5,8,10,15,20].filter(s=>s<=top()).concat(now))].sort((a,b)=>a-b);$("#vd_len").innerHTML=all.map(s=>`<option value="${s}"${s===now?" selected":""}>${s} s</option>`).join("");};
+ const own=()=>{const d=def();$("#vd_fps").value=d.fps;$("#vd_steps").value=d.steps;$("#vd_cfg").value=d.guidance;if($("#vd_shape").value==="own")$("#vd_shape").value=pr.cshape;length(pr.len?Math.min(pr.len,top()):0);size();lengths();
+  $("#vd_custwrap").hidden=m.value!=="__custom__";$("#vd_guide").textContent=guideText(md());vloraShow("vd",md());OMTMake.redraw();};
+ m.onchange=()=>{own();if(md().id){pr.model.clip=md().id;OMTMake.save();}};
+ $("#vd_shape").value=pr.cshape;$("#vd_shape").addEventListener("change",()=>{const v=$("#vd_shape").value;if(v!=="own"){pr.cshape=v;OMTMake.save();size();}OMTMake.redraw();});
+ ["#vd_w","#vd_h"].forEach(i=>$(i).addEventListener("input",()=>{$("#vd_shape").value="own";OMTMake.redraw();}));
+ ["#vd_nf","#vd_fps"].forEach(i=>$(i).addEventListener("input",lengths));
+ $("#vd_len").onchange=()=>{pr.len=num("#vd_len");OMTMake.save();length(pr.len);};
+ $("#vd_snd").value=pr.sound===false?"0":"1";$("#vd_snd").onchange=()=>{pr.sound=$("#vd_snd").value==="1";OMTMake.save();};
+ $("#vd_own").onclick=()=>{pr.len=null;OMTMake.save();["#vd_seed","#vd_neg","#vd_lora"].forEach(i=>{$(i).value="";});OMTPriv.clearRef($("#vd_neg"));$("#vd_loras").value="0.75";own();};
+ const src=()=>{const b=OMTMake.base();$("#vd_src").innerHTML=b?`<span class="thumb"><img src="${UI.esc(b.thumb||b.b64)}" alt=""></span><small>The clip starts from this picture</small>`:"";};
+ OMTMake.firstModel("clip",m);own();src();loadRoutes().then(()=>{own();});
+ const final=exactAt("#vd_exact",()=>{const f=OMTPriv.field($("#vd_prompt"));if(!f.prompt.trim()&&!f.prompt_ref)return null;
+  return{...f,what:"video",negative:$("#vd_neg").value,model_id:md().id||null};});
+ OMTMake.panel("clip",{words:"#vd_prompt",shape:it=>{const [w,h]=like(it);return w/h;},cells:()=>[OMTMake.nameOf(m),`${Math.round(secs())} s`,md().id==="fastpan2"?$("#vd_snd").value==="1"?"On":"Off":loud()?"On":"None"],
+  tap:[()=>OMTMake.chooseModel(m,(d,id)=>({w:d.width,h:d.height,frames:filmFrames(id,Math.min(secs(),((ROUTES||{}).clip_max||{})[id]||5),d.fps)}),"#vd_cust"),
+   ()=>OMTMake.chooseNum($("#vd_len"),"Length",`${OMTMake.nameOf(m)} makes clips of up to ${top()} seconds.`),
+   ()=>md().id==="fastpan2"?OMTMake.flip($("#vd_snd")):tell(loud()?"This model always makes sound with the picture.":"This model makes no sound. Add it afterwards: open the clip, then All tools.")],
+  go:()=>"Make the clip",steps:()=>num("#vd_steps"),cost:()=>({model:md().id,w:num("#vd_w"),h:num("#vd_h"),steps:num("#vd_steps"),frames:num("#vd_nf")}),
+  tuned:()=>{const d=def();return num("#vd_steps")!==d.steps||num("#vd_cfg")!==d.guidance||num("#vd_fps")!==d.fps||$("#vd_shape").value!=="like"||["#vd_seed","#vd_neg","#vd_lora"].some(i=>$(i).value.trim());},
+  left:()=>{const its=(md().refs?cast:end!=null?[end]:[]).map(libItem).filter(Boolean);return md().refs?{label:its.length?UI.plural(its.length,"picture"):"Use pictures",items:its}:{off:!ends(),label:its.length?"Ends on":"End on",items:its};},
+  onLeft:async()=>{const refs=md().refs,r=await UI.pick(refs?{title:"Pictures of the cast",max:4,chosen:cast,note:"The people in them keep their faces. The clip still starts from the picture in the viewfinder."}:{title:"End on",chosen:end!=null?[end]:[],note:"The clip moves from the first picture to this one."});if(!r)return;if(refs)cast=r;else end=r.length?r[0]:null;OMTMake.redraw();},
+  onBase:()=>{size();src();}});
+ $("#vd_go").onclick=async()=>{const btn=$("#vd_go"),bad=t=>OMTMake.say("clip",t,1),b=OMTMake.base();bad("");if(!b)return bad("Choose a picture to start from first.");size();
+  const f=OMTPriv.field($("#vd_prompt"));if(!f.prompt.trim()&&!f.prompt_ref&&final.override()==null){bad("Say what should happen first.");return OMTMake.openTo("#vd_prompt");}
+  const body=OMTFinal.apply(vidBody("vd",b.b64),final);delete body._final;if(!body.repo_id){bad("Type the model's Hugging Face name first.");return OMTMake.openTo("#vd_cust");}
+  if(md().refs&&cast.length)body.ref_images=cast.map(libItem).filter(Boolean).map(i=>i.b64);else if(ends()&&end!=null)body.last_image=libItem(end).b64;
+  if(md().id==="fastpan2"&&$("#vd_snd").value==="0")body.sound=false;
+  const mk="vd-"+Date.now();btn.disabled=true;OMTMake.batch(mk,"clip",{w:body.width,h:body.height,n:1,sec:OMTMake.secs({model:body.model_id,w:body.width,h:body.height,steps:body.steps,frames:body.num_frames})});
+  try{await genVideo(body,null,"",{refs:[b.thumb||b.b64],from:btn,mk,later:true});}
+  catch(e){bad("Not sent: "+e.message);}
+  finally{btn.disabled=false;OMTMake.sent(mk);}};}
 
 // ---- Film: cast (≤4 reference images) reused across every shot + script writer ----
 // ---- Film: route preset -> director writes an optimized beat sheet -> review -> stills -> clips ----

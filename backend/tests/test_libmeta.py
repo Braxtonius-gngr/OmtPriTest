@@ -89,3 +89,30 @@ def test_a_sharper_picture_for_the_viewfinder(tmp_path):
         size = lambda q: Image.open(io.BytesIO(omt.raw("/api/thumb/img_1_1.png" + q)[1])).size
         assert size("") == (320, 160) and size("?big=1") == (1280, 640) and size("") == (320, 160)
         Image.new("RGB", (600, 900)).save(omt.out / "img_2_1.png"); assert Image.open(io.BytesIO(omt.raw("/api/thumb/img_2_1.png?big=1")[1])).size == (600, 900)   # never enlarged
+
+
+def test_a_picture_still_being_written(tmp_path):
+    """A render shows up in the library the moment its file appears; its small picture must not be an error, or half a picture."""
+    import io, threading, time
+    from PIL import Image
+    from backend.tests import fake_app
+    buf = io.BytesIO(); Image.effect_noise((900, 700), 60).convert("RGB").save(buf, "PNG"); whole = buf.getvalue()
+    with fake_app.running(tmp_path / "app") as omt:
+        f = omt.out / "img_1700000000_1.png"; f.write_bytes(whole[:len(whole) // 2])
+        threading.Timer(.6, lambda: f.write_bytes(whole)).start()
+        s, body, head = omt.raw("/api/thumb/img_1700000000_1.png?big=1"); assert s == 200 and Image.open(io.BytesIO(body)).load() is not None
+        (omt.out / "img_1700000000_2.png").write_bytes(b"not a picture"); import os; os.utime(omt.out / "img_1700000000_2.png", (1700000000,) * 2)
+        t = time.time(); assert omt.raw("/api/thumb/img_1700000000_2.png")[0] == 404 and time.time() - t < 1
+
+
+def test_small_pictures_are_never_seen_half_made(tmp_path):
+    """Two pages ask at once: the small picture appears whole or not at all, and nothing half-made stays behind."""
+    from backend import libmeta
+    src = tmp_path / "a.png"; Image.effect_noise((900, 700), 60).convert("RGB").save(src); out = tmp_path / "t"; out.mkdir(); dst = out / "a.jpg"
+    real, seen = os.replace, []
+    def replace(a, b): seen.append((os.path.exists(b), Image.open(a).size)); real(a, b)
+    os.replace = replace
+    try: assert libmeta.shrink(str(src), str(dst), 320, 80) is True
+    finally: os.replace = real
+    assert seen == [(False, (320, 249))] and Image.open(dst).size == (320, 249) and os.listdir(out) == ["a.jpg"]
+    bad = tmp_path / "b.png"; bad.write_bytes(src.read_bytes()[:9000]); assert libmeta.shrink(str(bad), str(out / "b.jpg"), 320, 80) is False and os.listdir(out) == ["a.jpg"]

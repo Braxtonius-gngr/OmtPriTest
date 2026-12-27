@@ -105,7 +105,7 @@
  function finished(d){const now=d.now,ids=new Set(d.running.map(j=>j.id));const ended=[];
   prevRun.forEach((j,id)=>{if(!ids.has(id)){const r=(d.recent||[]).find(x=>x.id===id);if(r)ended.push(r);}});
   prevRun=new Map(d.running.map(j=>[j.id,j]));Object.keys(cancelling).forEach(k=>{if(!ids.has(k))delete cancelling[k];});
-  if(!ended.length)return;
+  if(!ended.length)return;dispatchEvent(new CustomEvent("omt:finished",{detail:ended}));
   const err=ended.find(j=>j.status==="error"&&!LLM.test(j.kind));   // writer errors show inline at the box, not as a red flash
   if(err){const m=hidden(err)?"a hidden item failed":String(err.error||"something went wrong");setFlash({err:true,ids:[err.id],msg:m.length>60?m.slice(0,57)+"…":m,full:m.slice(0,400)},6000);say(`${label(err.kind)} failed`);return;}
   // no "Done" flash for quick writer calls (spec: suppressed for jobs under 2 s; writer jobs show only while running)
@@ -117,12 +117,13 @@
 
  // ---- the poller (single loop for the page) ----
  const runningOn=()=>{const v=document.getElementById("view-running");return!!(v&&v.classList.contains("on"));};
- function next(){const busy=last&&last.running.length;let ms=busy?1500:6000;if(runningOn())ms=Math.min(ms,2000);return ms;}
+ const watching=()=>!!(window.OMTMake&&OMTMake.watching());   // a render develops in Make's viewfinder
+ function next(){const busy=last&&last.running.length;let ms=busy?1500:6000;if(runningOn())ms=Math.min(ms,2000);if(busy&&watching())ms=700;return ms;}
  function schedule(ms){clearTimeout(timer);timer=null;if(document.visibilityState==="hidden")return;timer=setTimeout(poll,ms??next());}
  let inflight=false;
  async function poll(){clearTimeout(timer);timer=null;if(document.visibilityState==="hidden"||inflight)return;inflight=true;
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),5000);   // a hibernated box must read as offline, not hang the poller
-  try{const res=await window.fetch(runningOn()?"/api/jobs":"/api/jobs?preview=0",{cache:"no-store",signal:ac.signal});if(!res.ok)throw new Error("HTTP "+res.status);
+  try{const res=await window.fetch(runningOn()||watching()?"/api/jobs":"/api/jobs?preview=0",{cache:"no-store",signal:ac.signal});if(!res.ok)throw new Error("HTTP "+res.status);
    const d=await res.json();fails=0;const wasIdle=!last||!last.running.length;last=d;window.omtJobs=d;
    sample(d.running,d.now);finished(d);
    const act=pickActive(d.running);if(wasIdle&&act&&!LLM.test(act.kind))say(`${label(act.kind)} started`);

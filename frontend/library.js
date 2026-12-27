@@ -9,6 +9,9 @@ const fileOf=src=>{const s=String(src||""),k=s.indexOf("/out/");if(k<0)return nu
 const curRoute=()=>location.hash.replace(/^#\/?/,"")||"image";
 // hidden prompts (Task 8): the names of the stacks an item is in (Library search matches file, model and stack names)
 const stackNames=it=>it&&it.file?(state.stacks||[]).filter(s=>!s.locked_out&&(s.items||[]).includes(it.file)).map(s=>s.name||""):[];
+// what the quick check (backend/clipcheck.py) finds in a clip, in words. OMTFault(["cut",2.08]) -> "Jumps to another scene at 2.1 s"
+const FAULTS={cut:"Jumps to another scene",freeze:"The picture freezes",flash:"A flash of light",black:"Goes black for a moment",pop:"Something pops in or out",unreadable:"The file can't be played"};
+window.OMTFault=([k,t]=[])=>(FAULTS[k]||"Something looks wrong")+(k==="unreadable"||t==null?"":` at ${(+t).toFixed(1)} s`);
 function goTo(name){const cur=curRoute();if(cur===name||(name==="image"&&!render[cur]))route();else location.hash=name==="image"?"#/":"#/"+name;}
 
 // one list item -> what the viewer needs. Accepts {src} or library items ({b64,thumb,prompt,seed,ts,file,kind,id}).

@@ -127,3 +127,11 @@ def test_switch_off_means_no_check(tmp_path):
         s, j = omt.post("/api/writer-settings", {"quick_check": False}); assert j["ok"] and j["settings"]["quick_check"] is False
         f = scene(); f[40:] = scene(seed=9)[40:] * .6 + 70; old = omt.out / "vid_1700000000_1.mp4"; _write(old, f); os.utime(old, (1700000000,) * 2)
         omt.image(); time.sleep(.8); assert omt.get("/api/library")[1]["counts"]["look"] == 0
+
+
+def test_a_clean_clip_says_it_was_checked(tmp_path):
+    from backend.tests import fake_app
+    with fake_app.running(tmp_path / "app") as omt:
+        old = omt.out / "vid_1700000000_1.mp4"; _write(old, scene()); os.utime(old, (1700000000,) * 2); omt.image()
+        item = lambda: next(i for i in omt.get("/api/library")[1]["items"] if i["file"] == old.name)
+        omt.wait(lambda: "faults" in item()); assert item()["faults"] == [] and omt.get("/api/library")[1]["counts"]["look"] == 0

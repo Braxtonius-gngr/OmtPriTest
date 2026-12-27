@@ -1795,7 +1795,7 @@ def _lib_marked(items, mark):
 def _lib_shapes(page):
     """w, h (and s, a clip's seconds) of each item, its mark and what the quick check found."""
     sz = _SIZES.of(OUT_DIR, [e["file"] for e in page])
-    return [{**e, **sz[e["file"]], **{k: v for k, v in _MARKS.get(e["file"]).items() if v}} for e in page]
+    return [{**e, **sz[e["file"]], **{k: v for k, v in _MARKS.get(e["file"]).items() if v is not None}} for e in page]   # faults []: checked, nothing found
 
 @app.get("/api/library")
 def library(request: Request, limit: int = 300, offset: int = 0, kind: str = "", mark: str = ""):
@@ -1828,8 +1828,12 @@ def thumb(fn: str, request: Request, big: int = 0):   # big=1: up to 1280 px, fo
         os.makedirs(_THUMBS, exist_ok=True)
         if fn.lower().endswith(".mp4"):
             import imageio_ffmpeg
-            if not libmeta.first_frame(src, dst, imageio_ffmpeg.get_ffmpeg_exe()): return JSONResponse({"error": "no picture for that clip"}, status_code=404)
-        else: im = Image.open(src).convert("RGB"); im.thumbnail((1280, 1280) if big else (320, 320)); im.save(dst, "JPEG", quality=86 if big else 80)
+            make = lambda: libmeta.first_frame(src, dst, imageio_ffmpeg.get_ffmpeg_exe())
+        else: make = lambda: libmeta.shrink(src, dst, 1280 if big else 320, 86 if big else 80)
+        end = time.time() + 4
+        while not make():   # a new render shows up here while its file is still being written: it is whole a moment later
+            if time.time() > end or time.time() - os.path.getmtime(src) > 10: return JSONResponse({"error": "that file can't be read"}, status_code=404)
+            time.sleep(.2)
     return FileResponse(dst, headers={"Cache-Control": "max-age=86400"})
 
 class UploadReq(BaseModel):
