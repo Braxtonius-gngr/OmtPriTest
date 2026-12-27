@@ -21,6 +21,7 @@ This repository is the code as it runs on the live box. `CLAUDE.md` holds the wo
 | `backend/libmeta.py`, `marks.py`, `clipcheck.py` | Sizes and small pictures for the Library, the Good and Bad marks, and the quick check that flags broken clips (no AI). |
 | `backend/timing.py` | How long each model really takes here, for the times the pages show. |
 | `backend/ping.py` | One line to your phone when a film or a clip is done and nobody is looking at OMT. |
+| `backend/idle.py` | Since when nobody uses OMT: the clock behind "Sleep by itself". |
 | `backend/tests/` | Unit tests (pytest). |
 | `frontend/` | Vanilla JS single-page app, served from `/static`. No build step. |
 | `omt.sh` | One entry point: `setup`, `start`, `stop`, `restart`, `status`, `logs`, `smoke`, `check`. |
@@ -38,6 +39,7 @@ This repository is the code as it runs on the live box. `CLAUDE.md` holds the wo
 
 - A render goes on when the phone locks or the page closes. The page finds it again.
 - When a film or a clip is done and you are not looking at OMT, your phone gets one line about it: what kind of thing, how many beats, how long it took, never what is in it. For this, put the address of an [ntfy](https://ntfy.sh) topic or a Discord webhook in `data/ping_url`, one line. Who knows that address can read the lines, so keep it out of the repository. The switch and a test are in Activity, The box.
+- "Sleep by itself" (Activity, The box) turns the box off after 30 minutes without a tap or a render. OMT only keeps the clock and holds no key of your provider. A small service of yours on the box does the rest, so it also works when OMT is down. Twice a minute it sends `POST /api/autohib` with `{"watch": true, "used": ""}` (`used`: what somebody does outside OMT, such as "a terminal") and gets `enabled`, `minutes`, `idle_s`, `busy` and `keep_until` back. Without such a service the switch says that it can't. A page left open on another screen does not keep the box on.
 - What OMT adds to a prompt is always shown before it is sent, under "What gets sent".
 - Old addresses such as `#/image` and `#/video` still open the right place.
 
@@ -108,7 +110,7 @@ Start the second ComfyUI with `--cuda-device 0 --port 8189` and its own `--outpu
 .venv/bin/python -m pytest -q backend/tests --ignore=backend/tests/test_strip_old.py
 ```
 
-`test_strip_old.py` needs a script that lives outside this repository on the box. As of 2026-12-27, away from the box: 942 pass, 11 skipped, 3 fail (`test_detectors.py`, only because `onnxruntime` is not installed there). The page tests need `node`.
+`test_strip_old.py` needs a script that lives outside this repository on the box. As of 2026-12-27, away from the box: 961 pass, 11 skipped, 3 fail (`test_detectors.py`, only because `onnxruntime` is not installed there). The page tests need `node`.
 
 ## Licences of the models
 

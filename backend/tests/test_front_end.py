@@ -1003,3 +1003,16 @@ def test_the_ping_has_a_switch_a_test_and_plain_words():
     on, off, none = _act("[{on:true,set:true,to:'ntfy'},{on:false,set:true,to:'ntfy'},{on:true,set:false,to:''}].map(pingSaid)")
     assert "ntfy" in on and "not looking at OMT" in on and off.startswith("Off.") and "data/ping_url" in none
     assert _find("return find('ping',switches()).tools.map(t=>t[2])") == ["#/activity"] and _find("return find('phone notification',switches()).tools.length") == 1
+
+
+def test_the_switch_for_sleeping_says_what_the_clock_does():
+    s, base = dict(ready=True, enabled=True, minutes=30, busy=False, used="", idle_s=720, sleeps_in_s=1080), "After 30 minutes without a tap or a render. "
+    say = lambda until="", **k: _act(f"sleepSaid({json.dumps({**s, **k})},{json.dumps(until)})")
+    assert say() == base + "Idle for 12 min, asleep in 18 min."
+    assert say(idle_s=20, sleeps_in_s=1780) == base + "In use right now."
+    assert say(busy=True, sleeps_in_s=None) == base + "Something is being made, so the clock stands still."
+    assert say(used="a terminal", idle_s=0) == base + "Still in use: a terminal."
+    assert say("21:40") == base + "Kept awake until 21:40."
+    assert say(enabled=False, sleeps_in_s=None) == "Off. The box stays on, and costs money, until you turn it off."
+    alone = say(ready=False, sleeps_in_s=None); assert "isn\u2019t running" in alone and "yourself" in alone and "Hyperstack" not in read("app.js")
+    app = read("app.js"); assert "on.disabled=!ah.ready" in app and "esc(sleepSaid(ah," in app      # the words from the box go in as text
