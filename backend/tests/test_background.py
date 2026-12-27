@@ -158,6 +158,31 @@ def test_a_stack_nobody_opened_gets_nothing(omt):
     assert _items(omt, sid, _enter(omt, sid)) == []
 
 
+def test_a_fastpan2_clip_gets_the_card_to_itself(omt):
+    """FastPAN2 draws in a program of its own. With the picture models still on the only card, a clip right after a picture failed for want of memory."""
+    (omt.folder / "backend" / "pan2" / "backends.py").write_text(f"""import json, sys, urllib.request
+warm = json.load(urllib.request.urlopen('{omt.base}/api/timings'))['warm']; j = json.load(open(sys.argv[2]))[0]; open(j['out'], 'wb').write(b'a clip')
+json.dump({{'rows': [{{'ok': warm is None, 'error': 'no room: %s is still on the card' % warm}}]}}, open(sys.argv[3], 'w'))""")
+    pic = "/out/" + omt.image(seed=83)[1]["file"]; assert omt.get("/api/timings")[1]["warm"] == "zimage-turbo"      # ready to draw the next picture at once
+    status, r = omt.post("/api/video", dict(repo_id="x/y", model_id="fastpan2", prompt="she walks", image=pic, width=64, height=64, num_frames=24, fps=24, steps=8, seed=4, sound=False))
+    assert status == 200 and r["ok"], r
+
+
+@pytest.mark.parametrize("on_card, free_gb, dropped", [(30.4, 5, False), (20.5, 50, True), (None, 20, True), (None, 60, False), ("server down", 5, False)])
+def test_the_writer_gets_the_whole_card_before_a_clip(on_card, free_gb, dropped):
+    """The writer that prepares a FastPAN2 prompt crawls when only half of it fits on the card: what is in its way goes first, and only then."""
+    import ast, types
+    from pathlib import Path
+    did = []; writer = dict(name="big", size=30.4e9, size_vram=on_card)
+    def ollama(path):
+        if on_card == "server down": raise OSError("refused")
+        return {"models": [dict(writer, size_vram=on_card * 1e9)] if on_card else []}
+    ns = dict(_cache={"picture model": 1}, _evict=lambda: did.append("pictures"), _event=lambda *a: None, _ollama=ollama, WRITER_MODEL="big", WRITER_NEED_GB=34.0, time=types.SimpleNamespace(sleep=lambda s: None),
+              torch=types.SimpleNamespace(cuda=types.SimpleNamespace(mem_get_info=lambda: (free_gb * 2**30, 80 * 2**30))), _writer_unload=lambda: did.append("writer"), comfy_h3=types.SimpleNamespace(free=lambda: did.append("engine")))
+    tree = ast.parse((Path(fake_app.ROOT) / "backend" / "app.py").read_text(encoding="utf-8")); exec(compile(ast.Module([n for n in tree.body if getattr(n, "name", "") == "_writer_room"], []), "app", "exec"), ns)
+    ns["_writer_room"]("job"); assert did == ["pictures"] + (["writer", "engine"] if dropped else [])
+
+
 def test_stop_ends_a_fastpan2_clip(omt):
     """FastPAN2 runs in a program of its own, four minutes long: Stop ends that program whatever it is doing, and the card is free."""
     (omt.folder / "backend" / "pan2" / "backends.py").write_text("import json, sys, time\nj = json.load(open(sys.argv[2]))[0]\ntime.sleep(float(j['prompt'].split()[0]))\nopen(j['out'], 'wb').write(b'a clip')\njson.dump({'rows': [{'ok': True}]}, open(sys.argv[3], 'w'))\n")

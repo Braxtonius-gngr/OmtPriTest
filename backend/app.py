@@ -721,6 +721,16 @@ WOULD_EVICT = ("the vision writer would unload the render model, and the switch 
                "is off (Models & Settings)")
 WRITER_LOAD_S = 180   # the must-show check loads the vision writer first, within this many seconds, outside its check budget (Task F)
 
+def _writer_room(job):
+    """Before a FastPAN2 clip on the only card, which it shares with everything else: the picture models leave no room for it (the clip
+    failed), and a writer that fits only partly prepares the prompt in minutes instead of seconds. The caller holds _gpu."""
+    if _cache: _evict(); _event("unloaded the OMT image model so ComfyUI gets the GPU", "info", job)
+    try:
+        m = next((m for m in _ollama("/api/ps").get("models", []) if m["name"] == WRITER_MODEL), None)
+        if m and m.get("size_vram", 0) >= 0.95 * m.get("size", 1): return
+        if m or torch.cuda.mem_get_info()[0] / 2**30 < WRITER_NEED_GB: _writer_unload(); comfy_h3.free(); time.sleep(1)
+    except Exception: pass
+
 def _writer_pick(may_evict=True, info=None):
     """The big writer only when it fits fully on the GPU (a CPU/GPU split crawls); else make room; else the small one.
     may_evict=False (the must-show check, unless check_writer_may_evict is on): never unload anything and never fall
@@ -1613,6 +1623,7 @@ def _video_pan2(r, spec, request=None):
     lk, curl, card = _pan2_slot()   # OMT_TWO_CLIPS
     try:
         _begin(r.job, r.steps)
+        if card is None: _writer_room(r.job)
         w, h = int(r.width or 1024), int(r.height or 576)
         secs = max(1.0, min(5.0, (r.num_frames or 121) / float(r.fps or 24)))
         td = tempfile.mkdtemp(prefix="pan2_")
