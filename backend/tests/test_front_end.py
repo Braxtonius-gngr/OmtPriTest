@@ -398,6 +398,12 @@ def test_captions_say_what_each_picture_still_needs():
     assert s({"labels": full}) == ["draft", "Not reviewed"] and s({"labels": full, "reviewed": True}) == ["ok", "Reviewed"]
 
 
+def test_a_quick_picture_takes_no_more_steps_than_the_model_needs():
+    """Prompt Lab's quick pictures took 12 steps with every model: a Turbo one is done after 8, and gets no better after that."""
+    assert _block("lab", "[{steps:8},{steps:9},{steps:4},{steps:35},{},undefined].map(quickSteps)") == [8, 9, 4, 12, 12, 12]
+    js = read("app.js"); assert "steps:full?(d.steps||30):quickSteps(d)" in js and "take 12 steps" not in js      # and the page says the number it uses
+
+
 def test_captions_go_on_to_the_next_one_to_review():
     items = [{"file": x, "reviewed": x in "bd"} for x in "abcde"]; s = lambda at: _block("captions", f"capNext({json.dumps(items)},{json.dumps(at)})")
     assert [s(x) for x in (None, "a", "b", "c", "e")] == ["a", "c", "c", "e", "a"]
@@ -475,6 +481,31 @@ def test_a_writer_is_named_in_short():
 
 def test_how_long_the_machine_is_on():
     assert _act("[59,60,3599,3600,15120,90000,180000].map(upFor)") == ["less than a minute", "1 min", "59 min", "1 h", "4 h 12 min", "1 day 1 h", "2 days 2 h"]
+
+
+# ---- presets saved in the Prompt Lab ----
+def _presets(script):
+    """the page's own savedPresets() and priv.js, with three presets: one saved with its words under the name the dialog offers, one with a name of your own, one held on the server"""
+    ps = [{"name": "a man on the pier at dawn with his old d", "prompt": "a man on the pier at dawn with his old dog, mist", "t": 7}, {"name": "My fox", "prompt": "a fox in the snow"}, {"name": "Prompt Lab", "prompt": "", "prompt_ref": "pr_1111111111111111"}]
+    return _priv(_fn(read("app.js"), "savedPresets") + ";const ps=" + json.dumps(ps) + """,ta=box(''),sel={value:'',names(){return[...this.innerHTML.matchAll(/>([^<]+)</g)].map(m=>m[1]).slice(1)}},$=q=>q==='#im_saved'?sel:ta;
+globalThis.localStorage.getItem=k=>k==='omt_presets'?JSON.stringify(ps):null;globalThis.Event=globalThis.Event||class{};globalThis.UI={esc:t=>t,day:t=>'Day '+t};const choose=async i=>{sel.value=String(i);sel.onchange();await tick();};
+const lock=async()=>{P.unlocked=false;P.minutes_left=0;await OMTPriv.refresh();await tick();};savedPresets();""" + script)
+
+
+def test_a_preset_does_not_show_its_words_while_prompts_are_hidden():
+    held = {"prompt": "", "prompt_ref": "pr_0123456789abcdef"}
+    assert _presets("await lock();await choose(1);return[ta.value,ta._a.placeholder,OMTPriv.field(ta),sent]") == ["", "Preset: My fox", held, [["/api/prompt_ref/compose", {"parts": ["a fox in the snow"], "sep": ""}]]]
+    assert _presets("await choose(1);const read=ta.value;await lock();return[read,ta.value,OMTPriv.field(ta)]") == ["a fox in the snow", "", held]      # chosen while they could be read: put away when you lock
+    assert _presets("await choose(1);ta.value='my own words';await lock();return ta.value") == "my own words"
+    assert _presets("await lock();await choose(2);return[ta.value,OMTPriv.field(ta).prompt_ref,sent.length]") == ["", "pr_1111111111111111", 0]
+
+
+def test_the_name_of_a_preset_does_not_give_its_words_away():
+    """The dialog offers the first words as the name. While prompts are hidden such a preset goes by its day; a name of your own stays."""
+    names = _presets("const open=sel.names();await lock();savedPresets();return[open,sel.names()]")
+    assert names[0] == ["a man on the pier at dawn with his old d", "My fox", "Prompt Lab"] and names[1][1:] == names[0][1:] and names[1][0].startswith("Day 7") and "pier" not in names[1][0]
+    assert _presets("await lock();savedPresets();await choose(0);return ta._a.placeholder").startswith("Preset: Day 7")
+    assert re.search(r'addEventListener\("omt:priv",\(\)=>\{if\(\$\("#im_saved"\)\)savedPresets\(\);', read("app.js"))      # the list is made again when you lock or unlock
 
 
 def test_text_you_can_read_everywhere():

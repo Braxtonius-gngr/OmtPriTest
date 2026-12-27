@@ -55,13 +55,15 @@
  P.libRef=async file=>{const j=await postJ("/api/library/prompt_ref",{file});if(!j.ok)throw new Error(j.error||"no prompt for that item");return j.prompt_ref;};
  P.libRefs=async files=>{if(!files.length)return{};const j=await postJ("/api/library/prompt_ref",{files});if(!j.ok)throw new Error(j.error||"could not get the prompts");return j.prompt_refs||{};};
 
- // words that are only lent to a box (taken from a Library item or the Prompt Lab while prompts could be read). Once prompts are hidden again,
- // by locking or when the 30 minutes are over, the box holds them as a reference: still sent, no longer read. Words changed since are the person's own.
+ // words that are only lent to a box (taken from a Library item, a preset or the Prompt Lab). While prompts are hidden, or once they are hidden
+ // again (you lock, or the 30 minutes are over), the box holds them as a reference: still sent, not read. Words changed since are the person's own.
  const lent=new Map();
- P.lend=(el,text,ph)=>{if(el)lent.set(el,{words:el.value,text,ph});};
- addEventListener("omt:priv",()=>{if(!P.hiding)return;for(const [el,l] of [...lent]){lent.delete(el);if(!el.isConnected||el.value!==l.words)continue;
-  el.value="";el.dispatchEvent(new Event("input",{bubbles:true}));
-  postJ("/api/prompt_ref/compose",{parts:[l.words],sep:""}).then(j=>{if(j.ok&&!el.value){P.setRef(el,j.prompt_ref,l.text,l.ph);el.dispatchEvent(new Event("change",{bubbles:true}));}}).catch(()=>{});}});
+ const putAway=(el,l)=>{if(!el.isConnected||!l.words||el.value!==l.words)return;el.value="";el.dispatchEvent(new Event("input",{bubbles:true}));tag(el,"One moment…");
+  const no=why=>{untag(el);if(window.UI&&!el.value)UI.toast(`${why}, so the box is empty. Take the words again.`,{ms:9000});};
+  postJ("/api/prompt_ref/compose",{parts:[l.words],sep:""}).then(j=>{if(!j.ok)return no("The server did not take the words"+(j.error?` (${j.error})`:""));if(el.value)return untag(el);   // you wrote something meanwhile
+   P.setRef(el,j.prompt_ref,l.text,l.ph);el.dispatchEvent(new Event("change",{bubbles:true}));}).catch(()=>no("The words did not reach the server"));};
+ P.lend=(el,text,ph)=>{if(!el)return;const l={words:el.value,text,ph};lent.delete(el);if(P.hiding)putAway(el,l);else lent.set(el,l);};
+ addEventListener("omt:priv",()=>{if(P.hiding)for(const [el,l] of [...lent]){lent.delete(el);putAway(el,l);}});
 
  // typing in a box drops its reference (and the tag): from then on the box's words are sent
  document.addEventListener("input",e=>{const el=e.target;if(el&&el.dataset&&el.dataset.promptRef&&el.value!==el.dataset.promptRefFor)P.clearRef(el);},true);

@@ -361,11 +361,14 @@ function wirePicture(){
   const list=seeds(),bk="im-"+Date.now(),mini={kind:"image",title:"Pictures",refs:pics,refEls:$$("#im_refs .thumb"),from:btn,batch:bk,expect:list.length,mk:bk,later:true};
   bad("");btn.disabled=true;OMTMake.batch(bk,"picture",{w:base.width,h:base.height,n:list.length,sec:OMTMake.secs({model:d.id,w:base.width,h:base.height,steps:base.steps})});
   await sendBatch("picture",()=>list.map(seed=>({...base,seed})),mini);btn.disabled=false;safeShow(()=>OMTShow.endBatch(bk));};}
-// presets saved in the Prompt Lab
+// presets saved in the Prompt Lab: their words are lent to the box, so while prompts are hidden they go in unread. The dialog there offers the first
+// words as the name: such a preset goes by its day then, and a name of your own stays
 function savedPresets(){const sel=$("#im_saved"),ta=$("#im_prompt");let ps=[];try{ps=JSON.parse(localStorage.getItem("omt_presets")||"[]");}catch(e){}
- sel.hidden=!ps.length;sel.innerHTML=`<option value="">Saved presets</option>`+ps.map((p,i)=>`<option value="${i}">${String(p.name).replace(/</g,"&lt;")}</option>`).join("");
- sel.onchange=()=>{const p=ps[+sel.value];sel.value="";if(!p)return;OMTPriv.clearRef(ta);
-  if(p.prompt_ref){ta.value="";OMTPriv.setRef(ta,p.prompt_ref,"Preset from the Prompt Lab, sent as it was made","Preset: "+p.name);}else ta.value=p.prompt||"";ta.dispatchEvent(new Event("input",{bubbles:true}));};}
+ const name=(p,i)=>!OMTPriv.hiding||!p.prompt||p.name!==p.prompt.slice(0,40).trim()?String(p.name):p.t?`${UI.day(p.t)}, ${new Date(p.t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}`:`Preset ${i+1}`;
+ sel.hidden=!ps.length;sel.innerHTML=`<option value="">Saved presets</option>`+ps.map((p,i)=>`<option value="${i}">${UI.esc(name(p,i))}</option>`).join("");
+ sel.onchange=()=>{const i=+sel.value,p=sel.value!==""&&ps[i],said="Preset from the Prompt Lab, sent as it was made";sel.value="";if(!p)return;OMTPriv.clearRef(ta);
+  if(p.prompt_ref){ta.value="";OMTPriv.setRef(ta,p.prompt_ref,said,"Preset: "+name(p,i));}else{ta.value=p.prompt||"";OMTPriv.lend(ta,said,"Preset: "+name(p,i));}ta.dispatchEvent(new Event("input",{bubbles:true}));};}
+addEventListener("omt:priv",()=>{if($("#im_saved"))savedPresets();});
 // what another page sent here: a prompt (Prompt Lab, the Library), or a picture to edit or extend
 function handOff(){let snd=null;try{snd=JSON.parse(sessionStorage.getItem("omt_send")||"null");}catch(e){}sessionStorage.removeItem("omt_send");if(!snd)return;
  if(snd.to==="image"){const ta=$("#im_prompt"),from=snd.from||"a Library item";OMTMake.mode("picture");OMTPriv.clearRef(ta);
@@ -1033,6 +1036,8 @@ render.box=part=>{const v=$("#view-box"),esc=UI.esc;clearInterval(_boxTimer);v.i
 /* lab */
 // a prompt remembers the job of its picture until the picture is here: what was finished while the phone was locked is found again
 const labFill=(pop,lib)=>{let n=0;for(const x of pop){const it=x.job&&lib.find(i=>i.job===x.job);if(!it)continue;x.file=it.file;x.full=!!x.jobFull;for(const k of["job","jobFull","img","err"])delete x[k];n++;}return n;};
+// a quick picture takes 12 steps, or the model's own number when that is smaller (a Turbo one is done after 8)
+const quickSteps=d=>Math.min(12,(d&&d.steps)||12);
 /* end lab */
 const OPT_LEVELS={basic:{vision:false,rolling:false,probe:false,send:false},smart:{vision:false,rolling:true,probe:true,send:true},full:{vision:true,rolling:true,probe:true,send:true}};
 const OPT_MODES=[["vision","Vision-Led","The writer looks at the pictures you voted on, not only at their words"],["rolling","Rolling-Prompt","Liked ones carry over unchanged into the next round"],
@@ -1059,7 +1064,7 @@ render.optimize=()=>{const v=$("#view-optimize"),{esc,ic,plural}=UI;
   <div class="fbar"><p id="op_stat" role="status"></p><div class="frow"><button type="button" class="shutter row" id="op_evolve"><span class="lens"></span><span><strong>Evolve</strong><small id="op_votes"></small></span></button>
    <button type="button" class="shutter row" id="op_cont"><span class="lens"></span><span><strong>Go on from this round</strong><small>It becomes the newest one</small></span></button></div></div>
   ${UI.sheetHTML("ol_set","Rounds",`<div class="flds">${field("Prompts in each round",`<input id="op_n" type="number" inputmode="numeric" min="2" max="12" value="${O.n}">`)}${field("First seed",`<input id="op_seed" type="number" inputmode="numeric" value="${O.seedBase}">`)}
-    ${field("Pictures",`<select id="op_q"><option value="preview">Quick</option><option value="full">Full quality</option></select>`)}${field("Level",`<select id="op_level"><option value="basic">Basic</option><option value="smart">Smart</option><option value="full">Full</option><option value="custom">Custom</option></select>`)}</div><p class="sub">Quick pictures take 12 steps, at 768 pixels.</p>
+    ${field("Pictures",`<select id="op_q"><option value="preview">Quick</option><option value="full">Full quality</option></select>`)}${field("Level",`<select id="op_level"><option value="basic">Basic</option><option value="smart">Smart</option><option value="full">Full</option><option value="custom">Custom</option></select>`)}</div><p class="sub" id="op_how"></p>
    ${OPT_MODES.map(([k,t,d])=>`<label class="sw"><span>${t}<small>${d}</small></span><input type="checkbox" role="switch" data-mode="${k}"${O.modes[k]?" checked":""}></label>`).join("")}
    <div class="btns"><button type="button" class="chip" id="op_export">${ic("save")}Save every round as a file</button></div>`)}`;
  // "Write the prompts" is the gold button of an empty page; after that it is "Start again", next to the round
@@ -1073,7 +1078,7 @@ render.optimize=()=>{const v=$("#view-optimize"),{esc,ic,plural}=UI;
   if(sb.parentElement!==home)home.append(sb);sb.className=has?"txt":"shutter row";sb.disabled=busy;sb.innerHTML=has?"Start again":`<span class="lens">${UI.small(O.n,0)}</span><span><strong>Write ${plural(O.n,"prompt")}</strong><small>and make a picture of each</small></span>`;
   ev.hidden=!has||old;ev.disabled=busy||n<1;$(".lens",ev).innerHTML=UI.small(O.n,n);$("#op_votes").textContent=n?`the next round from ${plural(n,"vote")}`:"Vote first: Good or Bad";
   $("#op_cont").hidden=!old;$("#op_cont").disabled=busy;$("#op_cont .lens").innerHTML=UI.small(1,0);$("#ol_r").hidden=!has;$("#op_gen").textContent=old?O.history[viewing].gen:O.gen;
-  b[0].textContent=OMTMake.nameOf(mSel);b[1].textContent=O.n;b[2].textContent=O.level[0].toUpperCase()+O.level.slice(1);$("#op_guide").textContent=guideText(md0());
+  b[0].textContent=OMTMake.nameOf(mSel);b[1].textContent=O.n;b[2].textContent=O.level[0].toUpperCase()+O.level.slice(1);$("#op_guide").textContent=guideText(md0());$("#op_how").textContent=`Quick pictures take ${quickSteps(md0().defaults)} steps, at 768 pixels.`;
   $("#op_hist").innerHTML=O.history.length?O.history.map((h,k)=>`<button type="button" data-h="${k}" aria-pressed="${viewing===k}" aria-label="Round ${h.gen}">${h.gen}</button>`).join("")+`<button type="button" data-h="now" aria-pressed="${!old}">${O.gen}, newest</button>`:"";
   $("#op_viewing").textContent=old?"An earlier round. Your votes on it are kept as they were.":"";};
  const sync=()=>{O.describe=$("#op_desc").value;O.avoid=$("#op_avoid").value;O.style=$("#op_style").value;O.n=Math.max(2,Math.min(12,+$("#op_n").value||6));O.seedBase=+$("#op_seed").value||1000;O.model=md0().id||"";optSave(O);bar();};
@@ -1092,7 +1097,7 @@ render.optimize=()=>{const v=$("#view-optimize"),{esc,ic,plural}=UI;
   const W=d.width||1024,H=d.height||1024,k=full?1:768/Math.max(W,H);delete x.err;
   try{const pr=await labPrompt(x),av=$("#op_avoid");
    const r=await genImage({repo_id:repo,model_id:md.id||null,...pr,...(av?OMTPriv.field(av,"negative_prompt"):{negative_prompt:O.avoid}),
-    width:r32(W*Math.min(1,k)),height:r32(H*Math.min(1,k)),steps:full?(d.steps||30):12,guidance:d.guidance??4,
+    width:r32(W*Math.min(1,k)),height:r32(H*Math.min(1,k)),steps:full?(d.steps||30):quickSteps(d),guidance:d.guidance??4,
     seed:x.seed,device:state.settings.device,dtype:state.settings.dtype},null,"",{quiet:true,later:true});
    if(r&&r.job){x.job=r.job;if(full)x.jobFull=true;LAB.wait(x);}else x.err="Not sent";}
   catch(e){x.err="Not sent: "+e.message;}
