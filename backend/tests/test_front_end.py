@@ -991,7 +991,7 @@ def test_the_page_says_since_when_nobody_touched_it():
     """So the phone is told only when nobody is looking: a page left open on another screen is nobody."""
     act = read("activity.js"); url = lambda on: _run(f"const runningOn=()=>{on},watching=()=>false,touched=1000;Date.now=()=>8400;" + _fn(act, "jobsUrl") + "console.log(JSON.stringify(jobsUrl()))")
     assert url("true") == "/api/jobs?idle=7" and url("false") == "/api/jobs?preview=0&idle=7" and act.count("fetch(jobsUrl()") == 1
-    for e in ("pointerdown", "pointermove", "keydown", "wheel"): assert re.search(rf'\[[^\]]*"{e}"[^\]]*\]\.forEach\(\w=>addEventListener\(\w,touch,', act), e
+    for e in ("pointerdown", "pointermove", "keydown", "input", "wheel"): assert re.search(rf'\[[^\]]*"{e}"[^\]]*\]\.forEach\(\w=>addEventListener\(\w,touch,', act), e
     line = next(l for l in act.splitlines() if "let touched=" in l); mouse = lambda x: json.dumps({"type": "pointermove", "screenX": x, "screenY": 5})
     seen = _run("let now=0;Date.now=()=>now;const addEventListener=()=>{};" + line + f"const out=[];for(const [t,e] of [[1,{mouse(3)}],[2,{mouse(3)}],[3,{mouse(4)}],[4,{{type:'keydown'}}],[5]]){{now=t;touch(e);out.push(touched);}}console.log(JSON.stringify(out))")
     assert seen == [1, 1, 3, 4, 5]      # a page that moves under a mouse at rest is not a person

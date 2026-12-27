@@ -19,7 +19,6 @@ app = FastAPI(title="Open Model Test")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 @app.middleware("http")
 async def _no_cache(req, call_next):   # phones cache app.js hard; force revalidation so updates show on reload
-    IDLE.request(req.client.host if req.client else "", req.method, req.url.path)
     resp = await call_next(req)
     if req.url.path == "/" or req.url.path.startswith("/static"): resp.headers["Cache-Control"] = "no-cache"
     return resp
@@ -2558,7 +2557,7 @@ def job_cancel(jid: str):
     return {"ok": True}
 
 # ---- sleep by itself: after N idle minutes a small service on the box has it turned off. OMT keeps the clock and the owner's choice (idle.py) ----
-_HIB_FILE = os.path.join(OUT_DIR, "autohib.json"); _HIB = {"enabled": True, "minutes": 30, "keep_until": 0.0}
+_HIB_FILE = os.path.join(OUT_DIR, "sleep.json"); _HIB = {"enabled": True, "minutes": 30, "keep_until": 0.0}
 try: _HIB.update(json.load(open(_HIB_FILE)))
 except Exception: pass
 def _hib_save():
@@ -2696,20 +2695,23 @@ def _train_state():
 
 def _train_watch(jid, start):
     """Hold the GPU while the tmux training session runs; mirror its progress into the Running page."""
-    with _gpu:
-        if start:
-            comfy_h3.free(); _evict(); _writer_unload()
-            open(AIT + "/_train_v4.sh", "w").write("#!/usr/bin/env bash\nset -o pipefail\ncd " + AIT + "\nexport HF_HOME=/mnt/models/hf\nsource venv/bin/activate\n"
-                "echo \"=== TRAIN START $(date -u) ===\"\npython run.py config/mzqv_ref_v4.yaml 2>&1 | tee -a " + V4_LOG + "\necho \"=== TRAIN EXIT $? $(date -u) ===\" | tee -a " + V4_LOG + "\n")
-            _sp.run(["tmux", "new-session", "-d", "-s", "lora-train", "bash " + AIT + "/_train_v4.sh"], check=True)
-        _TRAIN["running"] = True
-        while _sp.run(["tmux", "has-session", "-t", "lora-train"], capture_output=True).returncode == 0:
-            st = _train_state(); _prog.update(job=jid, phase="training", step=st["step"], total=st["total"] or 0, t=time.time())
-            if jid in _CANCEL: _sp.run(["tmux", "kill-session", "-t", "lora-train"]); break
-            time.sleep(15)
-        _TRAIN["running"] = False
-    st = _train_state(); ok = bool(st.get("exit")) and st["exit"][0] == "0"
-    _job_close(jid, ok, None if ok else "training did not finish cleanly: see " + os.path.basename(_train_run()[0]),
+    why = None
+    try:
+        with _gpu:
+            if start:
+                comfy_h3.free(); _evict(); _writer_unload()
+                open(AIT + "/_train_v4.sh", "w").write("#!/usr/bin/env bash\nset -o pipefail\ncd " + AIT + "\nexport HF_HOME=/mnt/models/hf\nsource venv/bin/activate\n"
+                    "echo \"=== TRAIN START $(date -u) ===\"\npython run.py config/mzqv_ref_v4.yaml 2>&1 | tee -a " + V4_LOG + "\necho \"=== TRAIN EXIT $? $(date -u) ===\" | tee -a " + V4_LOG + "\n")
+                _sp.run(["tmux", "new-session", "-d", "-s", "lora-train", "bash " + AIT + "/_train_v4.sh"], check=True)
+            _TRAIN["running"] = True
+            while _sp.run(["tmux", "has-session", "-t", "lora-train"], capture_output=True).returncode == 0:
+                st = _train_state(); _prog.update(job=jid, phase="training", step=st["step"], total=st["total"] or 0, t=time.time())
+                if jid in _CANCEL: _sp.run(["tmux", "kill-session", "-t", "lora-train"]); break
+                time.sleep(15)
+    except Exception as e: why = f"{'lost track of the training' if _TRAIN['running'] else 'the training did not start'}: {type(e).__name__}: {e}"      # a full disk, for one; a job that stays open keeps the box on
+    finally: _TRAIN["running"] = False
+    st = _train_state(); ok = not why and bool(st.get("exit")) and st["exit"][0] == "0"
+    _job_close(jid, ok, None if ok else why or "training did not finish cleanly: see " + os.path.basename(_train_run()[0]),
                (st["run"] + "/" + st["checkpoints"][-1]) if st["checkpoints"] else None)
 
 @app.get("/api/captions")
@@ -3724,7 +3726,10 @@ _OLD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "front
 if os.path.isfile(os.path.join(_OLD_DIR, "index.html")):
     @app.get("/old")
     def old_index():
-        with open(os.path.join(_OLD_DIR, "index.html"), encoding="utf-8") as f: return HTMLResponse(f.read().replace('"/static/', '"/old/static/'), headers={"Cache-Control": "no-cache"})
+        with open(os.path.join(_OLD_DIR, "index.html"), encoding="utf-8") as f: page = f.read().replace('"/static/', '"/old/static/')
+        with open(os.path.join(FRONT_DIR, "touch.js"), encoding="utf-8") as f: say = "<script>" + f.read() + "</script>"      # they do not say themselves when they are touched
+        body, end, rest = page.rpartition("</body>")
+        return HTMLResponse(body + say + end + rest if end else page + say, headers={"Cache-Control": "no-cache"})
     app.mount("/old/static", StaticFiles(directory=_OLD_DIR), name="old_static")
 _OUT_REAL = os.path.realpath(OUT_DIR)
 _OUT_PRIVATE = {os.path.realpath(os.path.join(_OUT_REAL, n)) for n in ("library.jsonl", "jobs.json")}   # index files: they carry the prompts and names of hidden files
