@@ -631,7 +631,7 @@ render.film=async part=>{await refreshLib();await loadRoutes();
   <label for="fm_idea">The idea</label><textarea id="fm_idea" rows="4" placeholder="A sentence or two is enough">${esc(state.writerIdea)}</textarea>
   <label for="fm_style">Style notes</label><input id="fm_style" value="${esc(F.style)}" placeholder="Moody light, lots of close-ups, slow build">
   <div class="cells"><button type="button" data-sheet="fs_route"><small>Route</small><b></b></button><button type="button" data-sheet="fs_len"><small>Length</small><b></b></button><button type="button" data-sheet="fs_len"><small>Beats</small><b></b></button></div>
-  <label class="sw"><span>Think first<small>Better beats, in about a minute instead of ten seconds</small></span><input type="checkbox" id="fm_deep"></label>
+  <label class="sw"><span>Think first<small>Better beats, in about two minutes instead of half a minute</small></span><input type="checkbox" id="fm_deep"></label>
   <div class="btns" id="fm_again"><button type="button" class="chip" id="fm_upgrade">${ic("star")}Improve the beats</button><button type="button" class="chip" data-sheet="fs_fine">${ic("tune")}Fine tune</button></div>
   <p class="sub" id="fm_wbusy" role="status"></p><p class="sub" id="fm_logline"></p></section>
  <section class="ft" id="ft_cast" role="tabpanel" aria-labelledby="fb_cast"><div id="fm_cast" class="cast"></div>
@@ -895,12 +895,12 @@ render.film=async part=>{await refreshLib();await loadRoutes();
   if(upgrade){body.draft=state.shots.map(x=>({title:x.title||"",prompt:x.prompt||"",motion:x.motion||"",...fmRefs(x),seconds:+x.seconds||null}));   // held text: the server's ref wins over "prompt"
    if(!body.beats)body.beats=state.shots.length;}
   $("#fm_create").disabled=$("#fm_upgrade").disabled=true;
-  wsay((upgrade?"Improving the beats":"Writing the beats")+(body.deep?". This takes about a minute…":"…"));const old={shots:state.shots,title:F.title,logline:F.logline,stack:F.stack,movie:F.movie,at:F.at},was=F.tab;
+  wsay((upgrade?"Improving the beats":"Writing the beats")+(body.deep?". This takes about two minutes…":"…"));const old={shots:state.shots,title:F.title,logline:F.logline,stack:F.stack,movie:F.movie,at:F.at},was=F.tab;
   try{const r=await post("/api/direct",body);if(!r.ok)throw new Error(r.error||"the writer did not answer");
    state.shots=r.beats.map(x=>fmBeat({title:x.title,line:x.line||"",prompt:x.scene||"",motion:x.motion||"",prompt_ref:x.prompt_ref,motion_ref:x.motion_ref,seconds:x.seconds,image:null,video:null,written:true}));if(!upgrade)F.stack=null;   // a new film is not tied to a stack
    F.title=r.title||"";F.logline=r.logline||"";F.at=null;wsay("");const put=()=>{showMovie(F.movie);titled();save();drawShots();};F.movie=null;put();say("");tabTo("beats");
    UI.toast(`${plural(r.beats.length,"beat")}, ${r.total} s. Read them first, then make the stills.`,{action:"Undo",ms:12000,run:()=>{state.shots=old.shots;Object.assign(F,{title:old.title,logline:old.logline,stack:old.stack,movie:old.movie,at:old.at});put();if(!state.shots.length)tabTo(was);}});}
-  catch(e){wsay(`Nothing changed: ${e.message}`,true);}
+  catch(e){wsay(`Nothing changed: ${UI.plain(e.message)}`,true);}
   finally{$("#fm_create").disabled=false;syncBtns();}};
  // wire up
  for(const [id,k] of [["#fm_idea","ideaRef"],["#fm_style","styleRef"]]){const v=F[k],el=$(id);if(v&&v.ref&&el&&el.value===v.for)OMTPriv.setRef(el,v.ref);}

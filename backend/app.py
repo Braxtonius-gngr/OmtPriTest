@@ -827,7 +827,7 @@ class DirectReq(BaseModel):
     idea_ref: str | None = None           # hidden prompts: an ✨ rewrite of the idea / style box held on the server (Task 9)
     style_ref: str | None = None
     draft: list = []                      # current beats to upgrade: [{title, scene, motion, seconds}]
-    deep: bool = False                    # let the writer reason first (better beats, ~1 min instead of ~10 s)
+    deep: bool = False                    # let the writer reason first (better beats, ~100 s instead of ~25 s)
 
 @app.get("/api/routes")
 def routes(): return {"routes": ROUTES, "clip_max": CLIP_MAX, "frame_rule": FRAME_RULE, "has_sound": HAS_SOUND}
@@ -965,12 +965,13 @@ def direct(r: DirectReq, request: Request = None):
         if _rsi_wr(): sys, user = _rsi_writer_rules(sys, user, trig, sound)   # RSI_WRITER_RULES
         obj = None; best = None
         for attempt in range(2):   # forced-JSON output; one retry (cooler sampling) if a reply still does not parse
+            think = r.deep and attempt == 0   # what it thinks counts against the limit (about 3,400 tokens for six beats): room of its own, and the second try answers straight away
             req = urllib.request.Request(WRITER_URL, data=json.dumps(dict(
-                model=_writer_pick(), **({} if r.deep else WRITER_EXTRA), response_format={"type": "json_object"},
-                temperature=(0.7 if r.draft else 0.85) - 0.25 * attempt, max_tokens=min(6000, 500 + n * 350),
+                model=_writer_pick(), **({} if think else WRITER_EXTRA), response_format={"type": "json_object"},
+                temperature=(0.7 if r.draft else 0.85) - 0.25 * attempt, max_tokens=min(6000, 500 + n * 350) + (6000 if think else 0),
                 messages=[dict(role="system", content=sys), dict(role="user", content=user)])).encode(),
                 headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=max(WRITER_TIMEOUT, 240)) as f: data = json.load(f)
+            with urllib.request.urlopen(req, timeout=max(WRITER_TIMEOUT, 330 if think else 240)) as f: data = json.load(f)
             txt = data["choices"][0]["message"]["content"] or ""
             if "</think>" in txt: txt = txt.split("</think>")[-1]
             for lo, hi in (("{", "}"), ("[", "]")):
@@ -986,7 +987,7 @@ def direct(r: DirectReq, request: Request = None):
             _event(f"director reply was not valid JSON (attempt {attempt + 1}); retrying", "warn")
         if obj is None: obj = best
         if isinstance(obj, list): obj = {"beats": obj}
-        if not isinstance(obj, dict): raise ValueError("no JSON in the director's answer")
+        if not isinstance(obj, dict): raise ValueError("the writer's answer broke off before the beats were complete. Try again" + (", or turn Think first off." if r.deep else "."))
         raw = obj.get("beats") or obj.get("shots") or []
         if _rsi_wr() and trig: raw = _rsi_fix_trig(raw, trig)   # RSI_WRITER_RULES
         beats = []

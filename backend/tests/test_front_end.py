@@ -867,3 +867,10 @@ document={readyState:"loading",addEventListener:(k,f)=>{on[k]=f}},addEventListen
     assert got == [["load"], ["load", "route", "lib"]]
     later = [n for n in re.findall(r'<script src="/static/([\w.]+)', read("index.html").split("/static/app.js")[1])]
     assert "more.js" in later and not re.search(r"<script[^>]+(async|defer|module)", read("index.html"))
+
+
+def test_a_beat_list_that_failed_reads_as_a_sentence():
+    line = re.search(r"^ const plain=.*$", read("ui.js"), re.M).group(0)
+    said = _run(line + """;console.log(JSON.stringify(["director: ValueError: the writer's answer broke off","Failed: a picture","writer: TimeoutError: timed out"].map(plain)))""")
+    assert said == ["The writer's answer broke off", "Failed: a picture", "Writer: timed out"]
+    assert "Nothing changed: ${UI.plain(e.message)}" in read("app.js")
