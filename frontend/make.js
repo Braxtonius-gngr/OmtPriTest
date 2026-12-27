@@ -28,6 +28,8 @@
  // the seeds of a batch: the typed list, else the typed seed and the ones after it, else random
  const seeds=(one,list,n,rnd=()=>Math.floor(Math.random()*2**31))=>{const b=String(list||"").split(",").map(s=>s.trim()).filter(Boolean).map(Number);
   if(b.length)return b;const s=String(one??"").trim();return Array.from({length:Math.max(1,n||1)},(_,i)=>s===""?rnd():+s+i);};
+ // what in a Seed box (one seed, or a list of them) is none: letters, a part of a number, more digits than are kept exactly; "" when all are fine
+ const seedFault=t=>String(t??"").split(",").map(s=>s.trim()).find(s=>s&&!/^\d{1,15}$/.test(s))||"";
  // a clip's size: the model's own number of pixels in the wanted shape, in steps of 64
  const clipSize=(d,ar,how)=>{const W=d.width||1024,H=d.height||576,big=Math.max(W,H),low=Math.min(W,H);
   const want=how==="square"?1:how==="wide"?16/9:how==="tall"?9/16:Math.min(16/9,Math.max(9/16,ar||W/H)),near=(a,b)=>Math.abs(Math.log(a/b))<.05;
@@ -43,6 +45,11 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
  const stopped=(n,of)=>n>=of?"It had just finished.":n?`Stopped. ${n} of ${of} ${n===1?"was":"were"} ready.`:"Stopped.";
  // a batch came out, and this page's list has nothing of it. off: the list could not be read
  const unseen=(done,off)=>done.some(j=>j.hidden)?" It went into a hidden stack.":off?" It is safe in the Library.":"";
+ // a batch that was being handed in when the page was closed or the line went: those of its jobs the server has (in its list, or made already),
+ // or null when its list no longer goes back to that moment. now: this phone's clock, which may differ from the server's
+ const arrived=(b,d,lib,now)=>{const l=d.recent||[],on=new Set([...(d.running||[]),...l].map(j=>j.id)),at=b.t/1000+d.now-now/1000;
+  return l.length<40||l.some(j=>j.started<at)?b.jobs.filter(id=>on.has(id)||lib.some(i=>i.job===id)):null;};
+ const cutLine=(n,of,clip)=>n<of?`${n} of ${of} pictures did not reach the server.`:`Your ${of>1?of+" pictures":clip?"clip":"picture"} did not reach the server. Try again.`;
 /* end sums */
 
  // short names for the models this box can have: [name, what it is good for, shown first]. Anything else keeps its own label.
@@ -195,7 +202,7 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
   put(f.lastElementChild,ring(Math.min(50,n),j?j.total?j.step||0:all?Math.floor(n*(1-s/all)):0:0,9)+(s!=null?`<b>${clock(s)}</b>`:""));}
 
  // ---- what the card says (every poll of /api/jobs), and what came out ----
- addEventListener("omt:jobs",e=>{const d=S.d=e.detail;S.at=Date.now();if(S.landing)return;let g=group(d,SENT);
+ addEventListener("omt:jobs",e=>{const d=S.d=e.detail;S.at=Date.now();if(S.landing)return;check();let g=group(d,SENT);
   if(S.hold){const b=SENT.find(b=>b.id===S.hold),seen=b&&b.jobs.some(id=>[...d.running,...d.recent].some(j=>j.id===id));   // just sent: this answer may be from before
    if(!b||seen||Date.now()-b.t>20000)S.hold=null;else if(!g||g.id!==b.id)return;}
   if(state.libOff&&Date.now()-S.tried>4000||S.away&&el(".reel [data-late]")){S.tried=Date.now();S.key="";refreshLib();}S.away=false;   // it could not be reached: ask again for what is missing
@@ -217,14 +224,18 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
   S.key="";reel("auto");if(clip&&top&&!top.faults)[2500,8000].forEach(ms=>setTimeout(()=>{const i=item(top.id);if(i&&!i.faults)refreshLib();},ms));}   // the quick check reads a new clip in a few seconds
 
  // ---- handing a batch in: batch() before the first job, add() for each, sent() when the last one is in ----
- function batch(id,m,o){SENT.push({id,mode:m,jobs:[],t:Date.now(),...o});saveS();S.hold=id;S.jump=null;
+ // going: until the server has answered. A page that is closed before that finds out later what arrived (check)
+ const handing=new Set();
+ function batch(id,m,o){SENT.forEach(b=>{delete b.going;});SENT.push({id,mode:m,jobs:[],t:Date.now(),going:1,...o});saveS();handing.add(id);S.hold=id;S.jump=null;
   if(S.g||jobsOn().length){S.jump=S.g?null:id;S.queued=id;}else{S.g={id,mode:m,kind:m==="clip"?"video":"image",lead:null,ar:o.w/o.h,cells:Array.from({length:o.n||1},()=>({id:null,state:"wait",file:null}))};S.cur="dev";S.key="";reel("smooth");}
   return id;}
  const add=(id,job)=>{const b=SENT.find(b=>b.id===id);if(b&&!b.jobs.includes(job)){b.jobs.push(job);saveS();}};
  const swap=(a,z)=>{const b=SENT.find(b=>b.jobs.includes(a));if(b){b.jobs[b.jobs.indexOf(a)]=z;saveS();}},drop=job=>{const b=SENT.find(b=>b.jobs.includes(job));if(b){b.jobs=b.jobs.filter(x=>x!==job);saveS();}};
- function sent(id){const b=SENT.find(b=>b.id===id);if(!b)return;b.n=b.jobs.length;if(!b.n)SENT=SENT.filter(x=>x!==b);saveS();
+ function sent(id,lost){handing.delete(id);const b=SENT.find(b=>b.id===id);if(!b||lost)return;delete b.going;b.n=b.jobs.length;if(!b.n)SENT=SENT.filter(x=>x!==b);saveS();
   if(!b.n){if(S.hold===id)S.hold=null;if(S.g&&S.g.id===id){S.g=null;S.key="";reel("auto");}return;}   // nothing was accepted
   if(S.queued===id){S.queued=null;const n=jobsOn().length;UI.toast(`Queued${n?` after ${plural(n,"job")}`:""}.`,{action:"See",run:()=>{location.hash="#/activity";}});}}
+ function check(){if(!S.d||!S.up)return;for(const b of SENT.filter(b=>b.going&&!handing.has(b.id)&&S.at-b.t>8000)){const got=arrived(b,S.d,state.library,S.at),of=b.n;if(got)b.jobs=got;sent(b.id);
+  if(got&&got.length<of){const t=cutLine(of-got.length,of,b.mode==="clip");say(b.mode,t,1);UI.toast(t,{ms:9000});}}}
 
  // ---- what a tap does ----
  const ACT={
@@ -244,6 +255,9 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
  function chooseNum(sel,title,note=""){const d=UI.sheet({title,body:`${note?`<p class="sub">${esc(note)}</p>`:""}<div class="nums">${[...sel.options].map(o=>`<button type="button" data-i="${o.index}" aria-pressed="${o.selected}">${esc(o.textContent)}</button>`).join("")}</div>`});
   d.addEventListener("click",e=>{const b=e.target.closest("[data-i]");if(b){d.close();UI.choose(sel,+b.dataset.i);}});}
  const flip=sel=>UI.choose(sel,sel.selectedIndex?0:1);
+ // something in a Seed box that is none (a number box hides it: badInput): said, and the box opened. true: nothing is sent
+ function badSeed(m,...boxes){for(const q of boxes){const f=$(q),no=f.validity&&f.validity.badInput,x=no?"":seedFault(f.value);if(!no&&!x)continue;
+  const t=`${x?`\u201c${x.length>24?x.slice(0,24)+"…":x}\u201d`:"That"} can\u2019t be a seed. Use a whole number, or leave the box empty for a random one.`;say(m,t,1);openTo(f);UI.toast(t,{ms:9000});return true;}return false;}
  // open the sheet a field is in (on a computer it is on the page already) and go to the field
  function openTo(f){f=typeof f==="string"?$(f):f;const d=f&&f.closest("dialog");if(d&&!(wide.matches&&d.classList.contains("inl")))UI.open(d);if(f)f.focus();}
  // the model this device used last, else the first choice for that mode
@@ -260,10 +274,10 @@ const stopLine=l=>{const bad=l.find(r=>!r.ok&&!/not running/.test(r.error||""));
   if(on()){mode(P.mode);}else location.hash="#/";}
  // every visit to the page: route() has shown it and the panels are built
  function visit(){build();if(el(".reel [data-late]"))S.key="";mode(P.mode);middle("auto");reel("auto");}
- document.addEventListener("omt:library",()=>{S.up=true;if(on()&&!S.landing)reel("auto");});
+ document.addEventListener("omt:library",()=>{S.up=true;check();if(on()&&!S.landing)reel("auto");});
  document.addEventListener("omt:stacks",()=>{if(on()&&S.up)reel("auto");});
  addEventListener("omt:priv",()=>{if(on()){cap();deck();}});
 
- window.OMTMake={visit,follows,stopLine,mode,use,base:id=>id===undefined?base():(show(id),base()),running:()=>S.g,watching:()=>on()&&!!S.g,panel,panelHTML,say,batch,add,swap,drop,sent,chooseModel,chooseNum,flip,openTo,firstModel,nameOf,short,seeds,clipSize,
+ window.OMTMake={visit,follows,stopLine,mode,use,base:id=>id===undefined?base():(show(id),base()),running:()=>S.g,watching:()=>on()&&!!S.g,panel,panelHTML,say,batch,add,swap,drop,sent,chooseModel,chooseNum,flip,openTo,firstModel,nameOf,short,seeds,badSeed,clipSize,
   secs:(o,n=1)=>secs(S.t&&{...S.t,warm:o.model},o,n),timed:times,left:j=>S.t?left(S.t,j,nowS()):null,words,prefs:P,save:saveP,redraw:()=>{if(on()){S.key="";reel("auto");}},see};
 })();

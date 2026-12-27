@@ -136,6 +136,79 @@ def test_seeds():
     assert s("", "", 3) == [7, 7, 7] and s("40", "", 3) == [40, 41, 42] and s("40", "5, 9", 3) == [5, 9] and s("", "", 1) == [7]
 
 
+def test_a_seed_is_a_whole_number():
+    """Letters in a Seed box: the page says what is wrong with them before anything is sent."""
+    f = lambda t: _node(f"seedFault({json.dumps(t)})")
+    assert [f(t) for t in ("", "  ", "101", " 7 , 9 ,", None)] == [""] * 5
+    assert f("abc") == "abc" and f("5, x9, y") == "x9" and f("1.5") == "1.5" and f("-1") == "-1" and f("9" * 20) == "9" * 20      # (longer than a number can be kept exactly)
+    app, ext = read("app.js"), read("extend.js")
+    for start, end, box in (('$("#im_go").onclick', "OMTMake.batch(", '"#im_seed","#im_batch"'), ('$("#tr_go").onclick', "OMTMake.batch(", '"#tr_seed"'), ('$("#vd_go").onclick', "OMTMake.batch(", '"#vd_seed"'), ("const ready=cam=>", "const begin=", '"#rx_seed"')):
+        part = app[app.index(start):]; assert f"badSeed(" in part[:part.index(end)] and box in part[:part.index(end)], start
+    run = _fn(ext, "run"); assert 0 < run.index("badSeed(") < run.index("OMTMake.batch(")
+
+
+# ---- handing in ----
+def _hand(script):
+    """run app.js's own handing in (between its two comments) against a pretend server. reply: what it answers, down: no line at all"""
+    js = read("app.js"); block = js[js.index("/* hand in */"):js.index("/* end hand in */")]
+    return _run("""const calls=[],did=[];let reply=u=>({ok:true}),down=false,lastId=0;
+const fetch=async(u,o)=>{calls.push([u,JSON.parse(o.body),!!o.keepalive]);if(down)throw new TypeError("Failed to fetch");const r=reply(u,JSON.parse(o.body));return{json:async()=>{if(r==="oops")throw new SyntaxError("not json");return r;}};};
+const state={settings:{prefixOn:false,rulesOn:false}},OMTPriv={compose:async p=>({prompt_ref:"held"})},UI={toast:t=>did.push(["tell",t])};
+const window={OMTShow:1},OMTShow={newJobId:k=>k.slice(0,3)+"-"+(++lastId),open:o=>did.push(["open",o.jobId,o.batch||null]),settle:(j,r)=>{did.push(["settle",j,!!r.ok,r.error||null]);return true;}},OMTMake={add:(b,j)=>did.push(["add",b,j]),swap:(a,z)=>did.push(["swap",a,z]),drop:j=>did.push(["drop",j])};
+const safeShow=f=>f(),addEventListener=()=>{},removeEventListener=()=>{},omtJobsKick=()=>{};
+""" + block + ";(async()=>{const out=await(async()=>{" + script + "})();console.log(JSON.stringify(out))})()")
+
+
+FOUR = "const four=[5,6,7,8].map(seed=>({repo_id:'r',prompt:'a red fox',width:64,height:64,seed})),bg=(u,b)=>({ok:true,jobs:b.each.map(e=>({ok:true,job:e.job,background:true}))});reply=bg;"
+
+
+def test_a_batch_is_one_request():
+    """Four pictures leave the phone together, and the browser finishes sending them when the page is closed: on a slow line one after another took a second and more."""
+    calls, did, r = _hand(FOUR + "const r=await genImages(four,{mk:'b1',batch:'b1'});return[calls,did,r]")
+    assert [c[0] for c in calls] == ["/api/batch"] and calls[0][2] is True
+    assert calls[0][1] == {"shared": {"repo_id": "r", "prompt": "a red fox", "width": 64, "height": 64}, "each": [{"seed": 5 + n, "job": f"ima-{n + 1}"} for n in range(4)], "background": True}
+    assert r == {"jobs": ["ima-1", "ima-2", "ima-3", "ima-4"], "error": "", "lost": False}
+    assert [d[2] for d in did if d[0] == "add"] == r["jobs"] and [d[1] for d in did if d[0] == "open"] == r["jobs"]
+    big = _hand(FOUR + "four.forEach(p=>{p.init_image='data:'+'x'.repeat(40000);});await genImages(four,{mk:'b1'});return calls.map(c=>[c[0],c[2],JSON.stringify(c[1]).split('data:').length-1])")
+    assert big == [["/api/batch", False, 1]]      # a photo from this phone goes once, not four times; browsers finish only small requests by themselves
+
+
+def test_a_batch_that_is_cut_short_says_so():
+    s = FOUR + "reply=(u,b)=>({ok:false,jobs:[{ok:true,job:'ima-9'},{ok:false,error:'Refused: x'}]});const r=await genImages(four,{mk:'b1'});return[did,r]"
+    did, r = _hand(s); assert r == {"jobs": ["ima-9"], "error": "Refused: x", "lost": False}
+    assert ["swap", "ima-1", "ima-9"] in did and [d[1] for d in did if d[0] == "drop"] == ["ima-2", "ima-3", "ima-4"]      # its first id was taken: followed under the new one
+    assert [d[1:] for d in did if d[0] == "settle" and not d[2]] == [[f"ima-{n}", False, "Refused: x"] for n in (2, 3, 4)]
+    did, r = _hand(FOUR + "down=true;const r=await genImages(four,{mk:'b1'});return[did,r]")
+    assert r["jobs"] == [] and r["lost"] and "Lost connection" in r["error"] and not [d for d in did if d[0] in ("drop", "settle")]      # it may have arrived: it is still looked for
+    r = _hand(FOUR + "reply=()=>'oops';return genImages(four,{mk:'b1'})"); assert r["jobs"] == [] and not r["lost"] and r["error"] == "the server answered with an error"
+
+
+def test_the_words_of_a_batch_are_put_together_once():
+    s = FOUR + "state.settings={prefixOn:true,autoPrefix:'p',autoPrefixRef:'k',autoPrefixRefFor:'p',rulesOn:true,required:'',banned:''};let n=0;OMTPriv.compose=async p=>{n++;return{prompt_ref:'joined'};};reply=(u,b)=>u==='/api/check'?{ok:%s,issues:['no hats']}:bg(u,b);const r=await genImages(four,{mk:'b1'});return[n,calls.map(c=>c[0]),r.jobs.length,did.filter(d=>d[0]==='tell').length,(calls[1]||[0,{shared:{}}])[1].shared.prompt_ref]"
+    assert _hand(s % "true") == [1, ["/api/check", "/api/batch"], 4, 0, "joined"]
+    assert _hand(s % "false") == [1, ["/api/check"], 0, 1, None]      # your own rules stop it: said once, nothing sent
+
+
+def test_a_refused_request_always_has_a_reason():
+    """The server's own answer to a field it cannot read has no "error": it said "Not sent:" and nothing more."""
+    r = _hand("reply=()=>({detail:[{loc:['body','seed'],msg:'Input should be a valid integer',type:'int_type'}]});return post('/api/image',{seed:null})")
+    assert r["ok"] is False and r["error"] == "seed: Input should be a valid integer"
+    assert _hand("reply=()=>({detail:'Not Found'});return post('/api/x',{})") == {"ok": False, "error": "Not Found"}
+    assert _hand("reply=()=>({ok:true,detail:'x'});return post('/api/x',{})") == {"ok": True, "detail": "x"}
+
+
+def test_what_never_reached_the_server():
+    """The page was closed, or the line went, while a batch was handed in: once the server's list can tell, the page says what is missing."""
+    b = {"id": "b1", "mode": "picture", "n": 4, "jobs": ["a", "b", "c", "d"], "t": 1_000_000}; old = {"id": "z", "started": 900}
+    a = lambda d, lib=(), now=1_020_000: _node(f"arrived({json.dumps(b)},{json.dumps({'now': 1020, 'running': [], **d})},{json.dumps(list(lib))},{now})")
+    assert a({"recent": [old]}) == [] and a({"recent": [old], "running": [{"id": "a"}, {"id": "b"}]}) == ["a", "b"] and a({"recent": [old]}, [{"job": "c"}]) == ["c"]
+    full = [{"id": f"x{n}", "started": 2000 + n} for n in range(40)]; assert a({"recent": full}) is None and a({"recent": full[:39] + [old]}) == []      # 40 newer jobs: nobody knows any more
+    assert a({"now": 5020, "recent": full[:39] + [{"id": "z", "started": 4999}]}) == []      # a phone whose clock is an hour behind the server's
+    line = lambda *x: _node(f"cutLine({','.join(json.dumps(v) for v in x)})")
+    assert line(4, 4, False) == "Your 4 pictures did not reach the server. Try again." and line(1, 1, False) == "Your picture did not reach the server. Try again."
+    assert line(1, 1, True) == "Your clip did not reach the server. Try again." and line(1, 4, False) == "1 of 4 pictures did not reach the server." and line(3, 4, False) == "3 of 4 pictures did not reach the server."
+
+
 def test_clip_sizes():
     """A clip in the shape of its picture, at the model's own number of pixels; sizes every model's own sums divide by."""
     z = lambda ar, how, w=1024, h=576: _node(f"clipSize({{width:{w},height:{h}}},{ar},{json.dumps(how)})")

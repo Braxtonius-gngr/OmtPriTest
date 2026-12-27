@@ -1424,6 +1424,25 @@ def image(r:ImgReq, request: Request = None):
     except Exception as e: return _err(e)
     finally: _gpu.release()
 
+class BatchReq(BaseModel):
+    shared: dict = {}; each: list[dict] = []   # what the pictures have in common (ImgReq fields), and what differs per picture
+@app.post("/api/batch")
+def image_batch(r: BatchReq, request: Request):
+    """A whole batch of pictures in one request, so a page that closes right after the tap can't cut it short. Each gets its place
+    in line, in this order; the first one refused ends it, and its answer says why. A picture may name an earlier one of the batch
+    by the id the page gave it ("job:<id>", sheet), also when that id was taken and the job got another."""
+    out, real = [], {}
+    for e in r.each:
+        try: q = ImgReq(**{**r.shared, **e, "background": True})
+        except ValueError as x: out.append({"ok": False, "error": "; ".join(f"{'.'.join(map(str, f['loc']))}: {f['msg']}" for f in x.errors())}); break
+        mine = q.job; q.sheet = [real.get(i, i) for i in q.sheet]
+        q.reference_images = ["job:" + real.get(s[4:], s[4:]) if isinstance(s, str) and s.startswith("job:") else s for s in q.reference_images]
+        a = image(q, Request({**request.scope}))   # (its own copy: a render notes in it which stack it may go into)
+        out.append(a if isinstance(a, dict) else json.loads(a.body))
+        if not out[-1].get("ok"): break
+        real[mine] = out[-1]["job"]
+    return {"ok": len(out) == len(r.each) and all(a.get("ok") for a in out), "jobs": out}
+
 class ExtendReq(BaseModel):
     image: str                       # "/out/<file>" or a data URL
     left: float = 0; right: float = 0; top: float = 0; bottom: float = 0   # how much to add, % of the picture's width / height

@@ -53,14 +53,14 @@
   try{const r=await post("/api/extend",{...o,job:jid,background:true});if(mini)safeShow(()=>OMTShow.settle(jid,r));if(!r.ok){OMTMake.drop(jid);throw new Error(r.error||"the server refused");}return await ending(r,jid,mini,show);}
   catch(e){if(mini&&!(e instanceof TypeError))safeShow(()=>OMTShow.settle(jid,{ok:false,error:e instanceof SyntaxError?"the server answered with an error":(e.message||"failed")}));
    throw e instanceof TypeError?new Error(LOST):e;}}
- async function run(){const btn=q("#ex_go"),bad=t=>OMTMake.say("extend",t,1),it=item(),p=look();bad("");if(p.error)return bad(p.error);
-  const [left,right,top,bottom]=vals(),sv=q("#ex_seed").value.trim(),own=panel.override(),mk="ex-"+Date.now();
+ async function run(){const btn=q("#ex_go"),bad=t=>OMTMake.say("extend",t,1),it=item(),p=look();bad("");if(p.error)return bad(p.error);if(OMTMake.badSeed("extend","#ex_seed"))return;
+  const [left,right,top,bottom]=vals(),own=panel.override(),mk="ex-"+Date.now();let lost=false;
   const words=own!=null?{prompt:own,exact:true}:OMTPriv.field(q("#ex_scene"));
   btn.disabled=true;OMTMake.batch(mk,"extend",{w:p.width,h:p.height,n:1,sec:OMTMake.secs({model:MODEL,w:p.width,h:p.height,steps:STEPS})});
-  try{await send({image:it.b64,left,right,top,bottom,...words,seed:sv===""?Math.floor(Math.random()*2**31):+sv,device:state.settings.device,dtype:state.settings.dtype},
+  try{await send({image:it.b64,left,right,top,bottom,...words,seed:OMTMake.seeds(q("#ex_seed").value,"",1)[0],device:state.settings.device,dtype:state.settings.dtype},
     {size:[p.width,p.height],refs:[it.thumb||it.b64],from:btn,mk,later:true});}
-  catch(e){bad("Not sent: "+e.message);}
-  finally{btn.disabled=false;OMTMake.sent(mk);}}
+  catch(e){lost=e.message===LOST;bad("Not sent: "+e.message);}
+  finally{btn.disabled=false;OMTMake.sent(mk,lost);}}
  function mount(el){sel=null;dim=null;shape="wide";
   el.innerHTML=OMTMake.panelHTML("extend",{words:"ex_words",fine:"ex_fine",busy:"ex_busy",cells:[["Model"],["New shape","ex_shapes"],["Sits at"]],
    go:`<button type="button" id="ex_go" class="shutter" data-shutter></button>`,

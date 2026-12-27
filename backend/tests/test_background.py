@@ -45,6 +45,47 @@ def test_a_batch_sent_at_once_comes_out_in_order(omt):
     assert len({j["file"] for j in done}) == 4      # started within a second of each other, still four files
 
 
+PIC = dict(repo_id="x/y", model_id="zimage-turbo", prompt="a red fox", width=64, height=64, steps=2, guidance=0)      # what the pictures of a batch share
+
+
+def test_a_whole_batch_in_one_request(omt):
+    """Four pictures are one request, and each has its place in line, in the order given, when the answer comes."""
+    ids = [f"one-req-{n}" for n in range(4)]
+    status, r = omt.post("/api/batch", {"shared": PIC, "each": [{"job": i, "seed": 500 + n} for n, i in enumerate(ids)]})
+    assert status == 200 and r["ok"] and [(j["ok"], j["job"], j["background"]) for j in r["jobs"]] == [(True, i, True) for i in ids]
+    done = [omt.done(i) for i in ids]
+    assert [j["seed"] for j in done] == [500, 501, 502, 503] and [j["finished"] for j in done] == sorted(j["finished"] for j in done)
+
+
+def test_a_page_that_closes_right_after_the_tap_loses_nothing(omt):
+    """The phone is locked or the page closed before the answer: every picture of the batch is made all the same."""
+    import json, socket
+    ids = [f"closed-{n}" for n in range(4)]; body = json.dumps({"shared": PIC, "each": [{"job": i, "seed": 600 + n} for n, i in enumerate(ids)]}).encode()
+    host, port = omt.base.split("//")[1].split(":")
+    with socket.create_connection((host, int(port))) as s: s.sendall(f"POST /api/batch HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+    for i in ids: omt.wait(lambda: omt.job(i)); assert omt.done(i)["status"] == "done", i
+
+
+def test_the_first_picture_refused_ends_the_batch(omt):
+    status, r = omt.post("/api/batch", {"shared": {**PIC, "seed": 1}, "each": [{"job": "ref-1"}, {"job": "ref-2", "prompt": "a 12 year old"}, {"job": "ref-3"}]})
+    assert status == 200 and r["ok"] is False and [j["ok"] for j in r["jobs"]] == [True, False] and "underage" in r["jobs"][1]["error"]
+    assert omt.done("ref-1")["status"] == "done" and omt.job("ref-3") is None
+    r = omt.post("/api/batch", {"shared": PIC, "each": [{"job": "ref-4", "seed": "abc"}]})[1]      # a field nobody can read says which one it is
+    assert r["ok"] is False and r["jobs"][0]["ok"] is False and r["jobs"][0]["error"].startswith("seed: ") and omt.job("ref-4") is None
+
+
+def test_a_batch_can_follow_its_own_first_picture(omt):
+    """Angles: a later picture follows the first one of the same batch, and the last one lays the sheet, also when an id was taken already."""
+    omt.image(job="taken-1", background=True); omt.done("taken-1")
+    ids = ["taken-1", "turn-2", "turn-3"]; each = [{"job": i, "seed": 700 + n} for n, i in enumerate(ids)]
+    each[1] |= {"reference_images": ["job:taken-1"], "ref_mode": "edit"}; each[2]["sheet"] = ids[:2]
+    r = omt.post("/api/batch", {"shared": PIC, "each": each})[1]; got = [j["job"] for j in r["jobs"]]
+    assert r["ok"] and got[0] != "taken-1" and got[1:] == ids[1:]      # the job that had the id keeps it
+    assert [omt.done(i)["status"] for i in got] == ["done"] * 3
+    s = omt.wait(lambda: [x for x in _sheets(omt) if x["job"] == "turn-3"])[0]; assert s["w"] == 3 * 64 + 4 * 16
+    assert omt.job("turn-2")["sent"]["refs"] == 1
+
+
 def test_background_refusal_answers_directly(omt):
     status, r = omt.image(prompt="a 12 year old", background=True)
     assert status == 400 and r["ok"] is False and "underage" in r["error"]
