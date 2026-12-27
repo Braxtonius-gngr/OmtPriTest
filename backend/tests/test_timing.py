@@ -55,3 +55,12 @@ def test_old_pages_only_when_the_folder_exists(tmp_path):
     with fake_app.running(tmp_path / "b", FAKE_OLD=1) as omt:
         s, b, _ = omt.raw("/old"); page = b.decode(); assert s == 200 and '"/old/static/app.js' in page and '"/static/' not in page
         assert omt.raw("/old/static/app.js")[0] == 200 and omt.raw("/")[0] == 200
+
+
+def test_a_running_job_says_since_when_it_has_the_card(tmp_path):
+    from backend.tests import fake_app
+    with fake_app.running(tmp_path / "app") as omt:
+        omt.image(job="on-1", steps=40, background=True); omt.image(job="on-2", background=True)
+        j = omt.wait(lambda: {x["id"]: x for x in omt.get("/api/jobs?preview=0")[1]["running"] if x["id"] == "on-2"} and [x for x in omt.get("/api/jobs?preview=0")[1]["running"] if x.get("began")])
+        assert [x["id"] for x in j] == ["on-1"] and j[0]["began"] >= j[0]["started"]                 # the one in line has no such time
+        assert omt.done("on-2") and not any("began" in x or "drew" in x for x in omt.get("/api/jobs")[1]["recent"])

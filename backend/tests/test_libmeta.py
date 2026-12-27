@@ -78,3 +78,14 @@ def test_the_library_says_the_shape(tmp_path):
         s, b, h = omt.raw("/api/thumb/vid_9999999999_1.mp4"); assert s == 200 and b[:3] == b"\xff\xd8\xff"
         assert (omt.folder / "data" / "sizes.json").is_file() and omt.raw("/out/sizes.json")[0] == 404      # it names every file, hidden ones too: never served
         (omt.out / "vid_9999999998_1.mp4").write_bytes(b"nope"); assert omt.raw("/api/thumb/vid_9999999998_1.mp4")[0] == 404
+
+
+def test_a_sharper_picture_for_the_viewfinder(tmp_path):
+    """?big=1: a JPEG of at most 1280 px, kept beside the small one. A phone then loads a tenth of the PNG."""
+    import io
+    from backend.tests import fake_app
+    with fake_app.running(tmp_path / "app") as omt:
+        Image.new("RGB", (2000, 1000), (200, 30, 30)).save(omt.out / "img_1_1.png")
+        size = lambda q: Image.open(io.BytesIO(omt.raw("/api/thumb/img_1_1.png" + q)[1])).size
+        assert size("") == (320, 160) and size("?big=1") == (1280, 640) and size("") == (320, 160)
+        Image.new("RGB", (600, 900)).save(omt.out / "img_2_1.png"); assert Image.open(io.BytesIO(omt.raw("/api/thumb/img_2_1.png?big=1")[1])).size == (600, 900)   # never enlarged

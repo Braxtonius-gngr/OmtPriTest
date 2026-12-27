@@ -1821,15 +1821,15 @@ def marks_set(r: MarkReq, request: Request):
     return {"ok": True, "files": files, "mark": r.mark}
 
 @app.get("/api/thumb/{fn}")
-def thumb(fn: str, request: Request):
-    fn = os.path.basename(fn); src = os.path.join(OUT_DIR, fn); dst = os.path.join(_THUMBS, fn + ".jpg")
+def thumb(fn: str, request: Request, big: int = 0):   # big=1: up to 1280 px, for the viewfinder
+    fn = os.path.basename(fn); src = os.path.join(OUT_DIR, fn); dst = os.path.join(_THUMBS, fn + (".big.jpg" if big else ".jpg"))
     if not os.path.isfile(src) or stacks.is_hidden(fn, stacks.unlocked(request)): return JSONResponse({"error": "no such file"}, status_code=404)
     if not os.path.isfile(dst) or os.path.getmtime(dst) < os.path.getmtime(src):
         os.makedirs(_THUMBS, exist_ok=True)
         if fn.lower().endswith(".mp4"):
             import imageio_ffmpeg
             if not libmeta.first_frame(src, dst, imageio_ffmpeg.get_ffmpeg_exe()): return JSONResponse({"error": "no picture for that clip"}, status_code=404)
-        else: im = Image.open(src).convert("RGB"); im.thumbnail((320, 320)); im.save(dst, "JPEG", quality=80)
+        else: im = Image.open(src).convert("RGB"); im.thumbnail((1280, 1280) if big else (320, 320)); im.save(dst, "JPEG", quality=86 if big else 80)
     return FileResponse(dst, headers={"Cache-Control": "max-age=86400"})
 
 class UploadReq(BaseModel):
@@ -2723,7 +2723,8 @@ def jobs(request: Request, preview: int = 1):
     for j in js:   # a job whose output is hidden must not show its file, its prompt, its sent record or its live preview
         if _job_hidden(j, un, fh): filmrun.blank_job(j)
     for j in js:   # the saved request is for Again, server side only: the page learns just whether the job can be repeated
-        j["repeatable"] = bool(_AGAIN.get(j.get("kind")) and j.get("req")); j.pop("req", None); j.pop("began", None); j.pop("drew", None)
+        j["repeatable"] = bool(_AGAIN.get(j.get("kind")) and j.get("req")); j.pop("req", None); j.pop("drew", None)
+        if j["status"] != "running": j.pop("began", None)   # a running one says since when it has the card
     for j in js:
         if j["status"] != "running": continue
         if _prog.get("job") == j["id"]:
