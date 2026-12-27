@@ -1332,7 +1332,7 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
   const p=d.ping||{},pg=$("#pg_on");if(!pg._busy){pg.checked=!!(p.on&&p.set);pg.disabled=!p.set;}$("#pg_test").hidden=!p.on||!p.set;put($("#pg_txt"),esc(pingSaid(p)));};
  $("#pg_on").onchange=async e=>{const t=e.target,want=t.checked;t._busy=true;let r;try{r=await post("/api/ping",{on:want});}catch(x){r=null;}t._busy=false;if(!r||r.ok===false){t.checked=!want;tell("Not saved: can\u2019t reach the server");}omtJobsKick(0);};
  $("#pg_test").onclick=async e=>{const b=e.currentTarget;b.disabled=true;let r;try{r=await post("/api/ping",{test:true});}catch(x){r=null;}b.disabled=false;if(r&&r.ok)UI.toast("Sent. It should be on your phone now.");else tell("It did not get out: "+(r&&r.error||"can\u2019t reach the server"));};
- $("#ah_on").onchange=async e=>{const t=e.target,want=t.checked;t._busy=true;let r;try{r=await post("/api/autohib",{enabled:want,minutes:+($("#ah_min")||{}).value||30});}catch(x){r=null;}t._busy=false;if(!r||r.ok===false){t.checked=!want;tell("Not saved: "+(r&&r.error||"can\u2019t reach the server"));}omtJobsKick(0);};
+ $("#ah_on").onchange=async e=>{const t=e.target,want=t.checked;t._busy=true;let r;try{r=await post("/api/autohib",{enabled:want});}catch(x){r=null;}t._busy=false;if(!r||r.ok===false){t.checked=!want;tell("Not saved: "+(r&&r.error||"can\u2019t reach the server"));}omtJobsKick(0);};
  $("#ah_keep").onclick=async()=>{try{await post("/api/autohib",{keep_minutes:60});UI.toast("It stays awake for an hour.");}catch(x){tell("Can\u2019t reach the server.");}omtJobsKick(0);};
  // ---- finished ----
  const SOME=10,bad=j=>j.status!=="done",ENDED={error:"Failed",interrupted:"Cut off by a restart",cancelled:"Cancelled"};

@@ -1016,3 +1016,4 @@ def test_the_switch_for_sleeping_says_what_the_clock_does():
     assert say(enabled=False, sleeps_in_s=None) == "Off. The box stays on, and costs money, until you turn it off."
     alone = say(ready=False, sleeps_in_s=None); assert "isn\u2019t running" in alone and "yourself" in alone and "Hyperstack" not in read("app.js")
     app = read("app.js"); assert "on.disabled=!ah.ready" in app and "esc(sleepSaid(ah," in app      # the words from the box go in as text
+    assert 'post("/api/autohib",{enabled:want})' in app      # the switch leaves the owner's number of minutes alone
