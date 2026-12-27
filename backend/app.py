@@ -11,7 +11,7 @@ from .models import resolve_video_lora, video_lora_saves, video_lora_default, VL
 from . import comfy_h3, stacks, filmrun, castlock, checks, splitter
 from .mediautil import trim_s as _trim_s
 from . import mediautil as _mu
-from . import again, libmeta, marks, turns
+from . import again, clipcheck, libmeta, marks, turns
 from . import ownwords as _own
 from . import extend as _ext
 
@@ -1715,6 +1715,7 @@ _TRASH = os.path.join(OUT_DIR, "trash"); _THUMBS = os.path.join(OUT_DIR, "thumbs
 def _lib_add(**e):
     e.setdefault("t", time.time())
     with _LIB_LOCK, open(_LIB_FILE, "a") as f: f.write(json.dumps(e) + "\n")
+    _CHECKS.poke()
 def _lib_items():
     idx = {}
     try:
@@ -1734,6 +1735,19 @@ def _lib_items():
         if e and os.path.exists(os.path.join(OUT_DIR, fn)):
             e["kind"] = "video" if fn.endswith(".mp4") else "image"; out.append(e)
     return sorted(out, key=lambda e: -e.get("t", 0))
+
+def _unchecked():
+    """Clips the quick check has not looked at, newest first; none while its switch is off. A file that is not filed yet may
+    still be written (the push-in zoom and the sound pass replace it), so it has to be a minute old."""
+    if not _wp.setting("quick_check"): return []
+    def ready(e):
+        try: return e.get("job") or e.get("source") or time.time() - os.path.getmtime(os.path.join(OUT_DIR, e["file"])) > 60
+        except OSError: return False
+    return [e["file"] for e in _lib_items() if e["kind"] == "video" and not _MARKS.checked(e["file"]) and ready(e)]
+def _check_clip(fn):
+    import imageio_ffmpeg
+    _MARKS.flag(fn, clipcheck.check_file(os.path.join(OUT_DIR, fn), imageio_ffmpeg.get_ffmpeg_exe()))
+_CHECKS = clipcheck.Worker(_unchecked, _check_clip, idle=lambda: not _gpu.locked())
 
 def _lib_marked(items, mark):
     """(how many of each kind and mark there are, the items with that mark). `items`: what this caller may see."""
@@ -2722,7 +2736,7 @@ def jobs_again(jid: str, request: Request, job: str|None = None, background: boo
         return JSONResponse(body, status_code=res.status_code)
     return {**res, "job": new} if isinstance(res, dict) else res
 
-_jobs_load()
+_jobs_load(); _CHECKS.poke()   # clips made before the quick check existed, or while it was off
 
 from .box import router as _box_router
 app.include_router(_box_router)

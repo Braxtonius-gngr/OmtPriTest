@@ -134,6 +134,7 @@ class WriterSettingsReq(BaseModel):
     check_face: bool | None = None
     check_pose: bool | None = None
     check_must_show: bool | None = None
+    quick_check: bool | None = None
     auto_retry_checks: bool | None = None
     split_two_person: bool | None = None
     face_min: float | None = None

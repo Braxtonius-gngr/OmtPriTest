@@ -118,7 +118,8 @@
   ["wp_rshape","edit_refs_keep_shape","Edits: pass reference pictures whole, in their own shape",()=>"On: each reference picture reaches the edit model whole (Qwen sizes it itself). Off: it is centre-cropped to the output shape, so a tall full-body picture used for a wide still loses the head and feet, and faces drift. Covers film stills, Cast Lock, Remix and Library makers. The job's events say when a reference had another shape"],
   ["wp_eseed","edit_new_seed","Edits: don't reuse a reference picture's seed",()=>"If an edit or remix would use the same seed as one of its reference pictures, add 1. With the same seed the result only redraws the reference (no change, over-sharpened). The job's events say when this happens"],
   ["wp_rwbudget","rw_budget","AI rewrite: hard word limit",()=>"For example 25\u201360 words for image prompts, 8\u201330 after an mzqv line"],
-  ["wp_ckbeats","check_beats","Check each beat",()=>"Checks run on film runs that use a cast lock, on the beats where someone from the cast lock appears (plain Fast / Best / Robust runs without a cast lock are not checked). A miss is recorded on the beat; nothing is changed or retried unless you switch that on below"],
+  ["wp_quick","quick_check","Quick check on every clip",()=>"Looks at each finished clip for a jump to another scene, a freeze, a flash or a black frame. No AI, a fraction of a second. It only flags: find them in Library, Needs a look. It can\u2019t see faces, hands or lettering"],
+  ["wp_ckbeats","check_beats","Check each film beat",()=>"Checks run on film runs that use a cast lock, on the beats where someone from the cast lock appears (plain Fast / Best / Robust runs without a cast lock are not checked). A miss is recorded on the beat; nothing is changed or retried unless you switch that on below"],
   ["wp_ckface","check_face","Check: same person (face match)",()=>"Compares each face in the result with its cast picture. No face in frame is skipped, never counted as a miss; a face that is clearly someone else is a miss"],
   ["wp_ckpose","check_pose","Check: bodies look right (pose)",()=>"Looks at body pose and count for two-person beats"],
   ["wp_ckmust","check_must_show","Check: must show (vision writer)",()=>"Asks the vision writer whether what the beat must show is visible. If it is unavailable the check is recorded as unavailable"],
@@ -135,7 +136,7 @@
  const GROUPS=[["What OMT may add to a prompt",["auto_trigger","ref_legend","video_negative","blank_negative","pan2_rewrite"]],
   ["AI writers",["own_ages","rw_keep_subject","canon_line","story_rules","safety_line","rw_model_notes","rw_mzqv_rule","rw_budget"]],
   ["Edits, film and video",["edit_refs_keep_shape","edit_new_seed","rerender_before_lock","split_two_person","split_writer_may_evict","push_in"]],
-  ["Checks on film beats",["check_beats","check_face","check_pose","check_must_show","auto_retry_checks","check_writer_may_evict"]]];
+  ["Checks",["quick_check","check_beats","check_face","check_pose","check_must_show","auto_retry_checks","check_writer_may_evict"]]];
  function drawSwitches(){const box=document.querySelector("#sw_card .sw-body");if(!box||!S.data)return;const st=S.data.settings||{};
   const say=(t,err)=>{const m=document.querySelector("#sw_card .sw-msg");m.textContent=t||"";m.classList.toggle("err",!!err);};
   const count=()=>GROUPS.forEach(([,ks],n)=>{box.querySelectorAll(".sw-n")[n].textContent=`${ks.filter(k=>S.data.settings[k]).length} of ${ks.length} on`;});

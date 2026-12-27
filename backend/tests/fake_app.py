@@ -46,8 +46,10 @@ def main(port, folder):
     for d in ("out", "data", "logs"): (folder / d).mkdir()
     for d in ("frontend", "frontend_old"):
         if d == "frontend" or os.environ.get("FAKE_OLD"): (folder / d).symlink_to(ROOT / "frontend")
+    os.environ["OMT_WRITER_PROMPTS"] = str(folder / "data" / "writer_prompts.json")      # its default is the live server's own file
     sys.modules["torch"] = _torch(); sys.path.insert(0, str(folder)); os.chdir(folder)
-    from backend import app as A, comfy_h3
+    from backend import app as A, comfy_h3, writerprompts
+    assert all(Path(p).resolve().is_relative_to(folder.resolve()) for p in (A.OUT_DIR, A.DATA_DIR, writerprompts.DATA_PATH, A._EV_FILE)), "the test server must keep to its own folder"
     A._load = lambda *a, **k: _pipe(); A._writer_unload = comfy_h3.free = lambda *a, **k: None; A._writer_up = lambda: False
     A._decode_preview = lambda *a, **k: None
     A._sys = lambda: dict(gpu=None, ram=None, writer_up=False, comfy_up=False)
@@ -81,7 +83,7 @@ class Client:
 def running(folder, **env):
     with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
     log = open(Path(folder).parent / (Path(folder).name + ".log"), "w+")
-    p = subprocess.Popen([sys.executable, __file__, str(port), str(folder)], stdout=log, stderr=log, env={**os.environ, **{k: str(v) for k, v in env.items()}})
+    p = subprocess.Popen([sys.executable, __file__, str(port), str(folder)], stdout=log, stderr=log, env={**os.environ, "PYTHONUNBUFFERED": "1", **{k: str(v) for k, v in env.items()}})
     c = Client(port, folder)
     try:
         for _ in range(600):

@@ -44,6 +44,7 @@ SETTINGS_DEFAULTS = {"safety_line": False, "canon_line": True, "story_rules": _R
                      "rw_model_notes": True, "rw_keep_subject": True, "rw_mzqv_rule": False, "rw_budget": False,
                      "edit_new_seed": True, "blank_negative": True, "edit_refs_keep_shape": True, "rerender_before_lock": True,
                      "check_beats": True, "check_face": True, "check_pose": True, "check_must_show": True,
+                     "quick_check": True,              # look at every finished clip for a cut, freeze, flash or black frame (clipcheck.py)
                      "auto_retry_checks": False, "split_two_person": True, "face_min": 0.40, "check_budget_s": 20,
                      "check_writer_may_evict": False,   # must-show check may unload the render model so the vision writer fits
                      "split_writer_may_evict": True,    # the beat splitter may unload the render model so the writer fits
