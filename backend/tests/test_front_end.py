@@ -964,3 +964,42 @@ def test_a_beat_list_that_failed_reads_as_a_sentence():
     said = _run(line + """;console.log(JSON.stringify(["director: ValueError: the writer's answer broke off","Failed: a picture","writer: TimeoutError: timed out"].map(plain)))""")
     assert said == ["The writer's answer broke off", "Failed: a picture", "Writer: timed out"]
     assert "Nothing changed: ${UI.plain(e.message)}" in read("app.js")
+
+
+# ---- how long a film still takes, and the ping (27 December, later) ----
+def test_a_film_says_the_time_the_server_worked_out():
+    """Its steps are of very different lengths (stills in seconds, clips in minutes): the page never guesses from them."""
+    film = {"id": "film-ab", "kind": "film", "step": 39, "total": 51, "started": 1000, "left_s": 1620}; blind = {k: v for k, v in film.items() if k != "left_s"}
+    assert _node(f"[left({{models:{{}}}},{json.dumps(film)},2000),left({{models:{{}}}},{json.dumps(blind)},2000),left({{models:{{}}}},{json.dumps({**blind, 'kind': 'image', 'id': 'a'})},2000)]") == [1620, None, pytest.approx(1000 * 12 / 39)]
+    act = read("activity.js"); eta = act[act.index("const eta="):act.index("const sample=")]
+    say = lambda j: _run(f"const samples={{'film-ab':[{{s:30,t:0}},{{s:39,t:80}}]}},etaHeld={{}},dur=s=>s+' s';{eta};console.log(JSON.stringify(eta({json.dumps(j)})))")
+    assert say(film) == "~1620 s left" and say(blind) == "" and say({**blind, "kind": "image"}) != ""
+    assert _act("[leftSaid(1620),leftSaid(0),leftSaid(null)]".replace("[", "(globalThis.UI={about:s=>'about '+s},[").replace("]", "])")) == ["about 1620 left", "", ""]
+
+
+def test_a_picture_goes_in_between_two_steps_of_a_film():
+    """A film never holds the card, the step it is at does, and what waits goes before its next step (FILM_STEP_GAP): Make counts down to the end of that step."""
+    film, step, mine = {"id": "film-ab", "kind": "film", "left_s": 600}, {"id": "film-ab.3", "kind": "video", "left": 90}, {"id": "p1", "kind": "image", "left": 6}
+    q, js = {"id": "p2", "kind": "image", "phase": "queued: waiting for the GPU"}, read("make.js"); on = next(l for l in js.splitlines() if "const jobsOn=" in l)
+    wait = lambda *l: _run("const S={d:{running:" + json.dumps(l) + "}},waits=j=>/^queued/.test(j.phase||''),SENT=[{jobs:['p2'],sec:6}],left=(t,j)=>j.left??null,nowS=()=>0;" + on + _fn(js, "wait") + "console.log(JSON.stringify([jobsOn().length,wait()]))")
+    assert wait(film, step) == [1, 90] and wait(film, step, q) == [2, 96] and wait(mine) == [1, 6]
+    assert wait(film) == wait() == [0, 0]      # between two steps, or while it joins its clips, the card is free
+    assert wait(film, {**step, "left": None}) == [1, None]
+
+
+def test_the_page_says_since_when_nobody_touched_it():
+    """So the phone is told only when nobody is looking: a page left open on another screen is nobody."""
+    act = read("activity.js"); url = lambda on: _run(f"const runningOn=()=>{on},watching=()=>false,touched=1000;Date.now=()=>8400;" + _fn(act, "jobsUrl") + "console.log(JSON.stringify(jobsUrl()))")
+    assert url("true") == "/api/jobs?idle=7" and url("false") == "/api/jobs?preview=0&idle=7" and act.count("fetch(jobsUrl()") == 1
+    for e in ("pointerdown", "pointermove", "keydown", "wheel"): assert re.search(rf'\[[^\]]*"{e}"[^\]]*\]\.forEach\(\w=>addEventListener\(\w,touch,', act), e
+    line = next(l for l in act.splitlines() if "let touched=" in l); mouse = lambda x: json.dumps({"type": "pointermove", "screenX": x, "screenY": 5})
+    seen = _run("let now=0;Date.now=()=>now;const addEventListener=()=>{};" + line + f"const out=[];for(const [t,e] of [[1,{mouse(3)}],[2,{mouse(3)}],[3,{mouse(4)}],[4,{{type:'keydown'}}],[5]]){{now=t;touch(e);out.push(touched);}}console.log(JSON.stringify(out))")
+    assert seen == [1, 1, 3, 4, 5]      # a page that moves under a mouse at rest is not a person
+    assert 'touch();poll();' in act      # it has just been opened again
+
+
+def test_the_ping_has_a_switch_a_test_and_plain_words():
+    app = read("app.js"); assert 'id="pg_on"' in app and 'id="pg_test"' in app and app.count('post("/api/ping"') == 2
+    on, off, none = _act("[{on:true,set:true,to:'ntfy'},{on:false,set:true,to:'ntfy'},{on:true,set:false,to:''}].map(pingSaid)")
+    assert "ntfy" in on and "not looking at OMT" in on and off.startswith("Off.") and "data/ping_url" in none
+    assert _find("return find('ping',switches()).tools.map(t=>t[2])") == ["#/activity"] and _find("return find('phone notification',switches()).tools.length") == 1

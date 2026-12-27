@@ -46,6 +46,7 @@
   ["Finished","In Activity: results, failures and what was sent","#/activity","recent jobs history errors"],
   ["Log","In Activity: errors and warnings, or everything","#/activity","events"],
   ["Sleep by itself","In Activity, The box: turns the machine off when it is idle","#/activity","hibernate auto awake keep billing"],
+  ["Ping my phone","In Activity, The box: one line when a film or a clip is done","#/activity","notification notify message alert ntfy discord finished"],
   ["Box tools","In Activity: free the picture memory, restart, update, server log","#/activity/box","restart server update gpu memory ram disk"]];
  // the nine pages there used to be
  const WENT=[["Image","Make: Picture, Edit, Extend and Angles","#/make/picture"],["Image→Video","Make: Clip","#/make/clip"],["Library","Library","#/library"],["Film","Film","#/film"],

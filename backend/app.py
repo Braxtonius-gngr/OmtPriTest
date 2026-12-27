@@ -11,7 +11,7 @@ from .models import resolve_video_lora, video_lora_saves, video_lora_default, VL
 from . import comfy_h3, stacks, filmrun, castlock, checks, splitter
 from .mediautil import trim_s as _trim_s
 from . import mediautil as _mu
-from . import again, clipcheck, libmeta, marks, timing, turns
+from . import again, clipcheck, libmeta, marks, ping, timing, turns
 from . import ownwords as _own
 from . import extend as _ext
 
@@ -549,6 +549,25 @@ def _job_close(jid, ok, error=None, file=None):
         _jobs_save()
     _event(f"{j['kind']} {'finished' if ok else ('CANCELLED' if j['status'] == 'cancelled' else 'FAILED')} after {j['finished'] - j['started']:.0f}s" + (f": {file}" if file else "")
            + (f": {error}" if error else ""), "info" if ok else "error", jid, quotes_prompt=bool(error) and not _neutral_error(error))   # an error can quote the prompt
+    if "_tell_phone" in globals(): _tell_phone(j)   # (older test stubs exec _job_close without it)
+
+def _own_clip(j): return j["kind"] == "video" and not filmrun.job_run(j["id"])   # not one of a film's clips
+
+def _clips_left():
+    with _JOBS_LOCK: return any(j["status"] == "running" and _own_clip(j) for j in _JOBS.values())
+
+PING = ping.Pinger(DATA_DIR, say=lambda line, level: _event(line, level), busy=_clips_left)
+
+def _tell_phone(j):
+    """A film or a clip ended: one line to the phone, unless a page somebody is using shows it first (ping.py). Kinds, numbers
+    and times only. It never fails a job."""
+    try:
+        if j["kind"] != "film" and not _own_clip(j): return
+        if j["status"] == "cancelled": return PING.check()   # nothing to tell, but clips that were done before it may wait for this
+        ok = j["status"] == "done"
+        done = ping.of_run(FILM.get(j["id"][5:]), ok, j["started"]) if j["kind"] == "film" else dict(kind="clip", ok=ok, secs=j["finished"] - (j.get("began") or j["started"]))
+        if done: PING.finished(**done)
+    except Exception: traceback.print_exc()
 
 def _job_sent(jid, sent):
     """Keep on the job exactly what went to the model (prompt, negative, seed, settings, switches that changed it)."""
@@ -2580,6 +2599,16 @@ def _hib_loop():
             _event(f"auto-hibernate check failed: {type(e).__name__}: {str(e)[:160]}", "error"); time.sleep(240)
 threading.Thread(target=_hib_loop, daemon=True).start()
 
+class PingReq(BaseModel):
+    on: bool | None = None
+    test: bool = False
+@app.post("/api/ping")
+def ping_set(r: PingReq):
+    """The ping to the phone, on or off; test: one line now."""
+    if r.on is not None: PING.switch(r.on)
+    why = PING.try_it() if r.test else ""
+    return {"ok": not why, **({"error": why} if why else {}), **PING.state()}
+
 class HibReq(BaseModel):
     enabled: bool | None = None
     minutes: int | None = None
@@ -2794,7 +2823,9 @@ if _sp.run(["tmux", "has-session", "-t", "lora-train"], capture_output=True).ret
     threading.Thread(target=_train_watch, args=(_job_open("train", types.SimpleNamespace(prompt=_train_run()[1].replace("mzqv_ref_", "mzqv ") + " LoRA training (re-attached after restart)", job=None)), False), daemon=True).start()
 
 @app.get("/api/jobs")
-def jobs(request: Request, preview: int = 1):
+def jobs(request: Request, preview: int = 1, idle: float | None = None):
+    """idle: seconds since the page that asks was last touched (a page in use shows what is done, so the phone stays quiet)."""
+    if idle is not None: PING.looked(idle)
     now = time.time()
     with _JOBS_LOCK: js = [dict(j) for j in _JOBS.values()]
     un = stacks.unlocked(request); fh = FILM.hidden_jobs(un)
@@ -2805,6 +2836,7 @@ def jobs(request: Request, preview: int = 1):
         if j["status"] != "running": j.pop("began", None)   # a running one says since when it has the card
     for j in js:
         if j["status"] != "running": continue
+        if j["kind"] == "film" and (left := _film_left(j["id"])) is not None: j["left_s"] = left
         if _prog.get("job") == j["id"]:
             j.update(phase=_prog.get("phase"), step=_prog.get("step"), total=_prog.get("total"), heartbeat=_prog.get("t"))
             if preview and not j.get("hidden"): j["preview"] = _prog.get("preview")
@@ -2816,7 +2848,7 @@ def jobs(request: Request, preview: int = 1):
         for j in running + recent:   # a failure's text can quote the prompt (writer exceptions, refusals): neutral unless known-neutral
             if j.get("error") and not _neutral_error(j["error"]) and j["error"] != filmrun.HIDDEN: j["error"] = privacy.HIDDEN_ERROR
     return {"now": now, "boot": _BOOT, "gpu_busy": _gpu.locked(), "sys": _sys(), "autohib": _hib_state(),
-            "running": running, "recent": recent, **({"lib": _lib_rev()} if "_lib_rev" in globals() else {})}
+            "running": running, "recent": recent, **({"lib": _lib_rev(), "ping": PING.state()} if "_lib_rev" in globals() else {})}
 
 @app.get("/api/timings")
 def timings(): return {"ok": True, **_TIMES.table()}
@@ -3235,8 +3267,16 @@ def _film_visible(run, request):
     cast, lock looks, outputs, rejected / checked outputs, anchors, parts, history, the patch look."""
     return filmrun.run_visible(run, stacks.unlocked(request))
 
+def _step_secs(run):
+    """What each kind of film step takes: measured on this box with the run's models, else the defaults."""
+    return {**filmrun.ADJUST_SECONDS, **{k: v for k, v in _adjust_secs(run).items() if v}}
+
+def _film_left(jid):
+    """Seconds a film run still needs, by the id of its job; None when nothing is known yet."""
+    run = FILM.get(jid[5:]); return filmrun.eta_s(run, secs=_step_secs(run)) if run else None
+
 def _film_public(run):
-    p = filmrun.public(run)
+    p = filmrun.public(run, _step_secs(run))
     j = _JOBS.get(run["job"]) or {}
     if run["status"] in filmrun.ACTIVE: p["phase"] = j.get("phase")
     return p

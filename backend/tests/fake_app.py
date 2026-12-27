@@ -54,6 +54,7 @@ def main(port, folder):
     A._writer_unload = comfy_h3.free = lambda *a, **k: None; A._writer_up = lambda: bool(os.environ.get("FAKE_WRITER"))
     A._decode_preview = lambda *a, **k: None
     if os.environ.get("FAKE_UNLOCK_MIN"): A.stacks.make_cookie.__defaults__ = (float(os.environ["FAKE_UNLOCK_MIN"]),)      # how long an entered PIN lasts
+    if os.environ.get("FAKE_PING"): A.PING.wait = float(os.environ["FAKE_PING"])      # how long it waits for a page to look before the phone is told
     import uvicorn; uvicorn.run(A.app, host="127.0.0.1", port=port, log_level="error")
 
 

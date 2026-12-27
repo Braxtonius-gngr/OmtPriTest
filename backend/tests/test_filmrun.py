@@ -1449,6 +1449,46 @@ def test_eta_none_before_two_steps(store, monkeypatch):
     assert fr.eta_s(store.finish(rid)) is None                          # nothing left to wait for
 
 
+def test_eta_counts_every_kind_of_step_by_itself(store, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(fr.time, "time", lambda: clock[0])
+    rid = store.create(beats(3), {}, [], only="all", make_movie=True)["id"]
+    store.start(rid)
+    def step(secs):
+        st = fr.plan(store.get(rid))[0]; store.beat_running(rid, st[1], st); clock[0] += secs
+        store.step_ok(rid, st, _fname(rid, st))
+    step(10); step(30)
+    run = store.get(rid); secs = {"img": 99, "vid": 180, "stitch": 25}                      # what these steps took on this box before
+    assert run["step_s"] == [10.0, 30.0] and run["step_k"] == ["img", "img"] and len(fr.plan(run)) == 5
+    assert fr.eta_s(run, secs=secs) == 20 + 3 * 180 + 25 == fr.public(run, secs=secs)["eta_s"]      # its own stills count, and two quick stills say nothing about three clips
+    step(50); step(200)
+    run = store.get(rid); assert fr.eta_s(run, secs=secs) == 2 * 200 + 25                    # its own clip, once there is one
+    st = fr.plan(run)[0]; store.beat_running(rid, st[1], st); clock[0] += 50
+    assert fr.eta_s(store.get(rid), secs=secs) == 2 * 200 + 25 - 50                          # the time runs down while a clip is being made
+    clock[0] += 500; assert fr.eta_s(store.get(rid), secs=secs) == 200 + 25                  # a slow one never takes time off the others
+    store.step_failed(rid, st, "boom"); assert store.get(rid)["step_s"][-1] == 550.0 and store.get(rid)["step_k"][-1] == "vid"      # a failed step took time too
+    assert fr.eta_s(store.finish(rid), secs=secs) is None                                    # nothing left to wait for
+
+
+def test_a_film_of_split_beats_does_not_promise_two_minutes():
+    """27 December: 35 quick steps and two clips were done and nine clips were to come. The page said "about 2 minutes left"."""
+    quick = [38, 29, 26, 25, 29, 29, 26] + [9] * 27; run = dict(status="running", current=None, step_s=[*quick, 187, 171], step_k=["split"] * 6 + ["anchor"] * 28 + ["part"] * 2)
+    steps = [("part", 0, 1), ("join", 0), ("part", 1, 0), ("part", 1, 1), ("join", 1), ("vid", 2), ("vid", 3), ("part", 4, 0), ("part", 4, 1), ("join", 4), ("part", 5, 0), ("part", 5, 1), ("join", 5), ("stitch", None)]
+    assert 26 * 60 < fr.eta_s(run, steps, {"vid": 170, "part": 170}) < 30 * 60
+
+
+def test_eta_expects_as_many_second_tries_as_there_were(monkeypatch):
+    """A still or clip that misses a check is made once more (auto_retry_checks). When every one of them misses, a film takes nearly twice its steps."""
+    on = [True]; monkeypatch.setattr(fr, "_setting", lambda name: {"auto_retry_checks": on[0]}[name])
+    beats = [{"anchors": [{"retries": 1, "checks": [MISS]}, {"checks": [PASS]}, {"retries": 1, "checks": [MISS]}], "parts": [{"retries": 1, "checks": [MISS]}, {}]}, {"checks": {}}]
+    run = dict(status="running", current=None, step_s=[12, 12, 100], step_k=["anchor", "img", "part"], beats=beats); secs = {"vid": 100, "join": 1, "stitch": 5}
+    steps = [("part", 0, 0), ("part", 0, 1), ("join", 0), ("img", 1), ("vid", 1), ("stitch", None)]
+    # 3 of 4 were made again. Left: a second try, a part that may need one, joining, a beat that may need one (once: its still or its clip), the movie
+    assert fr.eta_s(run, steps, secs) == 100 + 175 + 1 + 21 + 100 + 5
+    on[0] = False; assert fr.eta_s(run, steps, secs) == 100 + 100 + 1 + 12 + 100 + 5
+    on[0] = True; run["beats"] = [{}, {}]; assert fr.eta_s(run, steps, secs) == 100 + 100 + 1 + 12 + 100 + 5      # nothing was checked yet
+
+
 def test_lock_summary_from_the_runs_lock(store):
     assert fr.lock_summary(store.create(beats(1), {}, [])) is None
     lk = _copy8.deepcopy(LOCK7)

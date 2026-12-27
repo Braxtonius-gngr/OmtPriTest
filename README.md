@@ -20,6 +20,7 @@ This repository is the code as it runs on the live box. `CLAUDE.md` holds the wo
 | `backend/turns.py` | Whose turn it is on the graphics card: first come, first served, and a waiting job can leave the line. |
 | `backend/libmeta.py`, `marks.py`, `clipcheck.py` | Sizes and small pictures for the Library, the Good and Bad marks, and the quick check that flags broken clips (no AI). |
 | `backend/timing.py` | How long each model really takes here, for the times the pages show. |
+| `backend/ping.py` | One line to your phone when a film or a clip is done and nobody is looking at OMT. |
 | `backend/tests/` | Unit tests (pytest). |
 | `frontend/` | Vanilla JS single-page app, served from `/static`. No build step. |
 | `omt.sh` | One entry point: `setup`, `start`, `stop`, `restart`, `status`, `logs`, `smoke`, `check`. |
@@ -32,10 +33,11 @@ This repository is the code as it runs on the live box. `CLAUDE.md` holds the wo
 | **Make** | Pictures, edits, extended pictures, angles and clips on one screen. The newest result fills it; the gold button makes the next one. |
 | **Library** | Everything made so far: search, filters, stacks, Good and Bad marks, a review of clips that look broken, and every tool that works on a picture. |
 | **Film** | Idea, cast, beats: one beat at a time on a big screen, all of them in a strip below it. |
-| **Activity** | What is being made, what waits, the box, what finished and why something failed. |
+| **Activity** | What is being made, what waits, the box, the ping to your phone, what finished and why something failed. |
 | **More** | One search over every switch and tool, then Prompt Lab, Captions, the writers' prompts, models and settings. |
 
 - A render goes on when the phone locks or the page closes. The page finds it again.
+- When a film or a clip is done and you are not looking at OMT, your phone gets one line about it: what kind of thing, how many beats, how long it took, never what is in it. For this, put the address of an [ntfy](https://ntfy.sh) topic or a Discord webhook in `data/ping_url`, one line. Who knows that address can read the lines, so keep it out of the repository. The switch and a test are in Activity, The box.
 - What OMT adds to a prompt is always shown before it is sent, under "What gets sent".
 - Old addresses such as `#/image` and `#/video` still open the right place.
 
@@ -106,7 +108,7 @@ Start the second ComfyUI with `--cuda-device 0 --port 8189` and its own `--outpu
 .venv/bin/python -m pytest -q backend/tests --ignore=backend/tests/test_strip_old.py
 ```
 
-`test_strip_old.py` needs a script that lives outside this repository on the box. As of 2026-12-27, away from the box: 895 pass, 11 skipped, 3 fail (`test_detectors.py`, only because `onnxruntime` is not installed there). The page tests need `node`.
+`test_strip_old.py` needs a script that lives outside this repository on the box. As of 2026-12-27, away from the box: 942 pass, 11 skipped, 3 fail (`test_detectors.py`, only because `onnxruntime` is not installed there). The page tests need `node`.
 
 ## Licences of the models
 
