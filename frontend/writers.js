@@ -14,12 +14,10 @@
  const q=s=>{const c=card();return c?c.querySelector(s):null;};
  const msg=(t,err)=>{const m=q(".wp-msg");if(m){m.textContent=t||"";m.classList.toggle("err",!!err);}};
 
- const HIDE=["wp_hideprompts","hide_prompts","Hide prompts from all pages (unlock in Troubleshooting to see them)",()=>"On: the prompts sent to the models, AI rewrites and each job\u2019s \u201cwhat was sent\u201d stay on the server; pages show your own words, the kind of job and the model."];
-
  // ---- Troubleshooting (hidden prompts, omt-show Task 8): set / change the PIN, unlock for 30 minutes (or a year with Remember this device), lock now ----
  function mountTB(){const v=document.getElementById("view-settings");
   if(!v||!v.querySelector("#sw_card")||v.querySelector("#tb_card"))return;
-  const c=document.createElement("div");c.className="card tb";c.id="tb_card";
+  const c=document.createElement("div");c.className="card tb";c.id="tb_card";c.dataset.part="pin";
   const pin=(id,lab,ac)=>`<label for="${id}">${lab}</label><input id="${id}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="${ac}">`;
   c.innerHTML=`<h2>Troubleshooting</h2>
    <div class="hint">Unlock to see, on this browser for 30 minutes (or a year, with \u201cRemember this device\u201d ticked), the prompts sent to the models and each job\u2019s \u201cwhat was sent\u201d. This PIN is separate from stack PINs and never opens a hidden stack.</div>
@@ -27,7 +25,7 @@
    <div class="tb-row tb-unlock" hidden>${pin("tb_pin","PIN","current-password")}<button type="button" id="tb_unlock">Unlock</button>
     <label class="tb-rem" for="tb_remember"><input id="tb_remember" type="checkbox"> Remember this device (stays unlocked for a year; changing the PIN signs every device out)</label></div>
    <div class="tb-row tb-lockrow" hidden><button type="button" class="ghost" id="tb_lock">Lock now</button></div>
-   <div class="tb-hide"><label class="wp-tog"><input type="checkbox" id="${HIDE[0]}"> <b>${HIDE[2]}</b></label><div class="hint">${esc(HIDE[3]())} <span class="tb-need"></span></div></div>
+   <div class="tb-hide">${row(switches().find(s=>s.key===HIDE[1]),{id:true})}</div>
    <details class="tb-set"><summary>Set the PIN</summary><div class="tb-setf">
     <div class="tb-old">${pin("tb_old","Current PIN","current-password")}</div>
     ${pin("tb_new","New PIN (4\u201312 digits)","new-password")}${pin("tb_new2","New PIN again","new-password")}
@@ -48,9 +46,6 @@
    ["#tb_old","#tb_new","#tb_new2"].forEach(s=>{$t(s).value="";});
    if(!j.ok)return say(j.error||"Could not save the PIN",true);
    say(OMTPriv.hasPin?"PIN changed. Every unlocked browser is locked again.":"PIN saved. Unlock with it above.");$t(".tb-set").open=false;await OMTPriv.refresh();drawTB();};
-  const hs=$t("#"+HIDE[0]);hs.onchange=async()=>{const want=hs.checked;hs.disabled=true;const j=await call("/api/writer-settings",{[HIDE[1]]:want});
-   if(!j.ok)say("Couldn't save the switch: "+(j.error||"refused"),true);else{if(S.data)S.data.settings=j.settings;say(want?"Prompts are hidden on every page.":"Prompts show on every page and every device.");}
-   await OMTPriv.refresh();drawTB();};
   drawTB();OMTPriv.refresh();}
  function drawTB(){const c=document.getElementById("tb_card");if(!c||!window.OMTPriv)return;const P=OMTPriv,$t=s=>c.querySelector(s);
   $t(".tb-state").textContent=!P.ready?"checking…":!P.hasPin?"No Troubleshooting PIN yet. Set one below; then you can unlock."
@@ -60,20 +55,19 @@
   $t(".tb-unlock").hidden=!P.ready||!P.hasPin||P.unlocked;$t(".tb-lockrow").hidden=!P.unlocked;$t("#tb_lock").textContent=P.remembered?"Forget this device":"Lock now";
   $t(".tb-old").hidden=!P.hasPin;$t(".tb-set summary").textContent=P.hasPin?"Change the PIN":"Set the PIN";
   if(P.ready&&!P.hasPin&&!$t(".tb-set").dataset.auto){$t(".tb-set").open=true;$t(".tb-set").dataset.auto=1;}
-  const sw=$t("#"+HIDE[0]);sw.checked=P.hidePrompts;sw.disabled=!P.ready||(P.hidePrompts&&!P.unlocked);
-  $t(".tb-need").textContent=P.ready&&P.hidePrompts&&!P.unlocked?"Unlock first to turn it off.":"";}
+  paint();}
  addEventListener("omt:priv",drawTB);
 
  function mount(){const v=document.getElementById("view-settings");
   if(!v||!v.querySelector(".card")||v.querySelector("#wp_card"))return;
-  const c=document.createElement("div");c.className="card wp";c.id="wp_card";
+  const c=document.createElement("div");c.className="card wp";c.id="wp_card";c.dataset.part="writers";
   c.innerHTML=`<h2>Writer prompts</h2>
-   <div class="hint">The instructions the local writer follows for AI rewrite, Describe, Fable, Meld, Auto order and the Prompt Lab.
-    Pick a preset or edit the text, <b>Try it</b> on a sample, then <b>Save</b>. Nothing is added to your prompts unless a switch in Switches is on.</div>
+   <p class="sub">What each AI writer is told, word for word: Improve, Describe, Fable, Meld, Auto order and the Prompt Lab.
+    Pick a preset or edit the text, <b>Try it</b> on a sample, then <b>Save</b>. Nothing is added to your prompts unless a switch says so.</p>
    <div class="wp-grid"><nav class="wp-list" aria-label="Writers"><div class="hint">loading…</div></nav><div class="wp-detail"></div></div>`;
-  const g=document.createElement("div");g.className="card sw";g.id="sw_card";
-  g.innerHTML=`<h2>Switches</h2><div class="hint">These apply to the whole app, on every device, and save as you change them. Off means your text is sent as is.</div>
-   <div class="sw-msg" role="status" aria-live="polite"></div><div class="sw-body"><div class="hint">loading…</div></div>`;
+  const g=document.createElement("div");g.className="card sws";g.id="sw_card";g.dataset.part="switches";
+  g.innerHTML=`<h2>Switches</h2><p class="sub">These apply to the whole app, on every device, and save as you change them. With all of them off, your text is sent as it is.</p>
+   <div class="sw-body"><div class="hint">loading…</div></div>`;
   const j=document.createElement("nav");j.className="st-jump";j.setAttribute("aria-label","Settings sections");
   v.prepend(j,g);v.appendChild(c);
   const secs=[["Troubleshooting",()=>v.querySelector("#tb_card")],["Switches",()=>g],...[...v.querySelectorAll(":scope>.card:not([id])")].map(k=>[k.querySelector("h2").textContent,()=>k]),["Writer prompts",()=>c]];
@@ -101,24 +95,29 @@
  function curText(w){return S.drafts[w.id]?S.drafts[w.id].text:w.active;}
  function presetInfo(w,pid){return (w.preset_info||[]).find(p=>p.id===pid)||null;}
 
- const SW=[["wp_safety","safety_line","Add the safety line after every writer prompt",()=>S.data.floor],
-  ["wp_canon","canon_line","Keep to my story: add the canon line after every writer prompt",()=>S.data.canon],
+ /* switches */
+ // id, name in the settings, what it says, what it does. The Settings page and the search in More both draw from this list
+ // through window.OMTSwitches; the tests run this part by itself.
+ const HIDE=["wp_hideprompts","hide_prompts","Hide prompts from all pages (unlock in Troubleshooting to see them)",()=>"On: the prompts sent to the models, AI rewrites and each job\u2019s \u201cwhat was sent\u201d stay on the server; pages show your own words, the kind of job and the model."];
+ const SW=[["wp_safety","safety_line","Add the safety line after every writer prompt",()=>(S.data||{}).floor],
+  ["wp_canon","canon_line","Keep to my story: add the canon line after every writer prompt",()=>(S.data||{}).canon],
   ["wp_ownages","own_ages","Never add an age or body detail I didn\u2019t write",()=>"The AI writers are told not to, and any age they add anyway is taken out. An age you write is kept exactly. Off: the writer may guess"],
   ["wp_pan2rw","pan2_rewrite","PAN2 video: let an AI writer expand my motion prompt",()=>"PAN2 was trained on long timed captions, so short prompts are expanded from the first frame. The job lists the text it sent. Off: your words go as written"],
   ["wp_story","story_rules","Film writers: strict story rules",()=>"Every action you wrote appears, in your order, and nothing after your last event. Off: the writer may shape the story"],
   ["wp_push","push_in","Video: add the push-in or zoom after render when the prompt asks for one",()=>"The video models ignore \u201cslow push-in\u201d, so a smooth 12% zoom is added to the finished clip"],
   ["wp_trigger","auto_trigger","Put the LoRA trigger word first in image prompts when it's missing",()=>"mzqv, (or the model's own trigger word)"],
   ["wp_legend","ref_legend","Film: label reference pictures in prompts",()=>"Adds \u201cImage 1 is \u2026, Image 2 is \u2026\u201d before film still and clip prompts that use cast pictures"],
-  ["wp_vneg","video_negative","LTX 2.5 video: use its default negative when yours is blank",()=>S.data.ltx_negative||""],
+  ["wp_vneg","video_negative","LTX 2.5 video: use its default negative when yours is blank",()=>(S.data||{}).ltx_negative],
   ["wp_rwnotes","rw_model_notes","AI rewrite: add target-model notes",()=>"How the chosen model likes prompts, plus \u201cwrite only what the model should render\u201d"],
   ["wp_rwsubj","rw_keep_subject","AI rewrite: keep my subject and people exactly",()=>"Keep the subject, the people (gender, age group, number) and the content as written"],
   ["wp_rwmzqv","rw_mzqv_rule","AI rewrite: strict mzqv rule",()=>"After an mzqv line: never restate its terms, never add framing, camera, body or pose words"],
-  ["wp_bneg","blank_negative","Image guidance: send a blank negative prompt when yours is empty",()=>"Qwen-Image applies the guidance setting (true CFG) only when a negative prompt is sent. On: an empty negative is sent as a blank one, so guidance works. Off: nothing is sent, and guidance has no effect on Qwen models. Covers the Image page, Remix, Library makers and Cast Lock. Each job's \"what was sent\" on the Running page shows it"],
+  ["wp_bneg","blank_negative","Image guidance: send a blank negative prompt when yours is empty",()=>"Qwen-Image applies the guidance setting (true CFG) only when a negative prompt is sent. On: an empty negative is sent as a blank one, so guidance works. Off: nothing is sent, and guidance has no effect on Qwen models. Covers Make, the Library\u2019s tools and Cast Lock. Each job's \"what was sent\" in Activity shows it"],
   ["wp_rlock","rerender_before_lock","Film: render again beats made before the cast lock",()=>"On: when a film uses a cast lock, a beat still made before the lock's newest look (and the clip made from it) is rendered again from the lock's looks. Off: existing stills and clips are kept and only missing ones are made. The beat says when this happened"],
-  ["wp_rshape","edit_refs_keep_shape","Edits: pass reference pictures whole, in their own shape",()=>"On: each reference picture reaches the edit model whole (Qwen sizes it itself). Off: it is centre-cropped to the output shape, so a tall full-body picture used for a wide still loses the head and feet, and faces drift. Covers film stills, Cast Lock, Remix and Library makers. The job's events say when a reference had another shape"],
-  ["wp_eseed","edit_new_seed","Edits: don't reuse a reference picture's seed",()=>"If an edit or remix would use the same seed as one of its reference pictures, add 1. With the same seed the result only redraws the reference (no change, over-sharpened). The job's events say when this happens"],
+  ["wp_rshape","edit_refs_keep_shape","Edits: pass reference pictures whole, in their own shape",()=>"On: each reference picture reaches the edit model whole (Qwen sizes it itself). Off: it is centre-cropped to the output shape, so a tall full-body picture used for a wide still loses the head and feet, and faces drift. Covers Make, film stills, Cast Lock and the Library\u2019s tools. The job's events say when a reference had another shape"],
+  ["wp_eseed","edit_new_seed","Edits: don't reuse a reference picture's seed",()=>"If an edit would use the same seed as one of its reference pictures, add 1. With the same seed the result only redraws the reference (no change, over-sharpened). The job's events say when this happens"],
   ["wp_rwbudget","rw_budget","AI rewrite: hard word limit",()=>"For example 25\u201360 words for image prompts, 8\u201330 after an mzqv line"],
-  ["wp_ckbeats","check_beats","Check each beat",()=>"Checks run on film runs that use a cast lock, on the beats where someone from the cast lock appears (plain Fast / Best / Robust runs without a cast lock are not checked). A miss is recorded on the beat; nothing is changed or retried unless you switch that on below"],
+  ["wp_quick","quick_check","Quick check on every clip",()=>"Looks at each finished clip for a jump to another scene, a freeze, a flash or a black frame. No AI, a fraction of a second. It only flags: find them in Library, Needs a look. It can\u2019t see faces, hands or lettering"],
+  ["wp_ckbeats","check_beats","Check each film beat",()=>"Checks run on film runs that use a cast lock, on the beats where someone from the cast lock appears (plain Fast / Best / Robust runs without a cast lock are not checked). A miss is recorded on the beat; nothing is changed or retried unless you switch that on below"],
   ["wp_ckface","check_face","Check: same person (face match)",()=>"Compares each face in the result with its cast picture. No face in frame is skipped, never counted as a miss; a face that is clearly someone else is a miss"],
   ["wp_ckpose","check_pose","Check: bodies look right (pose)",()=>"Looks at body pose and count for two-person beats"],
   ["wp_ckmust","check_must_show","Check: must show (vision writer)",()=>"Asks the vision writer whether what the beat must show is visible. If it is unavailable the check is recorded as unavailable"],
@@ -132,25 +131,44 @@
   ["wp_posepx","pose_merge_px","Pose: pixels within which two bodies share a point (1\u201364)",1,64,1,true],
   ["wp_poseshared","pose_merge_shared","Pose: shared points that mean two bodies are merged (1\u201317)",1,17,1,true]];
  // the switches by what they touch; test_switches.py checks that every switch is in exactly one group
+ // kept in this browser only, not on the server
+ const BIG=["wp_bigshow","omt_bigshow","Open the big progress panel by itself",()=>"On this device only. On: the large panel opens over the page when a picture or clip starts. Off: it opens when you tap the ring"];
+ const switches=()=>[...SW,HIDE,BIG].map(([id,key,name,note])=>({id,key,name,note:String(note()||""),group:(GROUPS.find(g=>g[1].includes(key))||[key===HIDE[1]?"Troubleshooting":"This device"])[0]}));
  const GROUPS=[["What OMT may add to a prompt",["auto_trigger","ref_legend","video_negative","blank_negative","pan2_rewrite"]],
   ["AI writers",["own_ages","rw_keep_subject","canon_line","story_rules","safety_line","rw_model_notes","rw_mzqv_rule","rw_budget"]],
   ["Edits, film and video",["edit_refs_keep_shape","edit_new_seed","rerender_before_lock","split_two_person","split_writer_may_evict","push_in"]],
-  ["Checks on film beats",["check_beats","check_face","check_pose","check_must_show","auto_retry_checks","check_writer_may_evict"]]];
- function drawSwitches(){const box=document.querySelector("#sw_card .sw-body");if(!box||!S.data)return;const st=S.data.settings||{};
-  const say=(t,err)=>{const m=document.querySelector("#sw_card .sw-msg");m.textContent=t||"";m.classList.toggle("err",!!err);};
-  const count=()=>GROUPS.forEach(([,ks],n)=>{box.querySelectorAll(".sw-n")[n].textContent=`${ks.filter(k=>S.data.settings[k]).length} of ${ks.length} on`;});
-  if(box.querySelector("details")){[...SW,...SN].forEach(([id,k])=>{const el=document.getElementById(id);if(!el||el.disabled||el===document.activeElement)return;if(el.type==="checkbox")el.checked=!!st[k];else el.value=st[k]??"";});count();return;}   // keep open groups open
-  const why=(t,k)=>k==="canon_line"&&t?`<details class="sw-long"><summary>Read the text it adds</summary><div class="hint">${esc(t)}</div></details>`:t?`<div class="hint">${esc(t)}</div>`:"";
-  const row=k=>{const [id,,label,shows]=SW.find(x=>x[1]===k);return `<div class="sw-row"><label class="wp-tog"><input type="checkbox" id="${id}"${st[k]?" checked":""}> <b>${label}</b></label>${why(shows(),k)}</div>`;};
-  box.innerHTML=GROUPS.map(([t,ks],n)=>`<details class="sw-g"${n?"":" open"}><summary><b>${t}</b> <span class="sw-n"></span></summary>${ks.map(row).join("")}
-   ${n===GROUPS.length-1?`<details class="sw-long"><summary>Fine-tune the checks</summary>${SN.map(([id,k,label,lo,hi,step])=>`<div class="sw-num"><label for="${id}">${label}</label><input type="number" id="${id}" min="${lo}" max="${hi}" step="${step}" value="${esc(String(st[k]??""))}"></div>`).join("")}</details>`:""}</details>`).join("");
-  count();
-  const save=async(k,v)=>{const j=await api("/api/writer-settings",{[k]:v});if(!j.ok)throw new Error(j.error||"refused");S.data.settings=j.settings;count();say("Saved.");return j.settings[k];};
-  SW.forEach(([id,k])=>{const el=document.getElementById(id);el.onchange=async()=>{const want=el.checked;el.disabled=true;
-   try{el.checked=!!await save(k,want);}catch(e){el.checked=!want;say("Couldn't save the switch: "+e.message,true);}finally{el.disabled=false;}};});
-  SN.forEach(([id,k,,lo,hi,,isInt])=>{const el=document.getElementById(id);el.onchange=async()=>{const prev=(S.data.settings||{})[k];let v=parseFloat(el.value);el.disabled=true;
-   try{if(!isFinite(v))throw new Error("enter a number");v=Math.min(hi,Math.max(lo,v));if(isInt)v=Math.round(v);el.value=await save(k,v)??"";}
-   catch(e){el.value=prev;say("Couldn't save the setting: "+e.message,true);}finally{el.disabled=false;}};});}
+  ["Checks",["quick_check","check_beats","check_face","check_pose","check_must_show","auto_retry_checks","check_writer_may_evict"]]];
+ function onNow(k){if(k===BIG[1]){try{return localStorage.getItem(k)==="1";}catch(e){return false;}}
+  return k===HIDE[1]?!!(window.OMTPriv&&OMTPriv.hidePrompts):!!((S.data&&S.data.settings||{})[k]);}
+ /* end switches */
+ const numbers=()=>SN.map(([id,key,name,lo,hi,step])=>({id,key,name,lo,hi,step}));
+ // hidden prompts are turned off again only by someone who can unlock them
+ const stuck=k=>k===HIDE[1]&&!!window.OMTPriv&&(!OMTPriv.ready||OMTPriv.hidePrompts&&!OMTPriv.unlocked);
+ async function setSwitch(k,v){
+  if(k===BIG[1]){try{localStorage.setItem(k,v?"1":"0");return{ok:true};}catch(e){return{ok:false,error:"this browser keeps no settings"};}}
+  const j=await api("/api/writer-settings",{[k]:v});if(!j.ok)return j;if(S.data)S.data.settings=j.settings;if(k===HIDE[1]&&window.OMTPriv)await OMTPriv.refresh();return j;}
+ // one switch as a row, wherever it is shown (Settings, the sheets and the search in More): the listener below saves it
+ const row=(s,{id,group}={})=>{const long=s.key==="canon_line"&&s.note;
+  return`<label class="sw"><span>${esc(s.name)}${group?`<small>${esc(s.group)}</small>`:""}${s.note&&!long?`<small>${esc(s.note)}</small>`:""}${s.key===HIDE[1]?`<small class="tb-need">${stuck(s.key)&&OMTPriv.ready?"Unlock first to turn it off.":""}</small>`:""}</span>
+   <input type="checkbox"${id?` id="${s.id}"`:""} data-switch="${s.key}"${onNow(s.key)?" checked":""}${stuck(s.key)?" disabled":""}></label>${long?`<details class="fold"><summary>Read the text it adds</summary><p class="sub">${esc(s.note)}</p></details>`:""}`;};
+ const numRow=(n,id)=>`<label class="num"><span>${esc(n.name)}</span><input type="number" inputmode="decimal"${id?` id="${n.id}"`:""} data-number="${n.key}" min="${n.lo}" max="${n.hi}" step="${n.step}" value="${esc(String((S.data&&S.data.settings||{})[n.key]??""))}"></label>`;
+ // the rows of one group (Checks also holds the fine-tune numbers)
+ const groupRows=(g,id)=>switches().filter(s=>s.group===g).map(s=>row(s,{id})).join("")+(g==="Checks"?`<details class="fold"><summary>Fine-tune the checks</summary>${numbers().map(n=>numRow(n,id)).join("")}</details>`:"");
+ const tally=g=>{const l=switches().filter(s=>s.group===g);return`${l.filter(s=>onNow(s.key)).length} of ${l.length} on`;};
+ // every copy on the page shows what is set now
+ function paint(){document.querySelectorAll("input[data-switch]").forEach(e=>{const k=e.dataset.switch;if(!e._busy){e.checked=onNow(k);e.disabled=stuck(k);}const need=e.parentElement.querySelector(".tb-need");if(need)need.textContent=stuck(k)&&window.OMTPriv&&OMTPriv.ready?"Unlock first to turn it off.":"";});
+  document.querySelectorAll("input[data-number]").forEach(e=>{if(e!==document.activeElement&&S.data)e.value=S.data.settings[e.dataset.number]??"";});
+  document.querySelectorAll("[data-tally]").forEach(e=>{e.textContent=S.data||e.dataset.tally==="This device"?tally(e.dataset.tally):"";});}
+ document.addEventListener("change",async e=>{const t=e.target;if(!t.matches)return;
+  if(t.matches("input[data-switch]")){const k=t.dataset.switch,want=t.checked;t._busy=t.disabled=true;const j=await setSwitch(k,want);t._busy=false;t.disabled=false;
+   if(!j.ok)UI.toast(`Not saved: ${j.error||"refused"}`);else if(k===HIDE[1])UI.toast(want?"Prompts are hidden on every page.":"Prompts show on every page and every device.");paint();}
+  else if(t.matches("input[data-number]")){const n=SN.find(x=>x[1]===t.dataset.number),was=(S.data&&S.data.settings||{})[n[1]];let v=parseFloat(t.value);
+   if(!isFinite(v)){t.value=was??"";return UI.toast("Type a number.");}
+   v=Math.min(n[4],Math.max(n[3],v));if(n[6])v=Math.round(v);t.disabled=true;const j=await setSwitch(n[1],v);t.disabled=false;t.value=j.ok?j.settings[n[1]]??v:was??"";UI.toast(j.ok?"Saved.":`Not saved: ${j.error||"refused"}`);}});
+ function drawSwitches(){const box=document.querySelector("#sw_card .sw-body");if(!box||!S.data)return;
+  if(!box.querySelector("details"))box.innerHTML=GROUPS.map(([t],n)=>`<details class="sw-g"${n?"":" open"}><summary><b>${esc(t)}</b><span class="sw-n" data-tally="${esc(t)}"></span></summary>${groupRows(t,true)}</details>`).join("");
+  paint();}   // open groups stay open
+ window.OMTSwitches={all:switches,groups:()=>GROUPS.map(g=>g[0]),rows:groupRows,row,paint,on:onNow,load:()=>load(true),ready:()=>!!S.data};
 
  function drawDetail(){const box=q(".wp-detail"),w=W(S.sel);if(!box)return;
   if(!w){box.innerHTML=`<div class="hint">No writers registered.</div>`;return;}
@@ -192,9 +210,9 @@
   if(e.target.id==="wp_text")setDraft(w,e.target.value,curPreset(w));
   else if(e.target.id==="wp_sample")S.samples[w.id]=e.target.value;}
 
- function onChange(e){if(e.target.id!=="wp_preset")return;const w=W(S.sel);if(!w)return;
-  const p=presetInfo(w,e.target.value);if(!p)return;const d=S.drafts[w.id];
-  if(d&&d.text!==presetInfo(w,d.preset)?.text&&d.text!==w.active&&!confirm("Replace your unsaved text with this preset?")){e.target.value=d.preset;return;}
+ async function onChange(e){const t=e.target;if(t.id!=="wp_preset")return;const w=W(S.sel);if(!w)return;
+  const p=presetInfo(w,t.value);if(!p)return;const d=S.drafts[w.id];
+  if(d&&d.text!==presetInfo(w,d.preset)?.text&&d.text!==w.active&&!await UI.ask({title:"Replace your text?",text:"What you typed here is not saved yet.",yes:"Replace it"})){t.value=d.preset;return;}
   q(".wp-when").textContent=p.when;q("#wp_text").value=p.text;setDraft(w,p.text,p.id);msg("Preset loaded: press Save to use it, or Try it first.");}
 
  async function post(id,body,what){const w=W(id);const prev={id,override:w.override||null,preset:w.preset==="pro"?null:w.preset,label:w.label};
@@ -210,7 +228,7 @@
    if(t.length>8000){msg("The prompt is too long (at most 8000 characters).",true);b.disabled=false;return;}
    if(await post(w.id,{prompt:t,preset:q("#wp_preset").value})){msg(`Saved. ${W(w.id).override?"Your edit":"The preset"} is now in use.`);}
    const s=q("#wp_save");if(s)s.disabled=false;}
-  else if(b.id==="wp_reset"){if(!confirm(`Reset "${w.label}" to the built-in default? You can Undo.`))return;
+  else if(b.id==="wp_reset"){if(!await UI.ask({title:`Reset "${w.label}"?`,text:"It goes back to the built-in words. You can undo this.",yes:"Reset it"}))return;
    if(await post(w.id,null,"reset"))msg("Back to the built-in default.");}
   else if(b.id==="wp_undo"){const u=S.undo.pop();if(!u){sync();return;}
    const ok=await post(u.id,{prompt:u.override,preset:u.preset},"undo");

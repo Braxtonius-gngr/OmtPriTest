@@ -424,7 +424,7 @@ function bar(m,u){const st=m.stage||{},idx=Math.max(0,Math.min(4,+st.index||0)),
   const t=STAGES[i]+(i===1&&noLock?": no lock":"")+(c==="d"?" (done)":c==="a"?" (now)":c==="s"?" (stopped here)":" (to do)");if(d.title!==t){d.title=t;d.setAttribute("aria-label",t);}});
  const n=(m.changes||[]).length,pill=Q(".sh-pill");pill.hidden=!n;setText(pill,n?`${n} change${n>1?"s":""}`:"");pill.setAttribute("aria-expanded",V.flagsOn?"true":"false");
  setText(Q(".sh-min"),u.closeWord||"Minimise");Q(".sh-cx").hidden=!u.active;if(!u.active&&V.cxAsk){V.cxAsk=false;drawCx();}
- const note=Q(".sh-note");setText(note,u.note||"");note.hidden=!u.note;note.className="sh-note"+(u.noteKind?" sh-n-"+u.noteKind:"");}
+ const note=Q(".sh-note");setText(note,(u.note||"").replace("the Running tab","Activity"));note.hidden=!u.note;note.className="sh-note"+(u.noteKind?" sh-n-"+u.noteKind:"");}
 function drawFlags(){const el=Q(".sh-flags"),cs=(V.model&&V.model.changes)||[];el.hidden=!V.flagsOn||!cs.length;
  setHTML(el,`<div class="sh-over sh-warn">Changed for you</div><ul>${cs.map(c=>`<li>${esc(c.text)}</li>`).join("")}</ul><div class="sh-row"><button type="button" class="sh-btn sh-sm sh-ghost" data-sh="flags-x">Close</button></div>`);
  Q(".sh-pill").setAttribute("aria-expanded",V.flagsOn?"true":"false");}
@@ -509,6 +509,7 @@ function playMovie(){const pv=Q(".sh-pv"),v=pv.querySelector("video");if(!v)retu
 function autoSel(bs){if(!bs.length)return null;let i=bs.findIndex(b=>b&&(b.state==="attention"||b.state==="error"));if(i>=0)return i;
  i=bs.findIndex(b=>b&&b.state==="rendering");if(i>=0)return i;i=bs.findIndex(b=>b&&b.state!=="done");return i>=0?i:0;}
 function beats(m,u){const bs=m.beats||[],list=Q(".sh-list");
+ if(V.want!=null&&V.want<bs.length){V.sel=V.want;V.want=null;V.selAuto=false;if(PHONE()||!CAN_HOVER())Q(".sh-bp").classList.add("open");}
  if(V.selAuto||V.sel==null||V.sel>=bs.length)V.sel=autoSel(bs);
  const unit=u.unit||"beat",total=Math.round(bs.reduce((n,b)=>n+(+(b&&b.seconds)||0),0));
  setText(Q(".sh-short"),`${bs.length} ${unit}${bs.length===1?"":"s"}`);
@@ -761,6 +762,7 @@ function settle(jid,r){const s=sessionOf(jid);if(!s||!isObj(r))return false;jid=
  // the server used another id (the page's one was taken): the panel follows that one
  if(typeof r.job==="string"&&r.job&&r.job!==jid&&s.jobs.includes(jid)){const k=s.jobs.indexOf(jid);s.jobs[k]=r.job;s.resub[r.job]=s.resub[jid];
   s.added[r.job]=s.added[jid];jid=r.job;}
+ if(r.ok&&r.background)return true;   // taken in: it runs without this page, and the poll follows it
  const files=Array.isArray(r.files)?r.files.filter(f=>typeof f==="string"&&f):typeof r.file==="string"&&r.file?[r.file]:[];
  s.settled[jid]={ok:!!r.ok,files,error:r.ok?"":(r.cancelled?"Cancelled":String(r.error||"failed"))};
  if(s===MS.cur&&MR.isOpen()){mPush();mSchedule(300);}return true;}
@@ -776,6 +778,10 @@ function miniOpen(o){const jid=String(o.jobId||newJobId(o.kind));
   settled:{},resub:{},reached:0,gone:false,note:"",againBusy:false,added:{[jid]:Date.now()},seen:{},firstOk:0,lost:false,seenEnd:false};
  if(typeof o.resubmit==="function")s.resub[jid]=o.resubmit;
  MS.list.push(s);
+ // quiet: the page itself shows the render (Make's viewfinder, the makers) and the big panel opens when it is tapped there or on
+ // the pill. "Open the big progress panel by itself" (More, this device only) brings back the panel that jumps up.
+ let big=false;try{big=localStorage.getItem("omt_bigshow")==="1";}catch(e){}
+ if(!MR.isOpen()&&!big){trimSessions();return jid;}
  // one panel at a time: a panel already showing parks on the pill and the new one takes its place, built at once;
  // the build-up plays only when the panel was closed
  const wasOpen=MR.isOpen(),build=!wasOpen&&canMiniBuild(o.from);
@@ -818,7 +824,7 @@ async function miniAgain(){const s=MS.cur,m=mModel();if(!s||!m||s.againBusy)retu
   try{return await resubmit(nid);}catch(e){return e instanceof TypeError?null:{ok:false,error:"the server answered with an error"};}};   // null: the connection dropped; the job may still be running
  let d;
  if(p&&p.repeatable===false&&typeof resubmit==="function")d=await viaPage();
- else{const r=await mPost("/api/jobs/"+enc(old)+"/again?job="+enc(nid),{});
+ else{const r=await mPost("/api/jobs/"+enc(old)+"/again?job="+enc(nid)+"&background=1",{});
   if(r.status===409||r.status===404){const n2=newJobId(s.kind);if(s.jobs[0]===nid){s.jobs=[n2];s.added[n2]=Date.now();s.resub[n2]=resubmit;}nid=n2;d=await viaPage();}
   else if(r.status===0)d=null;else d=r.d;}
  s.againBusy=false;
@@ -1037,6 +1043,7 @@ window.OMTShow={
   if(MR.isOpen()&&MS.cur)mPark(MS.cur);   // the film takes the screen: a mini panel parks on the pill
   if(SRC.id!==id){setRun(id);V.sel=null;V.selAuto=true;V.ask=null;V.tool=null;V.pvKey="";V.sigs={};V.stageSay="";V.flagsOn=false;V.moreOn=false;V.moreByClick=false;V.cxAsk=false;V.cxMsg="";
    if(V.root){Q(".sh-media").innerHTML="";Q(".sh-pv").__playing=false;Q(".sh-list").innerHTML="";Q(".sh-slots").innerHTML="";}}
+  if(opts.beat!=null)V.want=+opts.beat;   // opened from one beat (Film's "Fix this beat"): beats() picks it once the run is here
   // the run is already going: start polling first, the build-up (if any) only decorates the opening
   SRC.live=true;if(opts.from)startBuild(opts);push();stopPoll();poll();return true;},
  minimise(){if(MR.isOpen())mPark(MS.cur);stopBuild();SRC.live=false;stopPoll();hide();if(window.omtJobsKick)window.omtJobsKick(100);},

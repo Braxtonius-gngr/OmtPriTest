@@ -2,7 +2,7 @@ import io, base64, gc, inspect, json, os, time, traceback, urllib.request, urlli
 import numpy as np, torch, imageio
 from PIL import Image, ImageOps
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, PrivateAttr
@@ -11,7 +11,7 @@ from .models import resolve_video_lora, video_lora_saves, video_lora_default, VL
 from . import comfy_h3, stacks, filmrun, castlock, checks, splitter
 from .mediautil import trim_s as _trim_s
 from . import mediautil as _mu
-from . import again
+from . import again, clipcheck, libmeta, marks, timing, turns
 from . import ownwords as _own
 from . import extend as _ext
 
@@ -24,9 +24,20 @@ async def _no_cache(req, call_next):   # phones cache app.js hard; force revalid
     return resp
 OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "out"); os.makedirs(OUT_DIR, exist_ok=True)
 FRONT_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend")
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")   # never served: some of these files name hidden items
+_TIMES = timing.Times(os.path.join(DATA_DIR, "timings.json"))
 MODEL_BY_ID = {m["id"]: m for m in MODELS}
 _cache = {}; _ip_done = set(); _cn_done = set()
-_gpu = threading.Lock()  # one GPU job at a time: one model + one generation on the single 48 GB card
+# One GPU job at a time, first come first served (turns.py). While a job waits, the line asks whether it is still wanted:
+# a cancelled one leaves at once. again.LAST.id is the job this thread opened last, so every endpoint that waits is covered.
+def _here(): return getattr(again.LAST, "id", None)
+def _still_wanted():
+    if _is_cancelled(_here()): raise _Cancelled("cancelled by you before it started")
+_BG = threading.local()   # .ev: set in a background render's own thread, told when the job has its place in line (_detached)
+def _arrived():
+    ev = getattr(_BG, "ev", None)
+    if ev: ev.set()
+_gpu = turns.Turns(arrive=_arrived, still=_still_wanted)
 
 def _dtype(s): return {"fp16":torch.float16,"bf16":torch.bfloat16,"fp32":torch.float32}[s]
 def _device(s): return torch.device(s) if (torch.cuda.is_available() or s!="cuda") else "cpu"
@@ -62,9 +73,35 @@ def _refs_refused(request, *fields):
     """None when every /out/ reference is a file the caller may see; else the error response."""
     try: _visible_files(_out_refs(*fields), request); return None
     except _FileErr as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=404)
+def _earlier(refs):
+    """The jobs among reference pictures: "job:<id>" is the picture that job is still to make (it is ahead in the line)."""
+    return [s[4:] for s in refs or [] if isinstance(s, str) and s.startswith("job:")]
+def _jobs_refused(request, ids):
+    """None when the caller may see every one of these jobs; a hidden one is answered like one that does not exist."""
+    un = stacks.unlocked(request) if request is not None else set()
+    for i in ids:
+        with _JOBS_LOCK: j = dict(_JOBS.get(str(i)) or {})
+        if not j or _job_hidden(j, un, FILM.hidden_jobs(un)): return JSONResponse({"ok": False, "error": f"no such job: {i}"}, status_code=404)
+    return None
+def _job_file(i): return (_JOBS.get(str(i)) or {}).get("file")
+def _from_jobs(refs):
+    """The same pictures with every "job:<id>" replaced by the file that job made."""
+    out = []
+    for s in refs:
+        for i in _earlier([s]):
+            f = _job_file(i); s = f and "/out/" + f
+            if not f: raise ValueError(f"the picture it was to follow did not finish ({i})")
+        out.append(s)
+    return out
 def _stack_refused(sid, request):
     if sid and not stacks._stack_or_404(sid, request): return JSONResponse({"ok": False, "error": "no such stack"}, status_code=404)
     return None
+def _note_stack(r, request):
+    """An entered PIN lasts 30 minutes, and a render can wait longer than that for the card. So whether its result may go into the
+    stack it was asked for is decided when the request comes in; decided at the end, a picture for a hidden stack could land in the
+    open Library."""
+    sid, scope = getattr(r, "stack", None), getattr(request, "scope", None)
+    if isinstance(sid, str) and isinstance(scope, dict) and stacks._stack_or_404(sid, request): scope["omt_into"] = sid
 def _to_stack(sid, f, request):
     """Put a new output into the stack it was made for, the moment it exists. A note for the response, or None."""
     if not sid or not f: return None
@@ -104,7 +141,7 @@ def _spec(model_id,repo_id):
     return m if m and m["repo_id"]==repo_id else {}
 def _evict():
     """One pipeline resident at a time: these models don't fit in 48 GB together."""
-    _cache.clear(); gc.collect()
+    _cache.clear(); gc.collect(); _TIMES.cool()
     if torch.cuda.is_available(): torch.cuda.empty_cache()
 def _fp8(model,dt):
     """fp8 storage / bf16 compute. LoRA layers are skipped: they have no upcast hook of their own."""
@@ -343,7 +380,7 @@ class _Watch:
     def __init__(self, pipe, job, h, w): self.pipe, self.job, self.h, self.w = pipe, job, h, w
     def __enter__(self):
         sch = self.pipe.scheduler; self.orig = sch.step; last = [0.0]; dead = [False]
-        _prog.update(phase="denoising", step=0, preview=None, t=time.time())
+        _prog.update(phase="denoising", step=0, preview=None, t=time.time()); _drew(self.job)
         def step(*a, **k):
             if _is_cancelled(_prog.get("job")): raise _Cancelled("cancelled by you")
             x0 = None
@@ -383,6 +420,17 @@ class _Watch:
 def _begin(job, total):
     if job and _is_cancelled(job): raise _Cancelled("cancelled by you before it started")
     _prog.update(job=job, phase="loading", step=0, total=total, preview=None, t=time.time())
+    if job in _JOBS: _JOBS[job]["began"] = time.time()   # it has the card; until now it waited in line
+
+def _drew(job):
+    """The model is loaded and drawing has begun (the first call counts)."""
+    if job in _JOBS: _JOBS[job].setdefault("drew", time.time())
+
+def _time_it(j):
+    """A finished render's real seconds, for the page's "about 25 seconds" (timing.py)."""
+    s = j.get("sent") or {}; w, _, h = str(s.get("size") or j.get("size") or "").partition("x"); drew = j.get("drew") or j["began"]
+    if w.isdigit() and h.isdigit():
+        _TIMES.add(s.get("model") or j.get("model"), drew - j["began"], j["finished"] - drew, j.get("steps"), int(w), int(h), j.get("frames"))
 
 # ---- job registry + timestamped event log: powers the Running page. Survives restarts via out/jobs.json;
 # a job that was "running" when the server died is reported as interrupted on the next start.
@@ -497,6 +545,7 @@ def _job_close(jid, ok, error=None, file=None):
         cancelled = jid in _CANCEL and not ok; _CANCEL.discard(jid); _LAST_ACT[0] = time.time()
         if cancelled: error = "cancelled by you"
         j.update(status="cancelled" if cancelled else ("done" if ok else "error"), finished=time.time(), error=error, file=file)
+        if ok and j.get("began"): _time_it(j)
         _jobs_save()
     _event(f"{j['kind']} {'finished' if ok else ('CANCELLED' if j['status'] == 'cancelled' else 'FAILED')} after {j['finished'] - j['started']:.0f}s" + (f": {file}" if file else "")
            + (f": {error}" if error else ""), "info" if ok else "error", jid, quotes_prompt=bool(error) and not _neutral_error(error))   # an error can quote the prompt
@@ -556,12 +605,14 @@ def _tracked(kind):
             try: _resolve_req(r, kind)
             except KeyError as e: return JSONResponse({"ok": False, "error": promptrefs.why(e)}, status_code=410)
             except ValueError as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+            if "_note_stack" in globals(): _note_stack(r, k.get("request", a[1] if len(a) > 1 else None))   # (older test stubs exec _tracked without it)
             jid = _job_open(kind, r)
             if r is not None and hasattr(r, "job") and getattr(r, "job", None) != jid:
                 try: r.job = jid          # so live progress (_prog.job) matches this job (also when its id was taken)
                 except Exception: pass
             try:
                 res = fn(*a, **k)
+            except _Cancelled as e: res = _err(e, prog=False)   # it left the line for the card; the job on the card keeps its own progress
             except Exception as e:
                 _job_close(jid, False, f"{type(e).__name__}: {e}"); raise
             body = res
@@ -575,6 +626,7 @@ def _tracked(kind):
                 try: _lib_add(file=body["file"], prompt=getattr(r, "prompt", "") or "", model=getattr(r, "model_id", None) or getattr(r, "repo_id", None),
                               seed=body.get("seed", getattr(r, "seed", None)), job=jid, source=kind)
                 except Exception as e: print("[library] add failed:", e)
+                if getattr(r, "sheet", None): _sheet_of([*r.sheet, jid], jid)
             # the job id actually used (the page's own, or a server id when that one was taken): the page follows it
             if isinstance(res, dict): return {**res, "job": res.get("job") or jid}
             if isinstance(res, JSONResponse) and isinstance(body, dict) and "job" not in body:
@@ -583,6 +635,25 @@ def _tracked(kind):
         if "_AGAIN" in globals(): again.register(_AGAIN, kind, w, fn)   # (older test stubs exec _tracked without it)
         return w
     return deco
+
+def _detached(w):
+    """`background: true` on a slow render: the answer comes as soon as the job has its place in line ({"ok", "job",
+    "background"}) and the render carries on by itself, so a locked phone or a closed page can't cut a batch short. A refusal
+    (an underage word, a picture that can't be used) still answers directly: the handler is back before it asks for the card."""
+    @functools.wraps(w)
+    def d(*a, **k):
+        r = k.get("r", a[0] if a else None)
+        if not getattr(r, "background", False): return w(*a, **k)
+        ev = threading.Event(); out = {}
+        def run():
+            _BG.ev = ev
+            try: res = w(*a, **k)
+            except Exception as e: res = _err(e, prog=False)
+            if not ev.is_set(): out["res"] = res   # refused; once a job has had its place in line, its record tells how it ended
+            ev.set()
+        threading.Thread(target=run, daemon=True).start(); ev.wait(60)
+        return out.get("res") or {"ok": True, "job": r.job, "background": True}
+    return d
 
 _SYS = {"t": 0, "v": None}
 def _sys():
@@ -598,6 +669,8 @@ def _sys():
         v["ram"] = dict(total=mi["MemTotal"] // 1024, avail=mi["MemAvailable"] // 1024,
                         swap_total=mi["SwapTotal"] // 1024, swap_used=(mi["SwapTotal"] - mi["SwapFree"]) // 1024)
     except Exception: v["ram"] = None
+    try: v["up"] = int(float(open("/proc/uptime").read().split()[0]))   # how long the machine itself is on (_BOOT: only OMT)
+    except Exception: v["up"] = None
     v["writer_up"] = _writer_up()
     try: urllib.request.urlopen(comfy_h3.COMFY_URL + "/system_stats", timeout=1.5); v["comfy_up"] = True
     except Exception: v["comfy_up"] = False
@@ -648,6 +721,16 @@ WOULD_EVICT = ("the vision writer would unload the render model, and the switch 
                "is off (Models & Settings)")
 WRITER_LOAD_S = 180   # the must-show check loads the vision writer first, within this many seconds, outside its check budget (Task F)
 
+def _writer_room(job):
+    """Before a FastPAN2 clip on the only card, which it shares with everything else: the picture models leave no room for it (the clip
+    failed), and a writer that fits only partly prepares the prompt in minutes instead of seconds. The caller holds _gpu."""
+    if _cache: _evict(); _event("unloaded the OMT image model so ComfyUI gets the GPU", "info", job)
+    try:
+        m = next((m for m in _ollama("/api/ps").get("models", []) if m["name"] == WRITER_MODEL), None)
+        if m and m.get("size_vram", 0) >= 0.95 * m.get("size", 1): return
+        if m or torch.cuda.mem_get_info()[0] / 2**30 < WRITER_NEED_GB: _writer_unload(); comfy_h3.free(); time.sleep(1)
+    except Exception: pass
+
 def _writer_pick(may_evict=True, info=None):
     """The big writer only when it fits fully on the GPU (a CPU/GPU split crawls); else make room; else the small one.
     may_evict=False (the must-show check, unless check_writer_may_evict is on): never unload anything and never fall
@@ -662,7 +745,7 @@ def _writer_pick(may_evict=True, info=None):
     if _gpu.acquire(blocking=False):                      # nothing rendering: free the GPU for the writer
         t_ev = time.time(); before = free_gb(); had = bool(_cache)
         try:
-            comfy_h3.free()
+            comfy_h3.free(); _TIMES.cool()
             if _cache: _evict(); _event("unloaded the image model so the writer runs fully on the GPU", "info")
         finally: _gpu.release()
         time.sleep(1)
@@ -1175,7 +1258,9 @@ class ImgReq(BaseModel):
     pose_image:str|None=None; cn_repo:str|None=None; cn_scale:float=0.8
     adapter_scales:dict|None=None
     ref_seeds:list=[]   # seeds of the reference pictures, when the page knows them
+    sheet:list=[]   # job ids: once this picture is done, theirs and this one go side by side on one more picture (4 angles)
     job:str|None=None
+    background: bool = False   # answer once the job is in line; the page follows it in /api/jobs (_detached)
     stack:str|None=None   # the output also goes into this stack, as soon as it is saved
 class VidReq(BaseModel):
     repo_id:str; image:str; prompt:str=""; model_id:str|None=None
@@ -1187,6 +1272,7 @@ class VidReq(BaseModel):
     last_image:str|None=None; ref_images:list=[]
     end_image:str|None=None   # the clip's last frame (a split beat's next anchor) where the graph takes one; else noted in sent.notes
     job:str|None=None
+    background: bool = False   # answer once the job is in line; the page follows it in /api/jobs (_detached)
     stack:str|None=None
     sound:bool=True   # LIVE_PAN2_SOUND_OPT: false = no sound pass on a clip model that adds one
     lora_strength:float|None=None   # video LoRA strength for a model that has one (wan22-dasiwa-mzqv); None = the entry's own, 0 = off
@@ -1264,15 +1350,17 @@ def prompt_final(r: FinalReq, request: Request = None):
             "refused": f"\"{bad}\" reads as underage: this will be refused." if bad else None}
 
 @app.post("/api/image")
+@_detached
 @_tracked("image")
 def image(r:ImgReq, request: Request = None):
-    bad = _refs_refused(request, r.reference_images, r.pose_image, r.init_image) or _stack_refused(r.stack, request)
+    bad = _refs_refused(request, r.reference_images, r.pose_image, r.init_image) or _stack_refused(r.stack, request) or _jobs_refused(request, _earlier(r.reference_images) + r.sheet)
     if bad: return bad
     _mt = _wp.minor_terms(r.prompt)
     if _mt: return JSONResponse({"ok": False, "error": f"Refused: \"{_mt}\" reads as underage. Your prompt was not changed."}, status_code=400)
     _gpu.acquire()
     try:
         _begin(r.job,r.steps)
+        r.reference_images=_from_jobs(r.reference_images)
         _sp=_spec(r.model_id,r.repo_id); _fired=[]
         if (r.reference_images or r.init_image) and _wp.setting("edit_new_seed"):
             _rf={os.path.basename(str(x).split("?")[0]) for x in [*r.reference_images, r.init_image] if isinstance(x,str) and x.strip().startswith("/out/")}
@@ -1332,7 +1420,7 @@ def image(r:ImgReq, request: Request = None):
         _prog.update(phase="done")
         name=f"img_{int(time.time())}_{r.seed}.png"; img.save(os.path.join(OUT_DIR,name))
         sn=_to_stack(r.stack,name,request)
-        return {"ok":True,"image":_b64(img),"file":name,"seed":r.seed,**({"stack_note":sn} if sn else {})}
+        return {"ok":True,**({} if r.background else {"image":_b64(img)}),"file":name,"seed":r.seed,**({"stack_note":sn} if sn else {})}
     except Exception as e: return _err(e)
     finally: _gpu.release()
 
@@ -1345,9 +1433,11 @@ class ExtendReq(BaseModel):
     seed: int|None = None
     device: str = "cuda"; dtype: str = "bf16"
     job: str|None = None
+    background: bool = False   # answer once the job is in line; the page follows it in /api/jobs (_detached)
     stack: str|None = None
 
 @app.post("/api/extend")
+@_detached
 @_tracked("extend")
 def extend(r: ExtendReq, request: Request = None):
     """The picture with new space around it, filled in by the outpainting add-on (backend/extend.py)."""
@@ -1383,7 +1473,7 @@ def extend(r: ExtendReq, request: Request = None):
         _prog.update(phase="done")
         name = f"img_{int(time.time())}_{seed}.png"; img.save(os.path.join(OUT_DIR, name))
         sn = _to_stack(r.stack, name, request)
-        return {"ok": True, "image": _b64(img), "file": name, "seed": seed, "width": img.width, "height": img.height, **({"stack_note": sn} if sn else {})}
+        return {"ok": True, **({} if r.background else {"image": _b64(img)}), "file": name, "seed": seed, "width": img.width, "height": img.height, **({"stack_note": sn} if sn else {})}
     except Exception as e: return _err(e)
     finally: _gpu.release()
 
@@ -1431,7 +1521,7 @@ def _video_comfyui(r, spec, request=None):
                               guidance=_ss["guidance"], size=f"{r.width}x{r.height}", frames=frames, fps=r.fps, start_image=bool(name) or None,
                               refs=len(refs) or None, end_frame=bool(last) or None, switches=_ss["switches"], notes=list(_ss["notes"]) + _vnote,
                               loras=_ss.get("loras"), video_lora=_ss.get("video_lora")))
-        def _pg(v, m): _prog.update(phase="denoising", step=int(v or 0), total=int(m or 0), t=time.time())
+        def _pg(v, m): _drew(r.job); _prog.update(phase="denoising", step=int(v or 0), total=int(m or 0), t=time.time())
         def _pv(b): _prog.update(preview="data:image/jpeg;base64," + base64.b64encode(b).decode(), t=time.time())
         def _st(s): _prog.update(phase=s if s != "denoising" else "denoising", t=time.time())
         def _tk(s):   # keep the heartbeat alive only while ComfyUI is still loading models (no progress events yet)
@@ -1474,7 +1564,7 @@ def _rsi_push_in(fn, prompt, job=None):
 
 # ---- LIVE_PAN2_SOUND: MMAudio track for a FastPAN2 clip (caller holds _gpu). On failure the silent clip is kept. ----
 def _pan2_sound(name, prompt, seed, job, card=None):
-    import subprocess as sp, tempfile, shutil as sh
+    import tempfile, shutil as sh
     try:
         src = os.path.join(OUT_DIR, name); dur = round(_clip_seconds(src), 2)
         comfy_h3.free(); _writer_unload()
@@ -1483,8 +1573,8 @@ def _pan2_sound(name, prompt, seed, job, card=None):
         cmd = [MMA_DIR + "/.venv/bin/python", "demo.py", "--variant", "large_44k_v2", "--video", src, "--prompt", prompt,
                "--negative_prompt", "music, speech, voice", "--duration", str(dur), "--num_steps", "25",
                "--cfg_strength", "4.5", "--seed", str(seed), "--output", tmp]
-        p = sp.run(cmd, cwd=MMA_DIR, capture_output=True, text=True, timeout=1800,
-                   env=(dict(os.environ, CUDA_VISIBLE_DEVICES=card or os.environ["MMA_GPU"]) if (card or os.environ.get("MMA_GPU")) else None))
+        p = _run_for(job, cmd, 1800, cwd=MMA_DIR,   # stopped here, the finished clip is kept without sound
+                     env=(dict(os.environ, CUDA_VISIBLE_DEVICES=card or os.environ["MMA_GPU"]) if (card or os.environ.get("MMA_GPU")) else None))
         out = os.path.join(tmp, os.path.splitext(name)[0] + ".mp4")
         if p.returncode != 0 or not os.path.isfile(out): raise RuntimeError((p.stdout + p.stderr)[-300:])
         new = os.path.splitext(name)[0] + "_sfx.mp4"
@@ -1503,10 +1593,11 @@ def _pan2_sound(name, prompt, seed, job, card=None):
 _GPU1 = threading.Lock()
 def _pan2_slot():
     if not os.environ.get("OMT_GPU_SPLIT"): _gpu.acquire(); return _gpu, None, None
+    _arrived()
     while True:
         for lk, url, card in ((_GPU1, "http://127.0.0.1:8188", "1"), (_gpu, "http://127.0.0.1:8189", "0")):
             if lk.acquire(blocking=False): return lk, url, card
-        time.sleep(0.5)
+        time.sleep(0.5); _still_wanted()
 _VID_STAMP = [0, threading.Lock()]
 def _vid_stamp():
     """The second a clip's file name carries, never the same twice: two clips started together must not share a file."""
@@ -1517,11 +1608,22 @@ def _pan2_negative(secs):
     try: return open(os.path.join(os.path.dirname(__file__), "pan2", "pan2_negative.txt"), encoding="utf-8").read().format(a=float(secs))
     except Exception: return ""
 
+def _run_for(job, cmd, timeout, **kw):
+    """subprocess.run for the program that does a job's work: Stop ends it (job_cancel kills what is in _PROCS), whatever it is doing."""
+    import subprocess as sp
+    p = sp.Popen(cmd, stdout=sp.PIPE, stderr=sp.PIPE, text=True, **kw); _PROCS[job] = p
+    try: out, err = p.communicate(timeout=timeout)
+    except BaseException: p.kill(); p.communicate(); raise
+    finally: _PROCS.pop(job, None)
+    if _is_cancelled(job): raise _Cancelled("cancelled by you")
+    return sp.CompletedProcess(cmd, p.returncode, out, err)
+
 def _video_pan2(r, spec, request=None):
-    import subprocess as sp, tempfile, sys
+    import tempfile, sys
     lk, curl, card = _pan2_slot()   # OMT_TWO_CLIPS
     try:
         _begin(r.job, r.steps)
+        if card is None: _writer_room(r.job)
         w, h = int(r.width or 1024), int(r.height or 576)
         secs = max(1.0, min(5.0, (r.num_frames or 121) / float(r.fps or 24)))
         td = tempfile.mkdtemp(prefix="pan2_")
@@ -1535,8 +1637,7 @@ def _video_pan2(r, spec, request=None):
         _prog.update(phase="rendering (FastPAN2)")
         env = dict(os.environ, PAN2_SIZE=f"{w}x{h}", PAN2_KEEPALIVE="10m")
         if curl: env["COMFY_URL"] = curl
-        pr = sp.run([sys.executable, "-u", os.path.join(os.path.dirname(__file__), "pan2", "backends.py"), "pan2", jf, rf],
-                    capture_output=True, text=True, env=env, timeout=3600)
+        pr = _run_for(r.job, [sys.executable, "-u", os.path.join(os.path.dirname(__file__), "pan2", "backends.py"), "pan2", jf, rf], 3600, env=env)
         row = (json.load(open(rf)).get("rows") or [{}])[0] if os.path.exists(rf) else {}
         if not row.get("ok") or not os.path.exists(outp):
             raise RuntimeError(row.get("error") or (pr.stderr or pr.stdout)[-400:] or "FastPAN2 produced no clip")
@@ -1556,6 +1657,7 @@ def _video_pan2(r, spec, request=None):
     finally: lk.release()
 
 @app.post("/api/video")
+@_detached
 @_tracked("video")
 def video(r:VidReq, request: Request = None):
     bad = _refs_refused(request, r.image, r.last_image, r.end_image, r.ref_images) or _stack_refused(r.stack, request)
@@ -1604,6 +1706,7 @@ class AudioReq(BaseModel):
     prompt_ref: str|None = None; negative_prompt_ref: str|None = None   # hidden prompts: resolved in _tracked
     steps: int = 25; cfg: float = 4.5; seed: int = 1
     job: str|None = None
+    background: bool = False   # answer once the job is in line; the page follows it in /api/jobs (_detached)
     stack: str|None = None
 
 def _clip_seconds(path):
@@ -1613,6 +1716,7 @@ def _clip_seconds(path):
     return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 5.0
 
 @app.post("/api/audio")
+@_detached
 @_tracked("audio")
 def audio(r: AudioReq, request: Request = None):
     import subprocess as sp, tempfile, shutil
@@ -1624,7 +1728,7 @@ def audio(r: AudioReq, request: Request = None):
     _gpu.acquire()
     try:
         _begin(r.job, r.steps)
-        if _cache: _evict()
+        _evict()
         comfy_h3.free(); _writer_unload()
         dur = round(_clip_seconds(src), 2)
         _prog.update(phase="generating sound (MMAudio)", t=time.time())
@@ -1672,10 +1776,12 @@ def dbg_adapters():
 
 # ---- shared library: one index of everything on the server, so every device sees the same pictures and clips ----
 _LIB_FILE = os.path.join(OUT_DIR, "library.jsonl"); _LIB_LOCK = threading.Lock()
+_SIZES = libmeta.Sizes(os.path.join(DATA_DIR, "sizes.json")); _MARKS = marks.Store(os.path.join(DATA_DIR, "marks.json"))
 _TRASH = os.path.join(OUT_DIR, "trash"); _THUMBS = os.path.join(OUT_DIR, "thumbs")
 def _lib_add(**e):
     e.setdefault("t", time.time())
     with _LIB_LOCK, open(_LIB_FILE, "a") as f: f.write(json.dumps(e) + "\n")
+    _CHECKS.poke()
 def _lib_items():
     idx = {}
     try:
@@ -1696,21 +1802,69 @@ def _lib_items():
             e["kind"] = "video" if fn.endswith(".mp4") else "image"; out.append(e)
     return sorted(out, key=lambda e: -e.get("t", 0))
 
+def _unchecked():
+    """Clips the quick check has not looked at, newest first; none while its switch is off. A file that is not filed yet may
+    still be written (the push-in zoom and the sound pass replace it), so it has to be a minute old."""
+    if not _wp.setting("quick_check"): return []
+    def ready(e):
+        try: return e.get("job") or e.get("source") or time.time() - os.path.getmtime(os.path.join(OUT_DIR, e["file"])) > 60
+        except OSError: return False
+    joined = lambda e: e["file"].startswith("vid_movie_")   # a film or a join: its cuts are on purpose, and its parts were checked one by one
+    return [e["file"] for e in _lib_items() if e["kind"] == "video" and not _MARKS.checked(e["file"]) and not joined(e) and ready(e)]
+def _check_clip(fn):
+    import imageio_ffmpeg
+    _MARKS.flag(fn, clipcheck.check_file(os.path.join(OUT_DIR, fn), imageio_ffmpeg.get_ffmpeg_exe()))
+_CHECKS = clipcheck.Worker(_unchecked, _check_clip, idle=lambda: not _gpu.locked())
+
+def _lib_marked(items, mark):
+    """(how many of each kind and mark there are, the items with that mark). `items`: what this caller may see."""
+    m = {e["file"]: _MARKS.get(e["file"]) for e in items}; n = lambda f: sum(1 for e in items if f(e))
+    counts = {"all": len(items), "image": n(lambda e: e["kind"] == "image"), "video": n(lambda e: e["kind"] == "video"),
+              "good": n(lambda e: m[e["file"]]["mark"] == "good"), "bad": n(lambda e: m[e["file"]]["mark"] == "bad"), "look": n(lambda e: marks.look(m[e["file"]]))}
+    return counts, [e for e in items if not mark or (marks.look(m[e["file"]]) if mark == "look" else m[e["file"]]["mark"] == mark)]
+
+def _lib_shapes(page):
+    """w, h (and s, a clip's seconds) of each item, its mark and what the quick check found."""
+    sz = _SIZES.of(OUT_DIR, [e["file"] for e in page])
+    return [{**e, **sz[e["file"]], **{k: v for k, v in _MARKS.get(e["file"]).items() if v is not None}} for e in page]   # faults []: checked, nothing found
+
 @app.get("/api/library")
-def library(request: Request, limit: int = 300, offset: int = 0, kind: str = ""):
-    un = stacks.unlocked(request)
-    items = [e for e in _lib_items() if (not kind or e["kind"] == kind) and not stacks.is_hidden(e["file"], un)]
+def library(request: Request, limit: int = 300, offset: int = 0, kind: str = "", mark: str = "", files: str = ""):   # files: only these, "a.png|b.mp4"
+    un = stacks.unlocked(request); more = {}; full = "_MARKS" in globals()   # (older test stubs exec library without the marks)
+    items = [e for e in _lib_items() if not stacks.is_hidden(e["file"], un)]
+    if full: more["counts"], items = _lib_marked(items, mark)
+    items = [e for e in items if (not kind or e["kind"] == kind) and (not files or e["file"] in files.split("|"))]
     page = items[offset:offset + limit]
+    if full: page = _lib_shapes(page)
     if privacy.hiding(request): page = [filmrun.redact_lib(e) for e in page]   # after the stack hiding above; the unlock never reopens a stack
-    return {"total": len(items), "items": page}
+    return {"total": len(items), "items": page, **more}
+
+class MarkReq(BaseModel):
+    files: list = []; mark: str|None = None
+@app.post("/api/marks")
+def marks_set(r: MarkReq, request: Request):
+    """Good, bad, or neither (mark: null) on library files. A hidden file gets the same answer as a missing one."""
+    try: files = _visible_files(r.files, request)
+    except _FileErr as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=404)
+    if not files: return JSONResponse({"ok": False, "error": "no files given"}, status_code=400)
+    try: _MARKS.set(files, r.mark)
+    except ValueError as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    return {"ok": True, "files": files, "mark": r.mark}
 
 @app.get("/api/thumb/{fn}")
-def thumb(fn: str, request: Request):
-    fn = os.path.basename(fn); src = os.path.join(OUT_DIR, fn); dst = os.path.join(_THUMBS, fn + ".jpg")
+def thumb(fn: str, request: Request, big: int = 0):   # big=1: up to 1280 px, for the viewfinder
+    fn = os.path.basename(fn); src = os.path.join(OUT_DIR, fn); dst = os.path.join(_THUMBS, fn + (".big.jpg" if big else ".jpg"))
     if not os.path.isfile(src) or stacks.is_hidden(fn, stacks.unlocked(request)): return JSONResponse({"error": "no such file"}, status_code=404)
     if not os.path.isfile(dst) or os.path.getmtime(dst) < os.path.getmtime(src):
         os.makedirs(_THUMBS, exist_ok=True)
-        im = Image.open(src).convert("RGB"); im.thumbnail((320, 320)); im.save(dst, "JPEG", quality=80)
+        if fn.lower().endswith(".mp4"):
+            import imageio_ffmpeg
+            make = lambda: libmeta.first_frame(src, dst, imageio_ffmpeg.get_ffmpeg_exe())
+        else: make = lambda: libmeta.shrink(src, dst, 1280 if big else 320, 86 if big else 80)
+        end = time.time() + 4
+        while not make():   # a new render shows up here while its file is still being written: it is whole a moment later
+            if time.time() > end or time.time() - os.path.getmtime(src) > 10: return JSONResponse({"error": "that file can't be read"}, status_code=404)
+            time.sleep(.2)
     return FileResponse(dst, headers={"Cache-Control": "max-age=86400"})
 
 class UploadReq(BaseModel):
@@ -1792,7 +1946,7 @@ def _trash_file(fn):
     src = os.path.join(OUT_DIR, fn)
     if os.path.isfile(src): os.makedirs(_TRASH, exist_ok=True); os.replace(src, os.path.join(_TRASH, fn))
     _lib_add(file=fn, deleted=True)
-    stacks.STORE.forget(fn)
+    stacks.STORE.forget(fn); _MARKS.forget(fn)
 
 @app.post("/api/stacks/{sid}/drop")
 def stack_drop(sid: str, request: Request):
@@ -1868,6 +2022,28 @@ def film_stitch(r: StitchReq, request: Request = None):
 # ---- library: Join. Clips are stitched by film_stitch (one implementation); pictures go side by side on one white sheet ----
 _JOIN_VID = (".mp4", ".webm", ".mov"); _JOIN_IMG = (".png", ".jpg", ".jpeg", ".webp")
 _JOIN_MAX_PICS = 12
+def _side_by_side(files):
+    """Pictures next to each other on one white picture: common height, 16 px gaps. -> (its file name, "WxH")"""
+    ims = []
+    for n in files:
+        im = ImageOps.exif_transpose(Image.open(os.path.join(OUT_DIR, n)))
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA"); bg = Image.new("RGB", im.size, (255, 255, 255)); bg.paste(im, mask=im.split()[3]); im = bg
+        ims.append(im.convert("RGB"))
+    h = min(i.height for i in ims); gap = 16
+    ims = [i.resize((max(1, round(i.width * h / i.height)), h), Image.LANCZOS) for i in ims]
+    sheet = Image.new("RGB", (sum(i.width for i in ims) + gap * (len(ims) + 1), h + gap * 2), (255, 255, 255))
+    x = gap
+    for i in ims: sheet.paste(i, (x, gap)); x += i.width + gap
+    name = f"img_join_{int(time.time())}_{os.urandom(2).hex()}.png"; sheet.save(os.path.join(OUT_DIR, name))
+    return name, f"{sheet.width}x{sheet.height}"
+def _sheet_of(ids, jid):
+    """The pictures of a finished batch on one sheet, filed as the newest item. One missing: no sheet, and the log says so."""
+    files = [_job_file(i) for i in ids]
+    try:
+        if not all(files): raise ValueError("not every picture of the batch finished")
+        _lib_add(file=_side_by_side(files)[0], prompt="Sheet: " + ", ".join(files), model=None, seed=None, job=jid, source="sheet")
+    except Exception as e: _event(f"no combined sheet: {e}", "warn", jid)
 class LibJoinReq(BaseModel):
     files: list
 @app.post("/api/lib/join")
@@ -1887,21 +2063,9 @@ def lib_join(r: LibJoinReq, request: Request):
                 _lib_add(file=res["file"], prompt=label[:400], source="join")
             return res
         if len(imgs) > _JOIN_MAX_PICS: return {"ok": False, "error": f"join at most {_JOIN_MAX_PICS} pictures at a time"}
-        ims = []
-        for n in imgs:
-            im = ImageOps.exif_transpose(Image.open(os.path.join(OUT_DIR, n)))
-            if im.mode in ("RGBA", "LA", "P"):
-                im = im.convert("RGBA"); bg = Image.new("RGB", im.size, (255, 255, 255)); bg.paste(im, mask=im.split()[3]); im = bg
-            ims.append(im.convert("RGB"))
-        h = min(i.height for i in ims); gap = 16   # same layout as the Image page's turnaround sheet: common height, 16 px gaps, white
-        ims = [i.resize((max(1, round(i.width * h / i.height)), h), Image.LANCZOS) for i in ims]
-        sheet = Image.new("RGB", (sum(i.width for i in ims) + gap * (len(ims) + 1), h + gap * 2), (255, 255, 255))
-        x = gap
-        for i in ims: sheet.paste(i, (x, gap)); x += i.width + gap
-        name = f"img_join_{int(time.time())}_{os.urandom(2).hex()}.png"
-        sheet.save(os.path.join(OUT_DIR, name))
+        name, size = _side_by_side(imgs)
         _lib_add(file=name, prompt=label[:400], model=None, seed=None, source="join")
-        return {"ok": True, "file": name, "image": "/out/" + name, "count": len(imgs), "size": f"{sheet.width}x{sheet.height}"}
+        return {"ok": True, "file": name, "image": "/out/" + name, "count": len(imgs), "size": size}
     except Exception as e: return _err(e, prog=False)   # no GPU here: never touch a running render's progress
 
 # ---- library: Auto order for a film. The writer sees every item's prompt plus a frame / picture, and proposes an order ----
@@ -2029,7 +2193,7 @@ def _lib_render(refs: list, prompt: str, n: int, seed, job, fast=False, request=
 def _lib_stack_add(sid, files, request):
     """Results go into the stack the action came from. Returns a note for the response, or None."""
     if not sid or not files: return None
-    st = stacks._stack_or_404(sid, request)
+    st = stacks._stack_or_404(sid, request) or (stacks.STORE.get(sid) if (getattr(request, "scope", None) or {}).get("omt_into") == sid else None)
     if not st: return "that stack is not available, so the results were not added to it"
     if st["type"] == "cast":   # the cast holds 4: add what fits, skip the rest
         vis = stacks.visible_items(st, stacks.unlocked(request))   # same filter as /api/stacks: never count by hidden names
@@ -2594,7 +2758,8 @@ def jobs(request: Request, preview: int = 1):
     for j in js:   # a job whose output is hidden must not show its file, its prompt, its sent record or its live preview
         if _job_hidden(j, un, fh): filmrun.blank_job(j)
     for j in js:   # the saved request is for Again, server side only: the page learns just whether the job can be repeated
-        j["repeatable"] = bool(_AGAIN.get(j.get("kind")) and j.get("req")); j.pop("req", None)
+        j["repeatable"] = bool(_AGAIN.get(j.get("kind")) and j.get("req")); j.pop("req", None); j.pop("drew", None)
+        if j["status"] != "running": j.pop("began", None)   # a running one says since when it has the card
     for j in js:
         if j["status"] != "running": continue
         if _prog.get("job") == j["id"]:
@@ -2610,6 +2775,9 @@ def jobs(request: Request, preview: int = 1):
     return {"now": now, "boot": _BOOT, "gpu_busy": _gpu.locked(), "sys": _sys(), "autohib": _hib_state(),
             "running": running, "recent": recent}
 
+@app.get("/api/timings")
+def timings(): return {"ok": True, **_TIMES.table()}
+
 @app.get("/api/events")
 def events(request: Request, n: int = 300, since: float = 0):
     un = stacks.unlocked(request); fh = FILM.hidden_jobs(un)
@@ -2621,10 +2789,11 @@ def events(request: Request, n: int = 300, since: float = 0):
     return {"now": time.time(), "events": out}
 
 @app.post("/api/jobs/{jid}/again")
-def jobs_again(jid: str, request: Request, job: str|None = None):
+def jobs_again(jid: str, request: Request, job: str|None = None, background: bool = False):
     """Make the job again: same request (prompts stay on the server), new random seed, through the registered endpoint, so the
     new job gets its own id, tracking, library entry and stack rules like any call. Plain def: runs in the thread pool.
-    ?job=<id>: the page's id for the new job (the mini show follows it from its first step); taken or not a plain id -> 409."""
+    ?job=<id>: the page's id for the new job (the mini show follows it from its first step); taken or not a plain id -> 409.
+    ?background=1: answer at once, like a render sent with background (_detached)."""
     with _JOBS_LOCK: j = dict(_JOBS.get(jid) or {})
     if not j or _job_hidden(j, stacks.unlocked(request), FILM.hidden_jobs(stacks.unlocked(request))):
         return JSONResponse({"ok": False, "error": "no such job"}, status_code=404)
@@ -2636,6 +2805,8 @@ def jobs_again(jid: str, request: Request, job: str|None = None):
         with _JOBS_LOCK: cj = again.client_job(job, set(_JOBS))
         if not cj: return JSONResponse({"ok": False, "error": "that job id can't be used"}, status_code=409)
         body["job"] = cj
+    body["background"] = background; body.pop("sheet", None)   # a new take of one picture, not a new sheet
+    if background: handler = _detached(handler)
     try: r = model(**body)
     except Exception: return JSONResponse({"ok": False, "error": "this job's saved request no longer fits: make it again by hand"}, status_code=409)
     again.LAST.id = None
@@ -2650,7 +2821,7 @@ def jobs_again(jid: str, request: Request, job: str|None = None):
         return JSONResponse(body, status_code=res.status_code)
     return {**res, "job": new} if isinstance(res, dict) else res
 
-_jobs_load()
+_jobs_load(); _CHECKS.poke()   # clips made before the quick check existed, or while it was off
 
 from .box import router as _box_router
 app.include_router(_box_router)
@@ -3489,6 +3660,13 @@ threading.Thread(target=_film_worker, daemon=True, name="film-runs").start()
 @app.get("/")
 def index(): return FileResponse(os.path.join(FRONT_DIR,"index.html"))
 app.mount("/static", StaticFiles(directory=FRONT_DIR), name="static")
+# The way back: put the pages a new front end replaces in frontend_old/ and they stay open at /old, on the same server and library.
+_OLD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend_old")
+if os.path.isfile(os.path.join(_OLD_DIR, "index.html")):
+    @app.get("/old")
+    def old_index():
+        with open(os.path.join(_OLD_DIR, "index.html"), encoding="utf-8") as f: return HTMLResponse(f.read().replace('"/static/', '"/old/static/'), headers={"Cache-Control": "no-cache"})
+    app.mount("/old/static", StaticFiles(directory=_OLD_DIR), name="old_static")
 _OUT_REAL = os.path.realpath(OUT_DIR)
 _OUT_PRIVATE = {os.path.realpath(os.path.join(_OUT_REAL, n)) for n in ("library.jsonl", "jobs.json")}   # index files: they carry the prompts and names of hidden files
 @app.api_route("/out/{fn:path}", methods=["GET", "HEAD"])
@@ -3500,7 +3678,7 @@ def out_file(fn: str, request: Request):
     path = os.path.realpath(os.path.join(_OUT_REAL, *parts))
     if os.path.commonpath([path, _OUT_REAL]) != _OUT_REAL or path in _OUT_PRIVATE or not os.path.isfile(path): return JSONResponse({"error": "not found"}, status_code=404)
     name = parts[-1]
-    if parts[0] == "thumbs" and name.endswith(".jpg"): name = name[:-4]   # a thumbnail follows its source file
+    if parts[0] == "thumbs" and name.endswith(".jpg"): name = name[:-4].removesuffix(".big")   # a small copy follows its source file
     if stacks.is_hidden(name, stacks.unlocked(request)): return JSONResponse({"error": "not found"}, status_code=404)
     return FileResponse(path)
 

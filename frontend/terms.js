@@ -20,14 +20,14 @@
   ta.dispatchEvent(new Event("input",{bubbles:true}));};
  function attach(ta){if(ta.dataset.termsOn)return;ta.dataset.termsOn=1;
   const id=ta.id,sel=JSON.parse(localStorage.getItem(KEY+id)||'{"f":{},"x":[]}');
-  const box=document.createElement("details");box.className="tp";box.innerHTML=`<summary>🏷 mzqv v4 terms <span class="tp-n"></span></summary><div class="tp-b">loading…</div>`;
+  const box=document.createElement("details");box.className="tp";box.innerHTML=`<summary>mzqv v4 terms <span class="tp-n"></span></summary><div class="tp-b">loading…</div>`;
   ta.insertAdjacentElement("afterend",box);
   const save=()=>localStorage.setItem(KEY+id,JSON.stringify(sel));
-  const draw=()=>{const n=Object.keys(sel.f).length+(sel.x||[]).length;box.querySelector(".tp-n").textContent=n?`· ${n} picked`:"";
+  const draw=()=>{const n=Object.keys(sel.f).length+(sel.x||[]).length;box.querySelector(".tp-n").textContent=n?`${n} picked`:"";
    box.querySelector(".tp-b").innerHTML=`<div class="tp-hint">Tap one term per row; tap again to clear. Writes <b>mzqv, …</b> in trained order at the start of the prompt and keeps the rest of your text.</div>`+
     T.fields.map(f=>`<div class="tp-row"><span class="tp-k">${esc(f.name)}</span>${f.terms.map(t=>`<button type="button" class="tp-c${sel.f[f.name]===t?" on":""}" data-f="${esc(f.name)}" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div>`).join("")+
     `<div class="tp-row"><span class="tp-k">extras</span>${(T.extras||[]).map(t=>`<button type="button" class="tp-c${(sel.x||[]).includes(t)?" on":""}" data-x="${esc(t)}">${esc(t)}</button>`).join("")}</div>`+
-    `<div class="tp-row"><button type="button" class="ghost tp-a" data-a="rand">🎲 Random</button><button type="button" class="ghost tp-a" data-a="clear">Clear</button></div>`;};
+    `<div class="tp-row"><button type="button" class="ghost tp-a" data-a="rand">Random</button><button type="button" class="ghost tp-a" data-a="clear">Clear</button></div>`;};
   box.addEventListener("toggle",()=>{if(box.open)load().then(draw);});
   box.addEventListener("click",e=>{const b=e.target.closest("button");if(!b||!T)return;
    if(b.dataset.f){const f=b.dataset.f;if(sel.f[f]===b.dataset.t)delete sel.f[f];else{sel.f[f]=b.dataset.t;pairs(sel,f);}}
@@ -37,7 +37,7 @@
     (T.pairs||[]).forEach(p=>{if(sel.f[p.when[0]]===p.when[1])sel.f[p.must[0]]=p.must[1];});
     if(sel.f.cut==="uncut"&&sel.f.foreskin==="no foreskin")sel.f.foreskin="covering";sel.x=[];}
    save();apply(ta,sel);draw();});
-  load().then(()=>{if(ta.value.startsWith(phrase(sel)))ta.dataset.termsPhrase=phrase(sel);const n=Object.keys(sel.f).length+(sel.x||[]).length;box.querySelector(".tp-n").textContent=n?`· ${n} picked`:"";});}
+  load().then(()=>{if(ta.value.startsWith(phrase(sel)))ta.dataset.termsPhrase=phrase(sel);const n=Object.keys(sel.f).length+(sel.x||[]).length;box.querySelector(".tp-n").textContent=n?`${n} picked`:"";});}
  const scan=()=>Object.keys(BOXES).forEach(id=>{const ta=document.getElementById(id);if(ta)attach(ta);});
  new MutationObserver(scan).observe(document.querySelector("main")||document.body,{childList:true,subtree:true});scan();
 })();

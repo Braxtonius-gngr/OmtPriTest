@@ -1,4 +1,4 @@
-// ---- OMT AI rewrite on every prose box: a ✨ corner button (tap: rewrite; ▾, Shift+click or long-press: 3 options;
+// ---- OMT AI rewrite on every prose box: "Improve" under it (tap: rewrite; "3 versions", Shift+click or long-press: 3 options;
 // Alt+R / Alt+Shift+R on the focused box), an Undo chip for 20 s, cancel while loading. Spec section B.
 // attachRewrite(el, goal, {model, context, keepPrefix, refs}) — each option is a function read at call time.
 // Hidden prompts (omt-show Task 8): the server keeps the rewrite and answers {ref, refs, line}; the box keeps the user's own
@@ -7,6 +7,7 @@
  const esc=t=>String(t??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
  const $=s=>document.querySelector(s),val=s=>{const e=$(s);return e?e.value.trim():"";};
  const md=s=>{const e=$(s);return e&&typeof selModel==="function"?selModel(e):null;};
+ const FACE=`${UI.ic("star")}<span>Improve</span>`,face=st=>{st.b.innerHTML=FACE;st.b.removeAttribute("aria-label");};
  const ASLEEP="Writer is asleep: try again in a moment";
  const termsPrefix=el=>{const p=el.dataset.termsPhrase||"";return p&&el.value.startsWith(p)?p:"";};
  const lines=(...a)=>a.filter(([,v])=>v&&String(v).trim()).map(([k,v])=>`${k}: ${String(v).trim()}`).join("\n");
@@ -49,11 +50,11 @@
   if(!el||ST.has(el)||el.readOnly&&!el.dataset.rwOn)return;
   const wrap=document.createElement("span");wrap.className="rw-wrap"+(el.tagName==="INPUT"?" rw-in":"");
   el.parentNode.insertBefore(wrap,el);wrap.appendChild(el);el.dataset.rwOn=1;
-  wrap.insertAdjacentHTML("beforeend",`<span class="rw-btns"><button type="button" class="rw-b" aria-label="AI rewrite">✨</button><button type="button" class="rw-m" aria-label="Show 3 rewrite options" aria-haspopup="listbox">▾</button></span><div class="rw-msg" aria-live="polite"></div>`);
+  wrap.insertAdjacentHTML("beforeend",`<span class="rw-btns"><button type="button" class="rw-b">${FACE}</button><button type="button" class="rw-m" aria-haspopup="listbox">3 versions</button></span><div class="rw-msg" aria-live="polite"></div>`);
   const st={el,goal,opts,wrap,b:wrap.querySelector(".rw-b"),m:wrap.querySelector(".rw-m"),msg:wrap.querySelector(".rw-msg"),ctrl:null,lastEdit:0};
   ST.set(el,st);
   const sync=()=>{const empty=!el.value.trim();wrap.classList.toggle("rw-has",!empty);
-   if(!st.ctrl)st.b.title=empty?"Suggest (AI)":"AI rewrite (Alt+R) · Shift+click or ▾ for 3 options";};
+   if(!st.ctrl)st.b.title=empty?"Suggest (AI)":"Rewrite with AI (Alt+R). Shift+click for 3 versions";};
   el.addEventListener("input",()=>{st.lastEdit=Date.now();sync();});sync();
   let lp=null,lpFired=false;
   st.b.addEventListener("pointerdown",()=>{lpFired=false;clearTimeout(lp);lp=setTimeout(()=>{lpFired=true;run(st,3);},500);});
@@ -73,7 +74,7 @@
   if(!prev.trim()&&!ctx.trim())ctx=`Box: ${boxLabel(el).trim()||st.goal}`;
   const m=st.opts.model?st.opts.model(el):null,refs=st.opts.refs?st.opts.refs(el):null;
   st.ctrl=new AbortController();el.readOnly=true;st.wrap.classList.add("rw-busy");st.b.classList.add("spin");
-  st.b.textContent="";st.b.title="Cancel rewrite";st.b.setAttribute("aria-label","Cancel rewrite");st.msg.textContent="";
+  st.b.innerHTML="<span>Stop</span>";st.b.title="Stop rewriting";st.b.setAttribute("aria-label","Stop rewriting");st.msg.textContent="";
   const t0=Date.now();
   try{
    const res=await fetch("/api/rewrite",{method:"POST",headers:{"Content-Type":"application/json"},signal:st.ctrl.signal,
@@ -96,21 +97,21 @@
   }catch(e){done(st);if(e.name==="AbortError"){say(st,"Rewrite cancelled");return;}
    say(st,e instanceof TypeError?ASLEEP:(e.message||ASLEEP),true);}
  }
- function done(st){st.ctrl=null;st.el.readOnly=false;st.wrap.classList.remove("rw-busy");st.b.classList.remove("spin");st.b.setAttribute("aria-label","AI rewrite");st.b.textContent="✨";
-  const empty=!st.el.value.trim();st.b.title=empty?"Suggest (AI)":"AI rewrite (Alt+R) · Shift+click or ▾ for 3 options";}
+ function done(st){st.ctrl=null;st.el.readOnly=false;st.wrap.classList.remove("rw-busy");st.b.classList.remove("spin");face(st);
+  const empty=!st.el.value.trim();st.b.title=empty?"Suggest (AI)":"Rewrite with AI (Alt+R). Shift+click for 3 versions";}
 
  function setVal(el,v){el.value=v;el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));}
  function applyRef(st,ref,held){OMTPriv.setRef(st.el,ref);
-  st.b.textContent="✓";setTimeout(()=>{if(!st.ctrl)st.b.textContent="✨";},600);
+  
   showUndo(st,null,null,()=>{if(held&&st.el.value===st.el.dataset.promptRefFor)OMTPriv.setRef(st.el,held);else OMTPriv.clearRef(st.el);});}
  function apply(st,text,prev,caret){const el=st.el;el.classList.add("rw-fade");
   setTimeout(()=>{setVal(el,text);el.classList.remove("rw-fade");},matchMedia("(prefers-reduced-motion: reduce)").matches?0:150);
-  st.b.textContent="✓";setTimeout(()=>{if(!st.ctrl)st.b.textContent="✨";},600);showUndo(st,prev,caret);}
+  showUndo(st,prev,caret);}
 
  // ---- Undo chip (20 s, countdown ring) ----
  function clearUndo(st){if(st.undo){st.undo.remove();st.undo=null;clearTimeout(st.undoT);}}
  function showUndo(st,prev,caret,undo){clearUndo(st);const c=document.createElement("button");c.type="button";c.className="rw-undo";
-  c.innerHTML=`<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/></svg>↶ Undo`;
+  c.innerHTML=`<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/></svg>Undo`;
   c.onclick=()=>{if(undo){undo();st.el.focus();clearUndo(st);return;}   // a held rewrite: back to the previous reference (or none)
    setVal(st.el,prev);st.el.focus();try{st.el.setSelectionRange(caret[0],caret[1]);}catch(_){}clearUndo(st);};
   st.msg.before(c);st.undo=c;st.undoT=setTimeout(()=>clearUndo(st),20000);}
@@ -119,7 +120,7 @@
  function closePop(st){if(st.pop){st.pop.remove();st.pop=null;st.m.classList.remove("on");document.removeEventListener("pointerdown",st.popOut,true);}}
  function openPop(st,texts,prev,caret,kp,ids,held){closePop(st);const p=document.createElement("div");p.className="rw-pop";p.setAttribute("role","listbox");p.setAttribute("aria-label","Rewrite options");
   p.innerHTML=texts.map((t,k)=>`<div class="rw-opt" role="option" tabindex="-1" data-k="${k}"><div class="rw-ot">${(v=>esc(v.length>240?v.slice(0,237)+"…":v))(kp&&t.startsWith(kp)?"… "+t.slice(kp.length).replace(/^[\s,]+/,""):t)}</div><button type="button" class="rw-use" tabindex="-1">Use</button></div>`).join("")
-   +`<button type="button" class="rw-pc" aria-label="Close options">✕</button>`;
+   +`<button type="button" class="rw-pc" >Keep mine</button>`;
   st.msg.before(p);st.pop=p;st.m.classList.add("on");
   const opts=[...p.querySelectorAll(".rw-opt")];let i=0;const focus=k=>{i=(k+opts.length)%opts.length;opts.forEach((o,j)=>o.setAttribute("aria-selected",j===i));opts[i].focus();};
   const use=k=>{closePop(st);if(ids)applyRef(st,ids[k],held);else apply(st,texts[k],prev,caret);st.el.focus();};

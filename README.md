@@ -17,10 +17,49 @@ This repository is the code as it runs on the live box. `CLAUDE.md` holds the wo
 | `backend/pan2/` | FastPAN2 image-to-video through ComfyUI, with its caption rewriter prompt. |
 | `backend/writerprompts*.py`, `writers_api.py`, `rewrite_util.py` | The film writer's prompts, presets and API. |
 | `backend/stacks.py`, `privacy.py`, `promptrefs.py`, `jobsent.py` | PIN-locked stacks, hidden prompts, prompt references, and the "what was sent" record. |
+| `backend/turns.py` | Whose turn it is on the graphics card: first come, first served, and a waiting job can leave the line. |
+| `backend/libmeta.py`, `marks.py`, `clipcheck.py` | Sizes and small pictures for the Library, the Good and Bad marks, and the quick check that flags broken clips (no AI). |
+| `backend/timing.py` | How long each model really takes here, for the times the pages show. |
 | `backend/tests/` | Unit tests (pytest). |
 | `frontend/` | Vanilla JS single-page app, served from `/static`. No build step. |
 | `omt.sh` | One entry point: `setup`, `start`, `stop`, `restart`, `status`, `logs`, `smoke`, `check`. |
 | `omt.env` | Read by `omt.sh start`: the writer model and the settings below. |
+
+## The pages
+
+| Page | What you do there |
+|---|---|
+| **Make** | Pictures, edits, extended pictures, angles and clips on one screen. The newest result fills it; the gold button makes the next one. |
+| **Library** | Everything made so far: search, filters, stacks, Good and Bad marks, a review of clips that look broken, and every tool that works on a picture. |
+| **Film** | Idea, cast, beats: one beat at a time on a big screen, all of them in a strip below it. |
+| **Activity** | What is being made, what waits, the box, what finished and why something failed. |
+| **More** | One search over every switch and tool, then Prompt Lab, Captions, the writers' prompts, models and settings. |
+
+- A render goes on when the phone locks or the page closes. The page finds it again.
+- What OMT adds to a prompt is always shown before it is sent, under "What gets sent".
+- Old addresses such as `#/image` and `#/video` still open the right place.
+
+## New pages on the box, and the way back
+
+The pages are plain files, so today's can stay beside the new ones. In the project folder on the box:
+
+```bash
+mkdir -p frontend_old && cp -r frontend/. frontend_old/
+```
+
+Then copy the new `backend/` and `frontend/` over and restart:
+
+```bash
+bash omt.sh restart
+```
+
+The new pages are at `/`, the ones from before at `/old`, on the same server with the same Library. To go back for good, swap the two folders and restart:
+
+```bash
+mv frontend frontend_new && mv frontend_old frontend && bash omt.sh restart
+```
+
+Nothing in `out/` or in the existing files of `data/` is changed. New in `data/` are `marks.json`, `sizes.json` and `timings.json`; without them OMT starts them again.
 
 ## Running it
 
@@ -67,7 +106,7 @@ Start the second ComfyUI with `--cuda-device 0 --port 8189` and its own `--outpu
 .venv/bin/python -m pytest -q backend/tests --ignore=backend/tests/test_strip_old.py
 ```
 
-`test_strip_old.py` needs a script that lives outside this repository on the box. As of 2026-12-21: 624 pass, 9 skipped, 2 fail (`test_writerprompts.py`, the two safety-line tests).
+`test_strip_old.py` needs a script that lives outside this repository on the box. As of 2026-12-27, away from the box: 854 pass, 11 skipped, 3 fail (`test_detectors.py`, only because `onnxruntime` is not installed there). The page tests need `node`.
 
 ## Licences of the models
 

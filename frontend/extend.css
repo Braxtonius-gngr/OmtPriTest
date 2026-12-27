@@ -1,13 +1,7 @@
-#ex_card .ex-shapes{display:flex;flex-wrap:wrap;gap:8px}
-#ex_card .ex-shapes button{margin-top:0;min-height:44px}
-#ex_card .ex-shapes button[aria-pressed="true"]{background:var(--acc);color:#06281c}
-#ex_card .ex-pick{display:flex;flex-wrap:wrap;gap:8px;align-items:center;max-height:296px;overflow-y:auto;padding:3px}
-#ex_card .ex-pv{position:relative;margin-top:12px;max-width:100%;border-radius:8px;overflow:hidden;border:1px solid var(--line);
- background:repeating-linear-gradient(45deg,#2a2e36 0 10px,#22262d 10px 20px)}
-#ex_card .ex-pv img{position:absolute;display:block;outline:2px solid var(--acc)}
-#ex_card .ex-info{margin-top:8px}
-#ex_card .ex-bad{color:#ff9d8f}
-#ex_card .ex-sides{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
-#ex_res{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
-#ex_res .item{aspect-ratio:auto}
-#ex_res .item img{height:auto;object-fit:contain}
+/* Extend a picture: its new shape over Make's viewfinder, striped where the AI fills in */
+.canvas{position:absolute;inset:0;display:grid;place-items:center;touch-action:pan-y}
+.canvas .frame{position:relative;width:min(100cqw - 32px,(100cqh - 20px)*var(--ar));aspect-ratio:var(--ar);overflow:hidden}
+.canvas .frame::after{content:"";position:absolute;inset:0;border:2px solid var(--gold)}
+.canvas .frame img{position:absolute;object-fit:fill}
+.hatch{position:absolute;inset:0;background:repeating-linear-gradient(135deg,#1b1a18 0 9px,#2a2825 9px 10px)}
+.ex-info.bad{color:var(--bad)}

@@ -65,7 +65,7 @@ _wp.register(
            "They talk until the lights of the town come on, and at dawn he leaves a note on the stranger's door.",
     sample_hint="A short story; uses your newest picture for the look")
 _wp.register(
-    "lab.seed", "Seed prompts", "Prompt Lab: the first generation",
+    "lab.seed", "Seed prompts", "Prompt Lab: the first round",
     "You are an expert text-to-image prompt engineer running the first generation of an "
     "evolutionary prompt search. Given the user's idea, write "
     "{n} DIVERSE, concrete, complete image prompts that each realize the idea a different way "
@@ -75,7 +75,7 @@ _wp.register(
     notes="{n} is how many prompts. The target model's prompting advice is added after.", area="Prompt Lab",
     sample="a man reading on a sunny balcony", sample_hint="The idea")
 _wp.register(
-    "lab.evolve", "Evolve prompts", "Prompt Lab: next generation from your likes and dislikes",
+    "lab.evolve", "Evolve prompts", "Prompt Lab: the next round, from your votes",
     "You are running selection in an evolutionary text-to-image prompt search. "
     "The user LIKED some prompts (their images worked well) and DISLIKED others. "
     "Produce {n} NEW prompts for the next generation: keep and recombine what made the liked "
@@ -134,6 +134,7 @@ class WriterSettingsReq(BaseModel):
     check_face: bool | None = None
     check_pose: bool | None = None
     check_must_show: bool | None = None
+    quick_check: bool | None = None
     auto_retry_checks: bool | None = None
     split_two_person: bool | None = None
     face_min: float | None = None
