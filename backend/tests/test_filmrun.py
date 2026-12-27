@@ -1477,6 +1477,18 @@ def test_a_film_of_split_beats_does_not_promise_two_minutes():
     assert 26 * 60 < fr.eta_s(run, steps, {"vid": 170, "part": 170}) < 30 * 60
 
 
+def test_eta_expects_as_many_second_tries_as_there_were(monkeypatch):
+    """A still or clip that misses a check is made once more (auto_retry_checks). When every one of them misses, a film takes nearly twice its steps."""
+    on = [True]; monkeypatch.setattr(fr, "_setting", lambda name: {"auto_retry_checks": on[0]}[name])
+    beats = [{"anchors": [{"retries": 1, "checks": [MISS]}, {"checks": [PASS]}, {"retries": 1, "checks": [MISS]}], "parts": [{"retries": 1, "checks": [MISS]}, {}]}, {"checks": {}}]
+    run = dict(status="running", current=None, step_s=[12, 12, 100], step_k=["anchor", "img", "part"], beats=beats); secs = {"vid": 100, "join": 1, "stitch": 5}
+    steps = [("part", 0, 0), ("part", 0, 1), ("join", 0), ("img", 1), ("vid", 1), ("stitch", None)]
+    # 3 of 4 were made again. Left: a second try, a part that may need one, joining, a beat that may need one (once: its still or its clip), the movie
+    assert fr.eta_s(run, steps, secs) == 100 + 175 + 1 + 21 + 100 + 5
+    on[0] = False; assert fr.eta_s(run, steps, secs) == 100 + 100 + 1 + 12 + 100 + 5
+    on[0] = True; run["beats"] = [{}, {}]; assert fr.eta_s(run, steps, secs) == 100 + 100 + 1 + 12 + 100 + 5      # nothing was checked yet
+
+
 def test_lock_summary_from_the_runs_lock(store):
     assert fr.lock_summary(store.create(beats(1), {}, [])) is None
     lk = _copy8.deepcopy(LOCK7)

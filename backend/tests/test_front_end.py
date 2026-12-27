@@ -977,13 +977,14 @@ def test_a_film_says_the_time_the_server_worked_out():
     assert _act("[leftSaid(1620),leftSaid(0),leftSaid(null)]".replace("[", "(globalThis.UI={about:s=>'about '+s},[").replace("]", "])")) == ["about 1620 left", "", ""]
 
 
-def test_the_card_is_free_after_the_film_not_after_its_step():
-    """What Make says about when it can start: the film's own time covers the step it is at."""
+def test_a_picture_goes_in_between_two_steps_of_a_film():
+    """A film never holds the card, the step it is at does, and what waits goes before its next step (FILM_STEP_GAP): Make counts down to the end of that step."""
     film, step, mine = {"id": "film-ab", "kind": "film", "left_s": 600}, {"id": "film-ab.3", "kind": "video", "left": 90}, {"id": "p1", "kind": "image", "left": 6}
-    q = {"id": "p2", "kind": "image", "phase": "queued: waiting for the GPU"}
-    wait = lambda l: _run("const l=" + json.dumps(l) + ",jobsOn=()=>l,waits=j=>/^queued/.test(j.phase||''),SENT=[{jobs:['p2'],sec:6}],left=(t,j)=>j.left_s??j.left??null,S={},nowS=()=>0;" + _fn(read("make.js"), "wait") + "console.log(JSON.stringify(wait()))")
-    assert wait([film, step]) == 600 and wait([film, step, q]) == 606 and wait([mine]) == 6 and wait([]) == 0 and wait([{**film, "left_s": None}, step]) is None
-    assert wait([{**film, "phase": "queued: waiting for the GPU"}, mine]) == 606      # another render has the card for a moment
+    q, js = {"id": "p2", "kind": "image", "phase": "queued: waiting for the GPU"}, read("make.js"); on = next(l for l in js.splitlines() if "const jobsOn=" in l)
+    wait = lambda *l: _run("const S={d:{running:" + json.dumps(l) + "}},waits=j=>/^queued/.test(j.phase||''),SENT=[{jobs:['p2'],sec:6}],left=(t,j)=>j.left??null,nowS=()=>0;" + on + _fn(js, "wait") + "console.log(JSON.stringify([jobsOn().length,wait()]))")
+    assert wait(film, step) == [1, 90] and wait(film, step, q) == [2, 96] and wait(mine) == [1, 6]
+    assert wait(film) == wait() == [0, 0]      # between two steps, or while it joins its clips, the card is free
+    assert wait(film, {**step, "left": None}) == [1, None]
 
 
 def test_the_page_says_since_when_nobody_touched_it():

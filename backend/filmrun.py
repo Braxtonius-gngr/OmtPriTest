@@ -997,10 +997,26 @@ def counts(run):
     return c
 
 
+def _again(run, steps):
+    """The renders that the checks will likely ask for on top of `steps`: ([kinds], how likely). What misses a check is made once
+    more while auto_retry_checks is on; this run's own stills and clips tell how often that is."""
+    bs = run.get("beats") or []; its = [x for b in bs for x in ((b.get("anchors") or []) + (b.get("parts") or []) or [b])]
+    had = [bool(x.get("retries")) for x in its if x.get("checks") or x.get("retries")]
+    if not any(had) or not _setting("auto_retry_checks"): return [], 0
+    open_ = {}   # what can still be tried again, once each: a still or part of a split beat, else the whole beat
+    for s in steps:
+        if s[0] in ("anchor", "part"): x = _item(bs[s[1]].get(s[0] + "s"), s[2]); key = s
+        elif s[0] in ("img", "vid"): x = bs[s[1]]; key = s[1]
+        else: continue
+        if not x.get("retries"): open_.setdefault(key, s[0])
+    return list(open_.values()), sum(had) / len(had)
+
+
 def eta_s(run, steps=None, secs=None):
     """Seconds left: every step left at what its own kind takes (a still takes seconds, a clip minutes), less what the step
-    being made has already run. What a kind takes: the median of this run's own, else `secs` ({kind: seconds}, known from
-    before), else the median of all its steps. None until 2 steps have finished, and once the run is no longer going."""
+    being made has already run, plus the second tries that are to be expected. What a kind takes: the median of this run's
+    own, else `secs` ({kind: seconds}, known from before), else the median of all its steps. None until 2 steps have
+    finished, and once the run is no longer going."""
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0
     xs = [float(x) for x in run.get("step_s") or [] if num(x)]
     if run.get("status") not in ACTIVE or len(xs) < 2: return None
@@ -1010,7 +1026,8 @@ def eta_s(run, steps=None, secs=None):
         if num(x): own.setdefault(k, []).append(float(x))
     takes = lambda k: statistics.median(own[k]) if k in own else float((secs or {}).get(k) or statistics.median(xs))
     c = run.get("current") or {}; been = min(max(0.0, time.time() - c["t"]), takes(c.get("kind"))) if steps and num(c.get("t")) else 0
-    return int(round(sum(takes(s[0]) for s in steps) - been))
+    more, often = _again(run, steps)
+    return int(round(sum(takes(s[0]) for s in steps) - been + often * sum(takes(k) for k in more)))
 
 
 def lock_summary(run):
