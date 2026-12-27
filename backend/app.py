@@ -73,6 +73,26 @@ def _refs_refused(request, *fields):
     """None when every /out/ reference is a file the caller may see; else the error response."""
     try: _visible_files(_out_refs(*fields), request); return None
     except _FileErr as e: return JSONResponse({"ok": False, "error": str(e)}, status_code=404)
+def _earlier(refs):
+    """The jobs among reference pictures: "job:<id>" is the picture that job is still to make (it is ahead in the line)."""
+    return [s[4:] for s in refs or [] if isinstance(s, str) and s.startswith("job:")]
+def _jobs_refused(request, ids):
+    """None when the caller may see every one of these jobs; a hidden one is answered like one that does not exist."""
+    un = stacks.unlocked(request) if request is not None else set()
+    for i in ids:
+        with _JOBS_LOCK: j = dict(_JOBS.get(str(i)) or {})
+        if not j or _job_hidden(j, un, FILM.hidden_jobs(un)): return JSONResponse({"ok": False, "error": f"no such job: {i}"}, status_code=404)
+    return None
+def _job_file(i): return (_JOBS.get(str(i)) or {}).get("file")
+def _from_jobs(refs):
+    """The same pictures with every "job:<id>" replaced by the file that job made."""
+    out = []
+    for s in refs:
+        for i in _earlier([s]):
+            f = _job_file(i); s = f and "/out/" + f
+            if not f: raise ValueError(f"the picture it was to follow did not finish ({i})")
+        out.append(s)
+    return out
 def _stack_refused(sid, request):
     if sid and not stacks._stack_or_404(sid, request): return JSONResponse({"ok": False, "error": "no such stack"}, status_code=404)
     return None
@@ -599,6 +619,7 @@ def _tracked(kind):
                 try: _lib_add(file=body["file"], prompt=getattr(r, "prompt", "") or "", model=getattr(r, "model_id", None) or getattr(r, "repo_id", None),
                               seed=body.get("seed", getattr(r, "seed", None)), job=jid, source=kind)
                 except Exception as e: print("[library] add failed:", e)
+                if getattr(r, "sheet", None): _sheet_of([*r.sheet, jid], jid)
             # the job id actually used (the page's own, or a server id when that one was taken): the page follows it
             if isinstance(res, dict): return {**res, "job": res.get("job") or jid}
             if isinstance(res, JSONResponse) and isinstance(body, dict) and "job" not in body:
@@ -1217,6 +1238,7 @@ class ImgReq(BaseModel):
     pose_image:str|None=None; cn_repo:str|None=None; cn_scale:float=0.8
     adapter_scales:dict|None=None
     ref_seeds:list=[]   # seeds of the reference pictures, when the page knows them
+    sheet:list=[]   # job ids: once this picture is done, theirs and this one go side by side on one more picture (4 angles)
     job:str|None=None
     background: bool = False   # answer once the job is in line; the page follows it in /api/jobs (_detached)
     stack:str|None=None   # the output also goes into this stack, as soon as it is saved
@@ -1311,13 +1333,14 @@ def prompt_final(r: FinalReq, request: Request = None):
 @_detached
 @_tracked("image")
 def image(r:ImgReq, request: Request = None):
-    bad = _refs_refused(request, r.reference_images, r.pose_image, r.init_image) or _stack_refused(r.stack, request)
+    bad = _refs_refused(request, r.reference_images, r.pose_image, r.init_image) or _stack_refused(r.stack, request) or _jobs_refused(request, _earlier(r.reference_images) + r.sheet)
     if bad: return bad
     _mt = _wp.minor_terms(r.prompt)
     if _mt: return JSONResponse({"ok": False, "error": f"Refused: \"{_mt}\" reads as underage. Your prompt was not changed."}, status_code=400)
     _gpu.acquire()
     try:
         _begin(r.job,r.steps)
+        r.reference_images=_from_jobs(r.reference_images)
         _sp=_spec(r.model_id,r.repo_id); _fired=[]
         if (r.reference_images or r.init_image) and _wp.setting("edit_new_seed"):
             _rf={os.path.basename(str(x).split("?")[0]) for x in [*r.reference_images, r.init_image] if isinstance(x,str) and x.strip().startswith("/out/")}
@@ -1964,6 +1987,28 @@ def film_stitch(r: StitchReq, request: Request = None):
 # ---- library: Join. Clips are stitched by film_stitch (one implementation); pictures go side by side on one white sheet ----
 _JOIN_VID = (".mp4", ".webm", ".mov"); _JOIN_IMG = (".png", ".jpg", ".jpeg", ".webp")
 _JOIN_MAX_PICS = 12
+def _side_by_side(files):
+    """Pictures next to each other on one white picture: common height, 16 px gaps. -> (its file name, "WxH")"""
+    ims = []
+    for n in files:
+        im = ImageOps.exif_transpose(Image.open(os.path.join(OUT_DIR, n)))
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA"); bg = Image.new("RGB", im.size, (255, 255, 255)); bg.paste(im, mask=im.split()[3]); im = bg
+        ims.append(im.convert("RGB"))
+    h = min(i.height for i in ims); gap = 16
+    ims = [i.resize((max(1, round(i.width * h / i.height)), h), Image.LANCZOS) for i in ims]
+    sheet = Image.new("RGB", (sum(i.width for i in ims) + gap * (len(ims) + 1), h + gap * 2), (255, 255, 255))
+    x = gap
+    for i in ims: sheet.paste(i, (x, gap)); x += i.width + gap
+    name = f"img_join_{int(time.time())}_{os.urandom(2).hex()}.png"; sheet.save(os.path.join(OUT_DIR, name))
+    return name, f"{sheet.width}x{sheet.height}"
+def _sheet_of(ids, jid):
+    """The pictures of a finished batch on one sheet, filed as the newest item. One missing: no sheet, and the log says so."""
+    files = [_job_file(i) for i in ids]
+    try:
+        if not all(files): raise ValueError("not every picture of the batch finished")
+        _lib_add(file=_side_by_side(files)[0], prompt="Sheet: " + ", ".join(files), model=None, seed=None, job=jid, source="sheet")
+    except Exception as e: _event(f"no combined sheet: {e}", "warn", jid)
 class LibJoinReq(BaseModel):
     files: list
 @app.post("/api/lib/join")
@@ -1983,21 +2028,9 @@ def lib_join(r: LibJoinReq, request: Request):
                 _lib_add(file=res["file"], prompt=label[:400], source="join")
             return res
         if len(imgs) > _JOIN_MAX_PICS: return {"ok": False, "error": f"join at most {_JOIN_MAX_PICS} pictures at a time"}
-        ims = []
-        for n in imgs:
-            im = ImageOps.exif_transpose(Image.open(os.path.join(OUT_DIR, n)))
-            if im.mode in ("RGBA", "LA", "P"):
-                im = im.convert("RGBA"); bg = Image.new("RGB", im.size, (255, 255, 255)); bg.paste(im, mask=im.split()[3]); im = bg
-            ims.append(im.convert("RGB"))
-        h = min(i.height for i in ims); gap = 16   # same layout as the Image page's turnaround sheet: common height, 16 px gaps, white
-        ims = [i.resize((max(1, round(i.width * h / i.height)), h), Image.LANCZOS) for i in ims]
-        sheet = Image.new("RGB", (sum(i.width for i in ims) + gap * (len(ims) + 1), h + gap * 2), (255, 255, 255))
-        x = gap
-        for i in ims: sheet.paste(i, (x, gap)); x += i.width + gap
-        name = f"img_join_{int(time.time())}_{os.urandom(2).hex()}.png"
-        sheet.save(os.path.join(OUT_DIR, name))
+        name, size = _side_by_side(imgs)
         _lib_add(file=name, prompt=label[:400], model=None, seed=None, source="join")
-        return {"ok": True, "file": name, "image": "/out/" + name, "count": len(imgs), "size": f"{sheet.width}x{sheet.height}"}
+        return {"ok": True, "file": name, "image": "/out/" + name, "count": len(imgs), "size": size}
     except Exception as e: return _err(e, prog=False)   # no GPU here: never touch a running render's progress
 
 # ---- library: Auto order for a film. The writer sees every item's prompt plus a frame / picture, and proposes an order ----
@@ -2736,7 +2769,7 @@ def jobs_again(jid: str, request: Request, job: str|None = None, background: boo
         with _JOBS_LOCK: cj = again.client_job(job, set(_JOBS))
         if not cj: return JSONResponse({"ok": False, "error": "that job id can't be used"}, status_code=409)
         body["job"] = cj
-    body["background"] = background
+    body["background"] = background; body.pop("sheet", None)   # a new take of one picture, not a new sheet
     if background: handler = _detached(handler)
     try: r = model(**body)
     except Exception: return JSONResponse({"ok": False, "error": "this job's saved request no longer fits: make it again by hand"}, status_code=409)

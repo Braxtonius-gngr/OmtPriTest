@@ -77,3 +77,41 @@ def test_every_slow_render_can_run_without_the_page():
     fns = {n.name: [ast.unparse(d) for d in n.decorator_list] for n in tree.body if isinstance(n, ast.FunctionDef)}
     for c, f in (("ImgReq", "image"), ("VidReq", "video"), ("ExtendReq", "extend"), ("AudioReq", "audio")):
         assert "background" in cls[c] and fns[f][1] == "_detached" and fns[f][2].startswith("_tracked("), f
+
+
+# ---- four angles sent at once: the sheet and the "match the front view" picture come from jobs, not from the page ----
+def _sheets(omt): return [x for x in omt.get("/api/library?limit=30")[1]["items"] if x.get("source") == "sheet"]
+
+
+def test_a_batch_makes_its_own_sheet(omt):
+    ids = [f"ang-{n}" for n in range(4)]
+    for n, i in enumerate(ids): assert omt.image(job=i, seed=300 + n, background=True, **({"sheet": ids[:3]} if n == 3 else {}))[1]["background"]
+    assert all(omt.done(i)["status"] == "done" for i in ids)
+    s = omt.wait(lambda: _sheets(omt))[0]
+    assert s["job"] == "ang-3" and (s["w"], s["h"]) == (4 * 64 + 5 * 16, 64 + 2 * 16) and (omt.out / s["file"]).is_file()
+    assert omt.get("/api/library?limit=1")[1]["items"][0]["file"] == s["file"]      # the sheet is the newest item
+
+
+def test_no_sheet_when_an_angle_is_missing(omt):
+    n = len(_sheets(omt)); omt.image(job="gone-1", prompt="break the card", background=True); omt.image(job="gone-2", sheet=["gone-1"], background=True)
+    assert omt.done("gone-2")["status"] == "done"
+    omt.wait(lambda: any("no combined sheet" in e["msg"] for e in omt.get("/api/events?since=0")[1]["events"])); assert len(_sheets(omt)) == n
+
+
+def test_a_picture_can_follow_one_that_is_not_made_yet(omt):
+    omt.image(job="front-1", steps=10, background=True); omt.image(job="side-1", reference_images=["job:front-1"], ref_mode="edit", background=True)
+    j = omt.done("side-1"); assert j["status"] == "done" and j["sent"]["refs"] == 1
+    omt.image(job="front-2", prompt="break the card", background=True); omt.image(job="side-2", reference_images=["job:front-2"], ref_mode="edit", background=True)
+    j = omt.done("side-2"); assert j["status"] == "error" and "it was to follow did not finish" in j["error"]
+
+
+def test_unknown_jobs_are_refused(omt):
+    for k in ({"sheet": ["never"]}, {"reference_images": ["job:never"], "ref_mode": "edit"}):
+        status, r = omt.image(background=True, **k); assert status == 404 and r["error"] == "no such job: never"
+
+
+def test_again_makes_one_picture_not_another_sheet(omt):
+    omt.image(job="one-1", background=True); omt.image(job="one-2", sheet=["one-1"], background=True); omt.done("one-2"); n = len(omt.wait(lambda: _sheets(omt)))
+    omt.wait(lambda: len([x for x in _sheets(omt) if x["job"] == "one-2"]) == 1); n = len(_sheets(omt))
+    assert omt.post("/api/jobs/one-2/again?job=one-3&background=1")[1]["ok"]; assert omt.done("one-3")["status"] == "done"
+    time.sleep(.3); assert len(_sheets(omt)) == n
