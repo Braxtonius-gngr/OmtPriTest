@@ -31,7 +31,11 @@ _cache = {}; _ip_done = set(); _cn_done = set()
 def _here(): return getattr(again.LAST, "id", None)
 def _still_wanted():
     if _is_cancelled(_here()): raise _Cancelled("cancelled by you before it started")
-_gpu = turns.Turns(still=_still_wanted)
+_BG = threading.local()   # .ev: set in a background render's own thread, told when the job has its place in line (_detached)
+def _arrived():
+    ev = getattr(_BG, "ev", None)
+    if ev: ev.set()
+_gpu = turns.Turns(arrive=_arrived, still=_still_wanted)
 
 def _dtype(s): return {"fp16":torch.float16,"bf16":torch.bfloat16,"fp32":torch.float32}[s]
 def _device(s): return torch.device(s) if (torch.cuda.is_available() or s!="cuda") else "cpu"
@@ -589,6 +593,24 @@ def _tracked(kind):
         if "_AGAIN" in globals(): again.register(_AGAIN, kind, w, fn)   # (older test stubs exec _tracked without it)
         return w
     return deco
+
+def _detached(w):
+    """`background: true` on a slow render: the answer comes as soon as the job has its place in line ({"ok", "job",
+    "background"}) and the render carries on by itself, so a locked phone or a closed page can't cut a batch short. A refusal
+    (an underage word, a picture that can't be used) still answers directly: the handler is back before it asks for the card."""
+    @functools.wraps(w)
+    def d(*a, **k):
+        r = k.get("r", a[0] if a else None)
+        if not getattr(r, "background", False): return w(*a, **k)
+        ev = threading.Event(); out = {}
+        def run():
+            _BG.ev = ev
+            try: out["res"] = w(*a, **k)
+            except Exception as e: out["res"] = _err(e, prog=False)
+            finally: ev.set()
+        threading.Thread(target=run, daemon=True).start(); ev.wait(60)
+        return out.get("res") or {"ok": True, "job": r.job, "background": True}
+    return d
 
 _SYS = {"t": 0, "v": None}
 def _sys():
@@ -1182,6 +1204,7 @@ class ImgReq(BaseModel):
     adapter_scales:dict|None=None
     ref_seeds:list=[]   # seeds of the reference pictures, when the page knows them
     job:str|None=None
+    background: bool = False   # answer once the job is in line; the page follows it in /api/jobs (_detached)
     stack:str|None=None   # the output also goes into this stack, as soon as it is saved
 class VidReq(BaseModel):
     repo_id:str; image:str; prompt:str=""; model_id:str|None=None
@@ -1193,6 +1216,7 @@ class VidReq(BaseModel):
     last_image:str|None=None; ref_images:list=[]
     end_image:str|None=None   # the clip's last frame (a split beat's next anchor) where the graph takes one; else noted in sent.notes
     job:str|None=None
+    background: bool = False   # answer once the job is in line; the page follows it in /api/jobs (_detached)
     stack:str|None=None
     sound:bool=True   # LIVE_PAN2_SOUND_OPT: false = no sound pass on a clip model that adds one
     lora_strength:float|None=None   # video LoRA strength for a model that has one (wan22-dasiwa-mzqv); None = the entry's own, 0 = off
@@ -1270,6 +1294,7 @@ def prompt_final(r: FinalReq, request: Request = None):
             "refused": f"\"{bad}\" reads as underage: this will be refused." if bad else None}
 
 @app.post("/api/image")
+@_detached
 @_tracked("image")
 def image(r:ImgReq, request: Request = None):
     bad = _refs_refused(request, r.reference_images, r.pose_image, r.init_image) or _stack_refused(r.stack, request)
@@ -1338,7 +1363,7 @@ def image(r:ImgReq, request: Request = None):
         _prog.update(phase="done")
         name=f"img_{int(time.time())}_{r.seed}.png"; img.save(os.path.join(OUT_DIR,name))
         sn=_to_stack(r.stack,name,request)
-        return {"ok":True,"image":_b64(img),"file":name,"seed":r.seed,**({"stack_note":sn} if sn else {})}
+        return {"ok":True,**({} if r.background else {"image":_b64(img)}),"file":name,"seed":r.seed,**({"stack_note":sn} if sn else {})}
     except Exception as e: return _err(e)
     finally: _gpu.release()
 
@@ -1351,9 +1376,11 @@ class ExtendReq(BaseModel):
     seed: int|None = None
     device: str = "cuda"; dtype: str = "bf16"
     job: str|None = None
+    background: bool = False   # answer once the job is in line; the page follows it in /api/jobs (_detached)
     stack: str|None = None
 
 @app.post("/api/extend")
+@_detached
 @_tracked("extend")
 def extend(r: ExtendReq, request: Request = None):
     """The picture with new space around it, filled in by the outpainting add-on (backend/extend.py)."""
@@ -1389,7 +1416,7 @@ def extend(r: ExtendReq, request: Request = None):
         _prog.update(phase="done")
         name = f"img_{int(time.time())}_{seed}.png"; img.save(os.path.join(OUT_DIR, name))
         sn = _to_stack(r.stack, name, request)
-        return {"ok": True, "image": _b64(img), "file": name, "seed": seed, "width": img.width, "height": img.height, **({"stack_note": sn} if sn else {})}
+        return {"ok": True, **({} if r.background else {"image": _b64(img)}), "file": name, "seed": seed, "width": img.width, "height": img.height, **({"stack_note": sn} if sn else {})}
     except Exception as e: return _err(e)
     finally: _gpu.release()
 
@@ -1509,6 +1536,7 @@ def _pan2_sound(name, prompt, seed, job, card=None):
 _GPU1 = threading.Lock()
 def _pan2_slot():
     if not os.environ.get("OMT_GPU_SPLIT"): _gpu.acquire(); return _gpu, None, None
+    _arrived()
     while True:
         for lk, url, card in ((_GPU1, "http://127.0.0.1:8188", "1"), (_gpu, "http://127.0.0.1:8189", "0")):
             if lk.acquire(blocking=False): return lk, url, card
@@ -1562,6 +1590,7 @@ def _video_pan2(r, spec, request=None):
     finally: lk.release()
 
 @app.post("/api/video")
+@_detached
 @_tracked("video")
 def video(r:VidReq, request: Request = None):
     bad = _refs_refused(request, r.image, r.last_image, r.end_image, r.ref_images) or _stack_refused(r.stack, request)
@@ -1610,6 +1639,7 @@ class AudioReq(BaseModel):
     prompt_ref: str|None = None; negative_prompt_ref: str|None = None   # hidden prompts: resolved in _tracked
     steps: int = 25; cfg: float = 4.5; seed: int = 1
     job: str|None = None
+    background: bool = False   # answer once the job is in line; the page follows it in /api/jobs (_detached)
     stack: str|None = None
 
 def _clip_seconds(path):
@@ -1619,6 +1649,7 @@ def _clip_seconds(path):
     return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 5.0
 
 @app.post("/api/audio")
+@_detached
 @_tracked("audio")
 def audio(r: AudioReq, request: Request = None):
     import subprocess as sp, tempfile, shutil
@@ -2627,10 +2658,11 @@ def events(request: Request, n: int = 300, since: float = 0):
     return {"now": time.time(), "events": out}
 
 @app.post("/api/jobs/{jid}/again")
-def jobs_again(jid: str, request: Request, job: str|None = None):
+def jobs_again(jid: str, request: Request, job: str|None = None, background: bool = False):
     """Make the job again: same request (prompts stay on the server), new random seed, through the registered endpoint, so the
     new job gets its own id, tracking, library entry and stack rules like any call. Plain def: runs in the thread pool.
-    ?job=<id>: the page's id for the new job (the mini show follows it from its first step); taken or not a plain id -> 409."""
+    ?job=<id>: the page's id for the new job (the mini show follows it from its first step); taken or not a plain id -> 409.
+    ?background=1: answer at once, like a render sent with background (_detached)."""
     with _JOBS_LOCK: j = dict(_JOBS.get(jid) or {})
     if not j or _job_hidden(j, stacks.unlocked(request), FILM.hidden_jobs(stacks.unlocked(request))):
         return JSONResponse({"ok": False, "error": "no such job"}, status_code=404)
@@ -2642,6 +2674,8 @@ def jobs_again(jid: str, request: Request, job: str|None = None):
         with _JOBS_LOCK: cj = again.client_job(job, set(_JOBS))
         if not cj: return JSONResponse({"ok": False, "error": "that job id can't be used"}, status_code=409)
         body["job"] = cj
+    body["background"] = background
+    if background: handler = _detached(handler)
     try: r = model(**body)
     except Exception: return JSONResponse({"ok": False, "error": "this job's saved request no longer fits: make it again by hand"}, status_code=409)
     again.LAST.id = None

@@ -27,3 +27,53 @@ def test_cancel_while_waiting(omt):
     assert status == 500 and body["ok"] is False and "cancelled by you before it started" in body["error"] and body["job"] == "wait-1"
     assert omt.job("hold-1")["status"] == "running"      # the render on the card never noticed
     th.join(10); assert omt.job("hold-1")["status"] == "done"
+
+
+def test_background_answers_before_the_render_ends(omt):
+    t0 = time.time(); status, r = omt.image(job="bg-1", steps=20, background=True)
+    assert status == 200 and r == {"ok": True, "job": "bg-1", "background": True} and time.time() - t0 < .8
+    assert omt.job("bg-1")["status"] == "running"
+    j = omt.done("bg-1"); assert j["status"] == "done" and (omt.out / j["file"]).is_file()
+    assert omt.get("/api/library?limit=1")[1]["items"][0]["file"] == j["file"]      # filed like any other render
+
+
+def test_a_batch_sent_at_once_comes_out_in_order(omt):
+    ids = [f"batch-{n}" for n in range(4)]
+    for n, i in enumerate(ids): assert omt.image(job=i, seed=100 + n, background=True)[1]["background"]
+    done = [omt.done(i) for i in ids]
+    assert [j["status"] for j in done] == ["done"] * 4 and [j["finished"] for j in done] == sorted(j["finished"] for j in done)
+    assert len({j["file"] for j in done}) == 4      # started within a second of each other, still four files
+
+
+def test_background_refusal_answers_directly(omt):
+    status, r = omt.image(prompt="a 12 year old", background=True)
+    assert status == 400 and r["ok"] is False and "underage" in r["error"]
+
+
+def test_background_failure_is_on_the_job(omt):
+    r = omt.image(job="bg-broken", prompt="break the card", background=True)[1]; assert r["background"]
+    j = omt.done("bg-broken"); assert j["status"] == "error" and "the pretend card broke" in j["error"]
+
+
+def test_without_background_nothing_changes(omt):
+    status, r = omt.image(job="plain-1")
+    assert status == 200 and set(r) == {"ok", "image", "file", "seed", "job"} and r["image"].startswith("data:image/png;base64,") and r["seed"] == 5
+
+
+def test_again_in_background(omt):
+    omt.image(job="first-1")
+    status, r = omt.post("/api/jobs/first-1/again?job=second-1&background=1")
+    assert status == 200 and r == {"ok": True, "job": "second-1", "background": True}
+    assert omt.done("second-1")["status"] == "done"
+    r = omt.post("/api/jobs/second-1/again?job=third-1")[1]      # asked without it: waits for the picture, as today
+    assert r["file"] and "background" not in r
+
+
+def test_every_slow_render_can_run_without_the_page():
+    import ast, inspect
+    from pathlib import Path
+    tree = ast.parse((Path(__file__).parents[1] / "app.py").read_text(encoding="utf-8"))
+    cls = {n.name: {a.target.id for a in n.body if isinstance(a, ast.AnnAssign)} for n in tree.body if isinstance(n, ast.ClassDef)}
+    fns = {n.name: [ast.unparse(d) for d in n.decorator_list] for n in tree.body if isinstance(n, ast.FunctionDef)}
+    for c, f in (("ImgReq", "image"), ("VidReq", "video"), ("ExtendReq", "extend"), ("AudioReq", "audio")):
+        assert "background" in cls[c] and fns[f][1] == "_detached" and fns[f][2].startswith("_tracked("), f
