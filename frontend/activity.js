@@ -109,7 +109,7 @@
  const watching=()=>!!(window.OMTMake&&OMTMake.watching());   // a render develops in Make's viewfinder
  // since when nobody touched this page, so that the phone is told only when nobody is looking. A mouse at rest moves nothing
  let touched=Date.now(),at="";const touch=e=>{const p=e&&e.type==="pointermove"?e.screenX+","+e.screenY:"";if(p&&p===at)return;if(p)at=p;touched=Date.now();};
- ["pointerdown","pointermove","keydown","wheel"].forEach(e=>addEventListener(e,touch,{passive:true,capture:true}));
+ ["pointerdown","pointermove","keydown","input","wheel"].forEach(e=>addEventListener(e,touch,{passive:true,capture:true}));
  function jobsUrl(){return`/api/jobs?${runningOn()||watching()?"":"preview=0&"}idle=${Math.round((Date.now()-touched)/1000)}`;}
  function next(){const busy=last&&last.running.length;let ms=busy?1500:6000;if(runningOn())ms=Math.min(ms,2000);if(busy&&watching())ms=700;return ms;}
  function schedule(ms){clearTimeout(timer);timer=null;if(document.visibilityState==="hidden")return;timer=setTimeout(poll,ms??next());}

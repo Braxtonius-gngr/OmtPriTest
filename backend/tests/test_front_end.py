@@ -991,7 +991,7 @@ def test_the_page_says_since_when_nobody_touched_it():
     """So the phone is told only when nobody is looking: a page left open on another screen is nobody."""
     act = read("activity.js"); url = lambda on: _run(f"const runningOn=()=>{on},watching=()=>false,touched=1000;Date.now=()=>8400;" + _fn(act, "jobsUrl") + "console.log(JSON.stringify(jobsUrl()))")
     assert url("true") == "/api/jobs?idle=7" and url("false") == "/api/jobs?preview=0&idle=7" and act.count("fetch(jobsUrl()") == 1
-    for e in ("pointerdown", "pointermove", "keydown", "wheel"): assert re.search(rf'\[[^\]]*"{e}"[^\]]*\]\.forEach\(\w=>addEventListener\(\w,touch,', act), e
+    for e in ("pointerdown", "pointermove", "keydown", "input", "wheel"): assert re.search(rf'\[[^\]]*"{e}"[^\]]*\]\.forEach\(\w=>addEventListener\(\w,touch,', act), e
     line = next(l for l in act.splitlines() if "let touched=" in l); mouse = lambda x: json.dumps({"type": "pointermove", "screenX": x, "screenY": 5})
     seen = _run("let now=0;Date.now=()=>now;const addEventListener=()=>{};" + line + f"const out=[];for(const [t,e] of [[1,{mouse(3)}],[2,{mouse(3)}],[3,{mouse(4)}],[4,{{type:'keydown'}}],[5]]){{now=t;touch(e);out.push(touched);}}console.log(JSON.stringify(out))")
     assert seen == [1, 1, 3, 4, 5]      # a page that moves under a mouse at rest is not a person
@@ -1003,3 +1003,17 @@ def test_the_ping_has_a_switch_a_test_and_plain_words():
     on, off, none = _act("[{on:true,set:true,to:'ntfy'},{on:false,set:true,to:'ntfy'},{on:true,set:false,to:''}].map(pingSaid)")
     assert "ntfy" in on and "not looking at OMT" in on and off.startswith("Off.") and "data/ping_url" in none
     assert _find("return find('ping',switches()).tools.map(t=>t[2])") == ["#/activity"] and _find("return find('phone notification',switches()).tools.length") == 1
+
+
+def test_the_switch_for_sleeping_says_what_the_clock_does():
+    s, base = dict(ready=True, enabled=True, minutes=30, busy=False, used="", idle_s=720, sleeps_in_s=1080), "After 30 minutes without a tap or a render. "
+    say = lambda until="", **k: _act(f"sleepSaid({json.dumps({**s, **k})},{json.dumps(until)})")
+    assert say() == base + "Idle for 12 min, asleep in 18 min."
+    assert say(idle_s=20, sleeps_in_s=1780) == base + "In use right now."
+    assert say(busy=True, sleeps_in_s=None) == base + "Something is being made, so the clock stands still."
+    assert say(used="a terminal", idle_s=0) == base + "Still in use: a terminal."
+    assert say("21:40") == base + "Kept awake until 21:40."
+    assert say(enabled=False, sleeps_in_s=None) == "Off. The box stays on, and costs money, until you turn it off."
+    alone = say(ready=False, sleeps_in_s=None); assert "isn\u2019t running" in alone and "yourself" in alone and "Hyperstack" not in read("app.js")
+    app = read("app.js"); assert "on.disabled=!ah.ready" in app and "esc(sleepSaid(ah," in app      # the words from the box go in as text
+    assert 'post("/api/autohib",{enabled:want})' in app      # the switch leaves the owner's number of minutes alone

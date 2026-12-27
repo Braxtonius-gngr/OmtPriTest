@@ -44,6 +44,7 @@ def _pipe():
 def main(port, folder):
     folder = Path(folder); shutil.copytree(ROOT / "backend", folder / "backend", ignore=shutil.ignore_patterns("__pycache__", "tests"))
     for d in ("out", "data", "logs"): (folder / d).mkdir()
+    if os.environ.get("FAKE_OUT"): shutil.copy(os.environ["FAKE_OUT"], folder / "out")      # a file that an earlier version left there
     for d in ("frontend", "frontend_old"):
         if d == "frontend" or os.environ.get("FAKE_OLD"): (folder / d).symlink_to(ROOT / "frontend")
     os.environ["OMT_WRITER_PROMPTS"] = str(folder / "data" / "writer_prompts.json")      # its default is the live server's own file

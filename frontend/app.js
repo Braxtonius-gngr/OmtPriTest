@@ -1282,6 +1282,9 @@ const waitRows=(l,at)=>{let n=0;return new Map(l.filter(waitingJob).map(j=>{cons
 const leftSaid=s=>s>0?`${UI.about(s)} left`:"";   // a film's time, as the server works it out
 // what the switch for the phone does right now. p: {on, set, to} of /api/jobs
 const pingSaid=p=>!p.set?"This box has no phone address yet: it goes into data/ping_url.":!p.on?"Off. Nothing is sent to your phone.":`One line to ${p.to} when a film or a clip is done and you are not looking at OMT. It never says what is in it.`;
+// the switch for sleeping. ah: autohib of /api/jobs. until: the time it is kept awake until, "" for not
+const sleepSaid=(ah,until)=>!ah.ready?"It can\u2019t: the small service on the box that turns it off isn\u2019t running. Turn the box off yourself when you are done.":!ah.enabled?"Off. The box stays on, and costs money, until you turn it off."
+ :`After ${ah.minutes} minutes without a tap or a render. `+(ah.busy?"Something is being made, so the clock stands still.":until?`Kept awake until ${until}.`:ah.used?`Still in use: ${ah.used}.`:ah.idle_s<60?"In use right now.":`Idle for ${upFor(ah.idle_s)}, asleep in ${upFor(ah.sleeps_in_s)}.`);
 const realError=e=>e.level==="error"&&!/ CANCELLED after /.test(String(e.msg));   // a cancel is written down as an error, but nothing went wrong
 /* end activity */
 const _so=window._sentOpen||(window._sentOpen=new Set());   // the open "What was sent" folds, by job
@@ -1324,13 +1327,12 @@ render.running=()=>{const v=$("#view-running"),{esc,ic,ring,clock,plural}=UI;
  const drawBox=d=>{const y=d.sys||{},g=y.gpu,ah=d.autohib||{},on=$("#ah_on");put($("#rn_srv"),`<b>On</b> for ${upFor(y.up??d.now-d.boot)}`);
   $("#rn_mem").hidden=!g;if(g){const u=g.mem_used/1024,t=g.mem_total/1024;$("#rn_mem i").style.setProperty("--p",Math.min(100,100*u/Math.max(t,1)).toFixed(0)+"%");put($("#rn_mem b"),`${Math.round(u)} of ${Math.round(t)} GB`);}
   put($("#rn_sys"),[y.writer_up===false?"The AI writer is off: Improve, Describe and writing beats won\u2019t work.":"",y.comfy_up===false?"ComfyUI is off: most clip models won\u2019t work.":""].filter(Boolean).join(" "));
-  if(!on._busy){on.checked=!!ah.enabled;on.disabled=!ah.has_key;}$("#ah_keep").hidden=!ah.enabled||!ah.has_key;const awake=ah.keep_until*1000>Date.now();
-  put($("#ah_txt"),!ah.has_key?"This box can\u2019t switch itself off yet: it needs the Hyperstack key.":!ah.enabled?"Off. It stays on, and costs money, until you turn it off."
-   :`After ${ah.minutes} idle minutes. `+(ah.busy?"Something is being made, so the clock stands still.":awake?`Kept awake until ${tm(ah.keep_until)}.`:`Idle for ${long(ah.idle_s)}, asleep in ${long(ah.sleeps_in_s)}.`));
+  if(!on._busy){on.checked=!!(ah.enabled&&ah.ready);on.disabled=!ah.ready;}$("#ah_keep").hidden=!ah.enabled||!ah.ready;
+  put($("#ah_txt"),esc(sleepSaid(ah,ah.keep_until*1000>Date.now()?tm(ah.keep_until):"")));
   const p=d.ping||{},pg=$("#pg_on");if(!pg._busy){pg.checked=!!(p.on&&p.set);pg.disabled=!p.set;}$("#pg_test").hidden=!p.on||!p.set;put($("#pg_txt"),esc(pingSaid(p)));};
  $("#pg_on").onchange=async e=>{const t=e.target,want=t.checked;t._busy=true;let r;try{r=await post("/api/ping",{on:want});}catch(x){r=null;}t._busy=false;if(!r||r.ok===false){t.checked=!want;tell("Not saved: can\u2019t reach the server");}omtJobsKick(0);};
  $("#pg_test").onclick=async e=>{const b=e.currentTarget;b.disabled=true;let r;try{r=await post("/api/ping",{test:true});}catch(x){r=null;}b.disabled=false;if(r&&r.ok)UI.toast("Sent. It should be on your phone now.");else tell("It did not get out: "+(r&&r.error||"can\u2019t reach the server"));};
- $("#ah_on").onchange=async e=>{const t=e.target,want=t.checked;t._busy=true;let r;try{r=await post("/api/autohib",{enabled:want,minutes:+($("#ah_min")||{}).value||30});}catch(x){r=null;}t._busy=false;if(!r||r.ok===false){t.checked=!want;tell("Not saved: "+(r&&r.error||"can\u2019t reach the server"));}omtJobsKick(0);};
+ $("#ah_on").onchange=async e=>{const t=e.target,want=t.checked;t._busy=true;let r;try{r=await post("/api/autohib",{enabled:want});}catch(x){r=null;}t._busy=false;if(!r||r.ok===false){t.checked=!want;tell("Not saved: "+(r&&r.error||"can\u2019t reach the server"));}omtJobsKick(0);};
  $("#ah_keep").onclick=async()=>{try{await post("/api/autohib",{keep_minutes:60});UI.toast("It stays awake for an hour.");}catch(x){tell("Can\u2019t reach the server.");}omtJobsKick(0);};
  // ---- finished ----
  const SOME=10,bad=j=>j.status!=="done",ENDED={error:"Failed",interrupted:"Cut off by a restart",cancelled:"Cancelled"};

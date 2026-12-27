@@ -11,7 +11,7 @@ from .models import resolve_video_lora, video_lora_saves, video_lora_default, VL
 from . import comfy_h3, stacks, filmrun, castlock, checks, splitter
 from .mediautil import trim_s as _trim_s
 from . import mediautil as _mu
-from . import again, clipcheck, libmeta, marks, ping, timing, turns
+from . import again, clipcheck, idle as _idle, libmeta, marks, ping, timing, turns
 from . import ownwords as _own
 from . import extend as _ext
 
@@ -494,7 +494,7 @@ def _jobs_load():
             _event(f"{j['kind']} on {j.get('model')} was INTERRUPTED: the server stopped while it ran", "warn", j["id"])
     _event("server started", "info"); _jobs_save()
 
-_CANCEL = set(); _PROCS = {}; _LAST_ACT = [time.time()]
+_CANCEL = set(); _PROCS = {}; _LAST_ACT = [time.time()]; IDLE = _idle.Clock(_LAST_ACT)
 class _Cancelled(Exception): pass
 _LIB_PARENT = {}   # sub-job -> the making action it belongs to: cancelling the action cancels its running render
 def _is_cancelled(job):
@@ -2556,48 +2556,20 @@ def job_cancel(jid: str):
             except Exception: pass
     return {"ok": True}
 
-# ---- auto-hibernate: after N idle minutes (no jobs), hibernate this VM through the Hyperstack API ----
-# Needs the API key in /mnt/models/.hyperstack_api_key (on the volume, so it follows the volumes to any VM).
-_HIB_FILE = os.path.join(OUT_DIR, "autohib.json"); _HIB_KEY = "/mnt/models/.hyperstack_api_key"
-_HIB_API = "https://infrahub-api.nexgencloud.com/v1"
-_HIB = {"enabled": False, "minutes": 30, "keep_until": 0.0, "last": None}
+# ---- sleep by itself: after N idle minutes a small service on the box has it turned off. OMT keeps the clock and the owner's choice (idle.py) ----
+_HIB_FILE = os.path.join(OUT_DIR, "sleep.json"); _HIB = {"enabled": True, "minutes": 30, "keep_until": 0.0}
 try: _HIB.update(json.load(open(_HIB_FILE)))
 except Exception: pass
 def _hib_save():
     try: json.dump({k: _HIB[k] for k in ("enabled", "minutes", "keep_until")}, open(_HIB_FILE, "w"))
     except Exception: pass
-def _hib_call(path):
-    key = open(_HIB_KEY).read().strip()
-    req = urllib.request.Request(_HIB_API + path, headers={"api_key": key, "accept": "application/json"})
-    return json.load(urllib.request.urlopen(req, timeout=30))
 def _hib_state():
-    import socket
-    idle = time.time() - _LAST_ACT[0]; busy = any(j.get("status") == "running" for j in _JOBS.values()) or _gpu.locked()
-    left = None
-    if _HIB["enabled"] and not busy:
-        left = max(0, max(_HIB["minutes"] * 60 - idle, _HIB["keep_until"] - time.time()))
-    return {"enabled": _HIB["enabled"], "minutes": _HIB["minutes"], "idle_s": round(idle), "busy": busy, "has_key": os.path.isfile(_HIB_KEY),
-            "keep_until": _HIB["keep_until"], "sleeps_in_s": None if left is None else round(left), "host": socket.gethostname(), "last": _HIB["last"]}
-def _hib_training():
-    import subprocess as sp
-    return sp.run(["pgrep", "-f", "run.py config/"], capture_output=True).returncode == 0
-def _hib_loop():
-    import socket
-    while True:
-        time.sleep(60)
-        try:
-            st = _hib_state()
-            if not (st["enabled"] and st["has_key"]) or st["busy"] or st["sleeps_in_s"] is None or st["sleeps_in_s"] > 0: continue
-            g = (_sys() or {}).get("gpu") or {}
-            if g.get("util", 0) > 10 or _hib_training(): _LAST_ACT[0] = time.time(); continue   # something outside OMT is using the GPU
-            vms = _hib_call("/core/virtual-machines").get("instances", [])
-            me = next((v for v in vms if v.get("name") == socket.gethostname()), None)
-            if not me: _event("auto-hibernate: could not find this VM in Hyperstack (name " + socket.gethostname() + ")", "error"); continue
-            _event(f"auto-hibernate: idle for {st['idle_s'] // 60} min, hibernating VM '{me['name']}' now", "warn")
-            _HIB["last"] = time.time(); _hib_call(f"/core/virtual-machines/{me['id']}/hibernate"); time.sleep(600)
-        except Exception as e:
-            _event(f"auto-hibernate check failed: {type(e).__name__}: {str(e)[:160]}", "error"); time.sleep(240)
-threading.Thread(target=_hib_loop, daemon=True).start()
+    """ready: somebody is there who can turn the box off. has_key: what the pages before this one call that (/old)."""
+    idle = max(0.0, time.time() - _LAST_ACT[0]); busy = any(j.get("status") == "running" for j in list(_JOBS.values())) or _gpu.locked()
+    ready = IDLE.there(_BOOT); left = None
+    if _HIB["enabled"] and ready and not busy: left = round(max(0, _HIB["minutes"] * 60 - idle, _HIB["keep_until"] - time.time()))
+    return {"enabled": _HIB["enabled"], "minutes": _HIB["minutes"], "keep_until": _HIB["keep_until"], "idle_s": round(idle), "busy": busy, "used": IDLE.outside,
+            "ready": ready, "has_key": ready, "sleeps_in_s": left}
 
 class PingReq(BaseModel):
     on: bool | None = None
@@ -2613,12 +2585,15 @@ class HibReq(BaseModel):
     enabled: bool | None = None
     minutes: int | None = None
     keep_minutes: int | None = None
+    watch: bool = False   # from the service on the box: it is there, and
+    used: str = ""        # this is what it sees somebody do outside OMT
 @app.post("/api/autohib")
 def autohib(r: HibReq):
+    if r.watch: IDLE.report(r.used); return _hib_state()   # twice a minute: nothing to save, nothing for the log
     if r.enabled is not None: _HIB["enabled"] = bool(r.enabled)
     if r.minutes is not None: _HIB["minutes"] = max(5, min(int(r.minutes), 24 * 60))
     if r.keep_minutes is not None: _HIB["keep_until"] = time.time() + max(0, int(r.keep_minutes)) * 60
-    _hib_save(); _event(f"auto-hibernate {'on' if _HIB['enabled'] else 'off'}, after {_HIB['minutes']} idle min", "info")
+    _hib_save(); _event(f"Sleep by itself: {'on' if _HIB['enabled'] else 'off'}, after {_HIB['minutes']} idle minutes", "info")
     return _hib_state()
 
 # ---- v4 LoRA captions: auto-label in the caption-terms vocabulary (Qwen3.5 looks at each picture), review, build, train ----
@@ -2720,20 +2695,23 @@ def _train_state():
 
 def _train_watch(jid, start):
     """Hold the GPU while the tmux training session runs; mirror its progress into the Running page."""
-    with _gpu:
-        if start:
-            comfy_h3.free(); _evict(); _writer_unload()
-            open(AIT + "/_train_v4.sh", "w").write("#!/usr/bin/env bash\nset -o pipefail\ncd " + AIT + "\nexport HF_HOME=/mnt/models/hf\nsource venv/bin/activate\n"
-                "echo \"=== TRAIN START $(date -u) ===\"\npython run.py config/mzqv_ref_v4.yaml 2>&1 | tee -a " + V4_LOG + "\necho \"=== TRAIN EXIT $? $(date -u) ===\" | tee -a " + V4_LOG + "\n")
-            _sp.run(["tmux", "new-session", "-d", "-s", "lora-train", "bash " + AIT + "/_train_v4.sh"], check=True)
-        _TRAIN["running"] = True
-        while _sp.run(["tmux", "has-session", "-t", "lora-train"], capture_output=True).returncode == 0:
-            st = _train_state(); _prog.update(job=jid, phase="training", step=st["step"], total=st["total"] or 0, t=time.time())
-            if jid in _CANCEL: _sp.run(["tmux", "kill-session", "-t", "lora-train"]); break
-            time.sleep(15)
-        _TRAIN["running"] = False
-    st = _train_state(); ok = bool(st.get("exit")) and st["exit"][0] == "0"
-    _job_close(jid, ok, None if ok else "training did not finish cleanly: see " + os.path.basename(_train_run()[0]),
+    why = None
+    try:
+        with _gpu:
+            if start:
+                comfy_h3.free(); _evict(); _writer_unload()
+                open(AIT + "/_train_v4.sh", "w").write("#!/usr/bin/env bash\nset -o pipefail\ncd " + AIT + "\nexport HF_HOME=/mnt/models/hf\nsource venv/bin/activate\n"
+                    "echo \"=== TRAIN START $(date -u) ===\"\npython run.py config/mzqv_ref_v4.yaml 2>&1 | tee -a " + V4_LOG + "\necho \"=== TRAIN EXIT $? $(date -u) ===\" | tee -a " + V4_LOG + "\n")
+                _sp.run(["tmux", "new-session", "-d", "-s", "lora-train", "bash " + AIT + "/_train_v4.sh"], check=True)
+            _TRAIN["running"] = True
+            while _sp.run(["tmux", "has-session", "-t", "lora-train"], capture_output=True).returncode == 0:
+                st = _train_state(); _prog.update(job=jid, phase="training", step=st["step"], total=st["total"] or 0, t=time.time())
+                if jid in _CANCEL: _sp.run(["tmux", "kill-session", "-t", "lora-train"]); break
+                time.sleep(15)
+    except Exception as e: why = f"{'lost track of the training' if _TRAIN['running'] else 'the training did not start'}: {type(e).__name__}: {e}"      # a full disk, for one; a job that stays open keeps the box on
+    finally: _TRAIN["running"] = False
+    st = _train_state(); ok = not why and bool(st.get("exit")) and st["exit"][0] == "0"
+    _job_close(jid, ok, None if ok else why or "training did not finish cleanly: see " + os.path.basename(_train_run()[0]),
                (st["run"] + "/" + st["checkpoints"][-1]) if st["checkpoints"] else None)
 
 @app.get("/api/captions")
@@ -2824,8 +2802,8 @@ if _sp.run(["tmux", "has-session", "-t", "lora-train"], capture_output=True).ret
 
 @app.get("/api/jobs")
 def jobs(request: Request, preview: int = 1, idle: float | None = None):
-    """idle: seconds since the page that asks was last touched (a page in use shows what is done, so the phone stays quiet)."""
-    if idle is not None: PING.looked(idle)
+    """idle: seconds since the page that asks was last touched. A page in use shows what is done, so the phone stays quiet, and keeps the box awake."""
+    if idle is not None: PING.looked(idle); IDLE.used(idle)
     now = time.time()
     with _JOBS_LOCK: js = [dict(j) for j in _JOBS.values()]
     un = stacks.unlocked(request); fh = FILM.hidden_jobs(un)
@@ -3748,7 +3726,10 @@ _OLD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "front
 if os.path.isfile(os.path.join(_OLD_DIR, "index.html")):
     @app.get("/old")
     def old_index():
-        with open(os.path.join(_OLD_DIR, "index.html"), encoding="utf-8") as f: return HTMLResponse(f.read().replace('"/static/', '"/old/static/'), headers={"Cache-Control": "no-cache"})
+        with open(os.path.join(_OLD_DIR, "index.html"), encoding="utf-8") as f: page = f.read().replace('"/static/', '"/old/static/')
+        with open(os.path.join(FRONT_DIR, "touch.js"), encoding="utf-8") as f: say = "<script>" + f.read() + "</script>"      # they do not say themselves when they are touched
+        body, end, rest = page.rpartition("</body>")
+        return HTMLResponse(body + say + end + rest if end else page + say, headers={"Cache-Control": "no-cache"})
     app.mount("/old/static", StaticFiles(directory=_OLD_DIR), name="old_static")
 _OUT_REAL = os.path.realpath(OUT_DIR)
 _OUT_PRIVATE = {os.path.realpath(os.path.join(_OUT_REAL, n)) for n in ("library.jsonl", "jobs.json")}   # index files: they carry the prompts and names of hidden files
