@@ -2622,15 +2622,21 @@ def _cap_truth(f):
     for s in ("semi-erect", "flaccid", "erect"):
         if s in t: return s
     return None
-def _cap_fix(labels, extras, terms, truth=None):
-    """Keep only terms from the vocabulary (anything else -> blank for review), apply the known state and the pair rules."""
+def _cap_fix(labels, extras, terms, truth=None, was=None):
+    """Keep only terms from the vocabulary (anything else -> blank for review), apply the known state and the pair rules.
+    `was` = the labels before a tap. The label that was tapped stays, and one tied to it gives way: pairs can run both ways,
+    and then turning the tap back would mean that neither of the two could ever be changed."""
     out = {}
     for fd in terms["fields"]:
         v = str((labels or {}).get(fd["name"]) or "").strip().lower()
         out[fd["name"]] = next((o for o in fd["terms"] if o.lower() == v), None)
     if truth: out["state"] = truth
     for p in terms.get("pairs", []):
-        if out.get(p["when"][0]) == p["when"][1]: out[p["must"][0]] = p["must"][1]
+        (a, x), (b, y) = p["when"], p["must"]
+        if out.get(a) != x or out.get(b) == y: continue
+        if was is None or out.get(b) == was.get(b) or out.get(a) != was.get(a): out[b] = y; continue
+        rest = [t for fd in terms["fields"] if fd["name"] == a for t in fd["terms"] if t != x]
+        out[a] = rest[0] if out[b] and len(rest) == 1 else None      # the only choice left, or empty for you to choose
     ex = [e for e in terms.get("extras", []) if e.lower() in [str(x).lower() for x in (extras or [])]]
     return out, ex
 def _cap_caption(it, terms):
@@ -2760,8 +2766,9 @@ class CapItemReq(BaseModel):
 @app.post("/api/captions/item")
 def captions_item(r: CapItemReq):
     terms = _cap_terms(); f = os.path.basename(r.file)
-    lab, ex = _cap_fix(r.labels, r.extras, terms)   # your edits win (no forced state); pair rules still apply
-    lb = _cap_load(); lb[f] = {**(lb.get(f) or {}), "labels": lab, "extras": ex, "reviewed": bool(r.reviewed), "t": time.time()}; _cap_save(lb)
+    lb = _cap_load(); old = lb.get(f) or {}
+    lab, ex = _cap_fix(r.labels, r.extras, terms, was=old.get("labels"))   # your edits win (no forced state); a label tied to one follows it
+    lb[f] = {**old, "labels": lab, "extras": ex, "reviewed": bool(r.reviewed), "t": time.time()}; _cap_save(lb)
     return {"ok": True, "caption": _cap_caption(lb[f], terms), "labels": lab, "extras": ex}
 
 @app.post("/api/captions/build")

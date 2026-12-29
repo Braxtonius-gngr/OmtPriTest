@@ -20,13 +20,13 @@ function keep(i){i.t=Date.now()/1000;try{localStorage.setItem(KEY,JSON.stringify
 const miss=i=>T.fields.some(f=>!i.labels[f.name]),caption=i=>[T.trigger,...T.fields.map(f=>i.labels[f.name]).filter(Boolean),...i.extras].join(", ");
 const list=()=>{const s=$("#show").value;return I.filter(i=>s==="all"||(s==="todo"?!i.reviewed:miss(i)));};
 const count=()=>$("#n").textContent=`${I.filter(i=>i.reviewed).length} of ${I.length} checked`;
-function pairs(i){for(const p of T.pairs||[])if(i.labels[p.when[0]]===p.when[1])i.labels[p.must[0]]=p.must[1];}
+function pairs(i,by){const l=i.labels;for(const p of T.pairs||[]){const[a,x]=p.when,[b,y]=p.must;if(l[a]!==x||l[b]===y)continue;if(b!==by){l[b]=y;continue;}const rest=T.fields.find(f=>f.name===a).terms.filter(t=>t!==x);l[a]=l[b]&&rest.length===1?rest[0]:null;}}
 function draw(){count();const i=at;$("#pic").replaceChildren();$("#form").replaceChildren();$("#prev").disabled=!back.length;$("#ok").disabled=$("#skip").disabled=!i;
  if(!i){$("#form").append(el("p",{textContent:"Nothing left in this list. Tap Save my labels, or choose All."}));return;}
  $("#pic").append(el("img",{src:"data:image/jpeg;base64,"+i.img,alt:"Training picture "+i.file}));const cap=el("div",{className:"cap"});
  const f=$("#form");f.append(el("div",{textContent:i.file+(i.reviewed?" (checked)":"")}),cap);
  const sel=T.fields.map(fd=>{const s=el("select",{},el("option",{value:"",textContent:"Not set"}),...fd.terms.map(t=>el("option",{value:t,textContent:t})));const l=el("label",{className:"f"},fd.name,s);
-  s.onchange=()=>{i.labels[fd.name]=s.value||null;pairs(i);keep(i);sync();};f.append(l);return[fd,s,l];});
+  s.onchange=()=>{i.labels[fd.name]=s.value||null;pairs(i,fd.name);keep(i);sync();};f.append(l);return[fd,s,l];});
  for(const x of T.extras||[]){const c=el("input",{type:"checkbox",checked:i.extras.includes(x)});c.onchange=()=>{i.extras=(T.extras||[]).filter(y=>y===x?c.checked:i.extras.includes(y));keep(i);sync();};f.append(el("label",{className:"x"},c,x));}
  function sync(){cap.textContent=caption(i);for(const[fd,s,l]of sel){s.value=i.labels[fd.name]||"";l.classList.toggle("miss",!s.value);}}sync();}
 function next(){const L=list(),k=I.indexOf(at);if(at)back.push(at);at=L.find(i=>I.indexOf(i)>k)||L.find(i=>i!==at)||null;draw();scrollTo(0,0);}
