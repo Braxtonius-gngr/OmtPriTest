@@ -1170,6 +1170,7 @@ addEventListener("omt:priv",()=>{if(document.body.dataset.page==="optimize")rend
 // ---- Captions: label the training pictures in the caption-terms vocabulary, review them, build the set, train ----
 /* captions */
 const capMissing=(it,fields)=>fields.filter(f=>!(it.labels||{})[f.name]).map(f=>f.name);
+const capGone=(was,now,tapped)=>Object.keys(was||{}).filter(n=>n!==tapped&&was[n]&&!(now||{})[n]);   // tied to the label you tapped, and empty now
 const capState=(it,fields)=>{const m=capMissing(it,fields);return m.length===fields.length?["none","No labels yet"]:m.length?["look","Missing: "+m.join(", ")]:it.reviewed?["ok","Reviewed"]:["draft","Not reviewed"];};
 // the next picture to review after this one, from the top again at the end (null: none left)
 const capNext=(items,at)=>{const n=items.length,i=items.findIndex(x=>x.file===at);for(let k=1;k<=n;k++){const x=items[(i+k)%n];if(!x.reviewed&&x.file!==at)return x.file;}return null;};
@@ -1221,10 +1222,14 @@ render.captions=async()=>{const v=$("#view-captions"),{esc,ic,plural}=UI,row=(id
    catch(e){UI.toast("Not saved: "+(e instanceof TypeError?"can\u2019t reach the server.":e.message));return false;}finally{busy=false;}};
   d.addEventListener("click",async e=>{const b=e.target.closest("button");if(!b||busy)return;
    if(b.matches(".cp-pic"))return UI.peek(`/api/capimg/${encodeURIComponent(it.file)}?full=1`);
-   if(b.dataset.fd){const was=(it.labels||{})[b.dataset.fd],sel=`[data-fd="${CSS.escape(b.dataset.fd)}"][data-t="${CSS.escape(b.dataset.t)}"]`;await keep({...(it.labels||{}),[b.dataset.fd]:was===b.dataset.t?null:b.dataset.t},it.extras||[],!!it.reviewed);draw();const n=$(sel,bd);if(n)n.focus({preventScroll:true});return;}
+   if(b.dataset.fd){const old=it.labels,was=(old||{})[b.dataset.fd],sel=`[data-fd="${CSS.escape(b.dataset.fd)}"][data-t="${CSS.escape(b.dataset.t)}"]`;await keep({...(it.labels||{}),[b.dataset.fd]:was===b.dataset.t?null:b.dataset.t},it.extras||[],!!it.reviewed);draw();
+    const g=capGone(old,it.labels,b.dataset.fd);if(g.length)UI.toast(`Choose ${g.join(" and ")} again. It was tied to the label you changed.`);const n=$(sel,bd);if(n)n.focus({preventScroll:true});
+    const to=g.length&&$(`[data-fd="${CSS.escape(g[0])}"]`,bd);if(to)to.scrollIntoView({block:"center"});return;}
    if(b.dataset.ex){const has=(it.extras||[]).includes(b.dataset.ex);await keep(it.labels||{},has?it.extras.filter(x=>x!==b.dataset.ex):(it.extras||[]).concat(b.dataset.ex),!!it.reviewed);draw();const n=$(`[data-ex="${CSS.escape(b.dataset.ex)}"]`,bd);if(n)n.focus({preventScroll:true});return;}
    if(b.dataset.go){const L=D.items;it=L[(L.indexOf(it)+ +b.dataset.go+L.length)%L.length];return draw(true);}
-   if(b.dataset.rv){const yes=b.dataset.rv==="1";if(!await keep(it.labels||{},it.extras||[],yes))return;if(!yes)return draw();
+   if(b.dataset.rv){const yes=b.dataset.rv==="1",m=yes?capMissing(it,fields()):[];
+    if(m.length&&!await UI.ask({title:`${m.length===1?"One label is":`${m.length} labels are`} still empty`,text:`Missing: ${m.join(", ")}. The training set needs every label.`,yes:"Mark it reviewed anyway"}))return;
+    if(!await keep(it.labels||{},it.extras||[],yes))return;if(!yes)return draw();
     const n=capNext(D.items,it.file);if(!n){d.close();return UI.toast("Every picture is reviewed.");}it=D.items.find(x=>x.file===n);draw(true);const f=$("[data-rv]",foot);if(f)f.focus();}});
   d.addEventListener("keydown",e=>{const k={ArrowLeft:"-1",ArrowRight:"1"}[e.key];if(k&&!busy){e.preventDefault();$(`[data-go="${k}"]`,foot).click();}});
   draw(true);}
